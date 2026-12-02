@@ -1,0 +1,165 @@
+<resources>
+    <string name="app_name">Vish Player</string>
+    <string name="brand_title">VISH PLAYER</string>
+
+    <!-- Main Library -->
+    <string name="search_videos_hint">Search videos or folders</string>
+    <string name="action_search">Search</string>
+    <string name="action_sort">Sort</string>
+    <string name="action_settings">Settings</string>
+    <string name="action_back">Back</string>
+    <string name="action_close">Close</string>
+    <string name="action_add_folder">Add Video Folder</string>
+    <string name="action_open_file">Local Files</string>
+    <string name="action_recently_played">Recently Played</string>
+    <string name="action_history">History</string>
+    <string name="action_open_link">Stream Link</string>
+    <string name="action_pick_video">Pick Video</string>
+    <string name="action_refresh">Refresh Library</string>
+    <string name="action_remove_folder">Remove Folder</string>
+    <string name="action_allow_video_access">Scan Device Videos</string>
+    <string name="action_allow_audio_access">Scan Device Music</string>
+    <string name="action_pick_audio">Pick Audio</string>
+
+    <!-- Dock Destinations -->
+    <string name="dock_video_player">Videos</string>
+    <string name="dock_music_player">Music</string>
+    <string name="dock_online_streams">Streams</string>
+    <string name="dock_recently_played">Recent</string>
+    <string name="dock_search">Search</string>
+
+    <!-- Music Player -->
+    <string name="music_empty_title">No music found</string>
+    <string name="music_empty_subtitle">Pull down to refresh or pick local audio files from your device.</string>
+    <string name="empty_music_title">No music found</string>
+    <string name="empty_music_subtitle">Grant audio permission or pick an audio file from your device.</string>
+    <string name="music_all_songs">Songs</string>
+    <string name="music_folders">Folders</string>
+    <string name="music_tab_songs">Songs</string>
+    <string name="music_tab_folders">Folders</string>
+    <string name="music_pick_audio">Pick Audio</string>
+    <string name="music_now_playing">Now Playing</string>
+    <string name="music_queue">Up Next</string>
+    <string name="music_up_next">Up Next</string>
+    <string name="music_background_play">Background Playback</string>
+
+    <!-- Online Streams -->
+    <string name="streams_section_title">Play Network Stream</string>
+    <string name="streams_tab_title">Online Streams</string>
+    <string name="streams_tab_subtitle">Paste an HTTP, HTTPS, HLS (.m3u8), or DASH (.mpd) link</string>
+    <string name="streams_title_optional">Stream Title (Optional)</string>
+    <string name="streams_optional_title">Stream Title (Optional)</string>
+    <string name="streams_saved_title">Recent &amp; Saved Streams</string>
+    <string name="streams_saved_section">Saved &amp; Recent Streams</string>
+    <string name="streams_empty_saved">Streams you play appear here for quick one-tap replay.</string>
+    <string name="empty_streams_subtitle">Streams you play appear here for quick one-tap replay.</string>
+
+    <!-- Unified Search -->
+    <string name="unified_search_hint">Search videos, music, folders, or URLs</string>
+    <string name="unified_search_empty_prompt">Search across your video library, music collection, and saved streams.</string>
+    <string name="unified_search_idle_title">Search your media library</string>
+    <string name="unified_search_summary">%1$d videos • %2$d songs • %3$d streams</string>
+    <string name="unified_search_no_results">No matching videos, music, or streams</string>
+    <string name="search_section_folders">Video Folders</string>
+    <string name="search_section_videos">Videos</string>
+    <string name="search_section_music">Music</string>
+    <string name="search_section_streams">Online Streams</string>
+
+    <!-- Empty states -->
+    <string name="empty_library_simple_title">No videos found</string>
+    <string name="empty_library_simple_subtitle">Pull down to refresh or open local files and folders from the top bar.</string>
+    <string name="empty_folder_title">No videos in this folder</string>
+    <string name="empty_recent_title">No playback history yet</string>
+    <string name="empty_recent_subtitle">Videos, music, and streams you play appear here for quick resume.</string>
+    <string name="empty_search_title">No matching videos</string>
+
+    <!-- Sort options -->
+    <string name="sort_by_title">Sort Videos</string>
+    <string name="sort_name">Name</string>
+    <string name="sort_date">Date Modified</string>
+    <string name="sort_size">File Size</string>
+    <string name="sort_duration">Duration</string>
+    <string name="sort_ascending">Ascending</string>
+    <string name="sort_descending">Descending</string>
+
+    <!-- Open Link Dialog -->
+    <string name="open_link_title">Play Network Stream</string>
+    <string name="open_link_hint">https://example.com/stream.m3u8</string>
+    <string name="open_link_label">Direct Video, HLS, or DASH URL</string>
+    <string name="open_link_play">Play Stream</string>
+    <string name="open_link_cancel">Cancel</string>
+    <string name="open_link_invalid">Enter a valid HTTP or HTTPS video URL.</string>
+    <string name="open_link_sample_label">Quick Test Streams</string>
+
+    <!-- Player Controls -->
+    <string name="player_play">Play</string>
+    <string name="player_pause">Pause</string>
+    <string name="player_rewind">Rewind</string>
+    <string name="player_forward">Forward</string>
+    <string name="player_speed">Speed</string>
+    <string name="player_audio">Audio</string>
+    <string name="player_subtitles">Subtitles</string>
+    <string name="player_decoder">Decoder</string>
+    <string name="player_zoom">Zoom</string>
+    <string name="player_aspect">Aspect</string>
+    <string name="player_more">More</string>
+    <string name="player_lock">Lock Controls</string>
+    <string name="player_unlock">Unlock</string>
+    <string name="player_controls_locked_hint">Screen Locked</string>
+    <string name="player_rotate">Orientation</string>
+    <string name="player_info">Media Info</string>
+    <string name="player_background_play">Background</string>
+    <string name="player_pip">PiP</string>
+    <string name="player_live_badge">LIVE</string>
+
+    <!-- Audio & Subtitle Sheets -->
+    <string name="sheet_audio_title">Audio Tracks</string>
+    <string name="sheet_audio_add_external">Add External Audio</string>
+    <string name="sheet_audio_sync_offset">Audio Sync Offset</string>
+    <string name="sheet_audio_none">No audio tracks detected</string>
+    <string name="sheet_audio_disabled">Disable Audio</string>
+    <string name="sheet_subtitle_title">Subtitles</string>
+    <string name="sheet_subtitle_add_external">Load Subtitle File</string>
+    <string name="sheet_subtitle_off">Off</string>
+    <string name="sheet_subtitle_none">No embedded subtitles</string>
+
+    <!-- Decoder Sheet -->
+    <string name="sheet_decoder_title">Decoder Engine</string>
+    <string name="decoder_video_section">Video Decoder</string>
+    <string name="decoder_audio_section">Audio Decoder</string>
+    <string name="decoder_hw">HW</string>
+    <string name="decoder_hw_plus">HW+</string>
+    <string name="decoder_sw">SW</string>
+    <string name="decoder_unavailable">Unavailable on device</string>
+    <string name="decoder_fallback_notice">Decoder unavailable, fell back to compatible decoder</string>
+
+    <!-- Zoom Panel -->
+    <string name="zoom_panel_title">Custom Video Zoom</string>
+    <string name="zoom_mode_uniform">Uniform</string>
+    <string name="zoom_mode_independent">H / V Split</string>
+    <string name="zoom_horizontal">Horizontal (X)</string>
+    <string name="zoom_vertical">Vertical (Y)</string>
+    <string name="zoom_reset">Reset Zoom</string>
+    <string name="zoom_hint">Long-press Zoom for fine controls</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_appearance_section">Appearance</string>
+    <string name="settings_theme_mode">App Theme</string>
+    <string name="settings_dynamic_color">Material You Dynamic Color</string>
+    <string name="settings_dynamic_color_desc">Adapt accent &amp; dock colors to your wallpaper</string>
+    <string name="settings_reduced_motion">Reduced Motion</string>
+    <string name="settings_reduced_motion_desc">Minimize spring and transition animations</string>
+    <string name="settings_playback_section">Playback</string>
+    <string name="settings_long_press_speed">Long-Press Boost Speed</string>
+    <string name="settings_double_tap_seek">Double-Tap Seek Interval</string>
+    <string name="settings_resume_playback">Remember Playback Position</string>
+    <string name="settings_default_video_decoder">Default Video Decoder</string>
+    <string name="settings_default_audio_decoder">Default Audio Decoder</string>
+    <string name="settings_library_section">Library Folders</string>
+    <string name="settings_clear_history">Clear Recently Played</string>
+    <string name="settings_about_section">About</string>
+    <string name="settings_engine_info">Engine: AndroidX Media3 ExoPlayer (Hardware GPU)</string>
+    <string name="settings_created_by_label">Created by</string>
+    <string name="settings_created_by_author">Vikas Meena</string>
+</resources>

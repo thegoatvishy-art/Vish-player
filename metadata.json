@@ -1,0 +1,6 @@
+{
+  "name": "Vish Player",
+  "description": "Lightweight AMOLED Android video player with Media3 ExoPlayer, hardware/software decoder selection, audio & subtitle track management, custom uniform & X/Y video zoom, and playback gestures.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
