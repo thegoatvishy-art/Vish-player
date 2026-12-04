@@ -14,7 +14,9 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -92,13 +94,16 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.example.R
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.OrientationMath
+import com.example.data.model.PlayerShortcutId
 import com.example.data.model.PlaylistEntry
 import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SeekBarMath
 import com.example.data.model.SubtitleSlot
+import com.example.data.model.SubtitleSource
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomState
 import com.example.player.PlayerViewModel
+import com.example.ui.components.VishMotion
 import com.example.ui.icons.VishIcons
 import com.example.util.FormatUtils
 import kotlinx.coroutines.delay
@@ -133,6 +138,7 @@ fun VideoPlayerScreen(
 
     var showControls by remember { mutableStateOf(true) }
     var showZoomPanel by remember { mutableStateOf(false) }
+    var lockedTapOnLeft by remember { mutableStateOf(true) }
     var activeSheet by remember { mutableStateOf(PlayerSheetType.NONE) }
     var pendingSubtitleSlot by remember { mutableStateOf(SubtitleSlot.PRIMARY) }
     var interactionNonce by remember { mutableLongStateOf(0L) }
@@ -295,11 +301,12 @@ fun VideoPlayerScreen(
         bumpInteraction()
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
+        val isLandscapeLayout = maxWidth > maxHeight
         // 1. Hardware-Accelerated GPU TextureView + Zero-Freeze Direct Matrix Transform
         VideoTextureViewport(
             playerRevision = uiState.playerRevision,
@@ -327,6 +334,7 @@ fun VideoPlayerScreen(
                 longPressSpeed = uiState.preferences.longPressSpeed,
                 isLongPressBoostActive = uiState.isLongPressBoostActive,
                 zoomState = uiState.zoomState,
+                gestureConfig = uiState.preferences.gestureConfig,
                 onSingleTap = {
                     if (showZoomPanel) {
                         showZoomPanel = false
@@ -360,6 +368,22 @@ fun VideoPlayerScreen(
                 onPinchZoom = { factor ->
                     playerViewModel.applyPinchZoom(factor)
                     bumpInteraction()
+                },
+                onPinchZoomAndPan = { factor, dx, dy, focalX, focalY, containerW, containerH ->
+                    playerViewModel.applyPinchAndPan(factor, dx, dy, focalX, focalY, containerW, containerH)
+                    bumpInteraction()
+                },
+                onLockedTap = { isLeft ->
+                    if (!showControls) {
+                        lockedTapOnLeft = isLeft
+                        showControls = true
+                        bumpInteraction()
+                    } else if (lockedTapOnLeft != isLeft) {
+                        lockedTapOnLeft = isLeft
+                        bumpInteraction()
+                    } else {
+                        showControls = false
+                    }
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -403,9 +427,10 @@ fun VideoPlayerScreen(
         ) {
             uiState.statusNotice?.let { notice ->
                 Surface(
-                    color = Color(0xD9191C19),
+                    color = Color(0xFF191C19),
                     shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
                 ) {
                     Text(
                         text = notice,
@@ -417,55 +442,20 @@ fun VideoPlayerScreen(
             }
         }
 
-        // 6. Locked Controls Clear Indicator & Accessible Unlock Action
-        AnimatedVisibility(
+        // 6. Locked Controls Icon-Only Direction-Aware Unlock Action
+        PlayerLockButtonOverlay(
             visible = !isInPipMode && uiState.isControlsLocked && showControls,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            alignStart = lockedTapOnLeft,
+            onUnlock = {
+                playerViewModel.toggleControlsLock()
+                showControls = true
+                bumpInteraction()
+            },
             modifier = Modifier
-                .align(Alignment.CenterStart)
+                .align(if (lockedTapOnLeft) Alignment.CenterStart else Alignment.CenterEnd)
                 .safeDrawingPadding()
-                .padding(start = 20.dp)
-        ) {
-            Surface(
-                color = Color(0xD9191C19),
-                shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(24.dp))
-                    .clickable {
-                        playerViewModel.toggleControlsLock()
-                        showControls = true
-                        bumpInteraction()
-                    }
-                    .testTag("unlock_controls_button")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                ) {
-                    Icon(
-                        imageVector = VishIcons.LockOpen,
-                        contentDescription = stringResource(R.string.player_unlock),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Column {
-                        Text(
-                            text = stringResource(R.string.player_controls_locked_hint),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFBDBDBD)
-                        )
-                        Text(
-                            text = stringResource(R.string.player_unlock),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-        }
+                .padding(horizontal = 20.dp)
+        )
 
         // 7. Distraction-Free Playback Controls Overlay (hidden automatically in PiP)
         AnimatedVisibility(
@@ -542,10 +532,33 @@ fun VideoPlayerScreen(
                         }
                     }
 
+                    if (isLandscapeLayout) {
+                        PlayerCompactIconToggle(
+                            icon = if (uiState.orientationMode == ScreenOrientationMode.LANDSCAPE) {
+                                VishIcons.ScreenLockLandscape
+                            } else {
+                                VishIcons.ScreenRotation
+                            },
+                            contentDesc = "Lock landscape orientation",
+                            active = uiState.orientationMode == ScreenOrientationMode.LANDSCAPE,
+                            onClick = {
+                                val nextMode = if (uiState.orientationMode == ScreenOrientationMode.LANDSCAPE) {
+                                    ScreenOrientationMode.AUTO
+                                } else {
+                                    ScreenOrientationMode.LANDSCAPE
+                                }
+                                playerViewModel.setOrientationMode(nextMode)
+                                bumpInteraction()
+                            },
+                            testTag = "player_landscape_orientation_lock"
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+
                     Surface(
-                        color = Color(0xCC191C19),
+                        color = Color(0xFF191C19),
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .clickable {
@@ -640,9 +653,9 @@ fun VideoPlayerScreen(
                         modifier = Modifier.align(Alignment.CenterHorizontally)
                     ) {
                         Surface(
-                            color = Color(0xE0191C19),
+                            color = Color(0xFF191C19),
                             shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
                         ) {
                             Text(
                                 text = "${FormatUtils.formatDuration(displayedPos)} / ${FormatUtils.formatDuration(uiState.durationMs)}",
@@ -723,7 +736,15 @@ fun VideoPlayerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        // BOTTOM-LEFT: Lock, Orientation, Speed, Zoom, Background Play, PiP
+                        // BOTTOM-LEFT: User-configurable shortcuts (hidden PiP if disabled)
+                        val visibleShortcuts = remember(
+                            uiState.preferences.playerShortcuts,
+                            uiState.preferences.pipEnabled
+                        ) {
+                            uiState.preferences.playerShortcuts.filter { id ->
+                                id != PlayerShortcutId.PIP || uiState.preferences.pipEnabled
+                            }
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -731,86 +752,145 @@ fun VideoPlayerScreen(
                                 .weight(1f, fill = false)
                                 .horizontalScroll(rememberScrollState())
                         ) {
-                            PlayerCompactIconToggle(
-                                icon = Icons.Rounded.Lock,
-                                contentDesc = stringResource(R.string.player_lock),
-                                active = uiState.isControlsLocked,
-                                onClick = {
-                                    playerViewModel.toggleControlsLock()
-                                    showControls = true
-                                    bumpInteraction()
-                                },
-                                testTag = "player_lock_button"
-                            )
-
-                            val orientationIcon = when (uiState.orientationMode) {
-                                ScreenOrientationMode.AUTO -> VishIcons.ScreenRotation
-                                ScreenOrientationMode.PORTRAIT -> VishIcons.ScreenLockPortrait
-                                ScreenOrientationMode.LANDSCAPE -> VishIcons.ScreenLockLandscape
+                            visibleShortcuts.forEach { shortcut ->
+                                when (shortcut) {
+                                    PlayerShortcutId.LOCK -> {
+                                        PlayerCompactIconToggle(
+                                            icon = Icons.Rounded.Lock,
+                                            contentDesc = stringResource(R.string.player_lock),
+                                            active = uiState.isControlsLocked,
+                                            onClick = {
+                                                playerViewModel.toggleControlsLock()
+                                                showControls = true
+                                                bumpInteraction()
+                                            },
+                                            testTag = "player_lock_button"
+                                        )
+                                    }
+                                    PlayerShortcutId.ORIENTATION -> {
+                                        val orientationIcon = when (uiState.orientationMode) {
+                                            ScreenOrientationMode.AUTO -> VishIcons.ScreenRotation
+                                            ScreenOrientationMode.PORTRAIT -> VishIcons.ScreenLockPortrait
+                                            ScreenOrientationMode.LANDSCAPE -> VishIcons.ScreenLockLandscape
+                                        }
+                                        PlayerCompactPill(
+                                            icon = orientationIcon,
+                                            label = uiState.orientationMode.shortLabel,
+                                            active = uiState.orientationMode != ScreenOrientationMode.AUTO,
+                                            onClick = {
+                                                playerViewModel.cycleOrientationMode()
+                                                bumpInteraction()
+                                            },
+                                            testTag = "player_orientation_button"
+                                        )
+                                    }
+                                    PlayerShortcutId.SPEED -> {
+                                        PlayerCompactPill(
+                                            icon = VishIcons.Speed,
+                                            label = FormatUtils.formatSpeed(uiState.playbackSpeed),
+                                            active = kotlin.math.abs(uiState.playbackSpeed - 1f) > 0.02f,
+                                            onClick = {
+                                                activeSheet = PlayerSheetType.SPEED
+                                                bumpInteraction()
+                                            },
+                                            testTag = "player_speed_button"
+                                        )
+                                    }
+                                    PlayerShortcutId.ZOOM -> {
+                                        val zoomActive = !uiState.zoomState.isDefault || uiState.aspectRatioMode != AspectRatioMode.FIT
+                                        val zoomLabel = when {
+                                            uiState.zoomState.hasCustomSplit ->
+                                                "${ZoomMath.formatPercent(uiState.zoomState.splitPercentX)}×${ZoomMath.formatPercent(uiState.zoomState.splitPercentY)}"
+                                            !uiState.zoomState.isDefault ->
+                                                ZoomMath.formatPercent(uiState.zoomState.uniformPercent)
+                                            uiState.aspectRatioMode != AspectRatioMode.FIT ->
+                                                uiState.aspectRatioMode.label
+                                            else -> stringResource(R.string.player_zoom)
+                                        }
+                                        PlayerCompactPill(
+                                            icon = VishIcons.ZoomIn,
+                                            label = zoomLabel,
+                                            active = zoomActive,
+                                            onClick = {
+                                                showZoomPanel = true
+                                                bumpInteraction()
+                                            },
+                                            testTag = "player_zoom_button"
+                                        )
+                                    }
+                                    PlayerShortcutId.BACKGROUND_PLAY -> {
+                                        PlayerCompactIconToggle(
+                                            icon = VishIcons.Headphones,
+                                            contentDesc = stringResource(R.string.player_background_play),
+                                            active = uiState.isBackgroundPlayEnabled,
+                                            onClick = { handleBackgroundPlayToggle() },
+                                            testTag = "player_background_play_button"
+                                        )
+                                    }
+                                    PlayerShortcutId.PIP -> {
+                                        PlayerCompactIconToggle(
+                                            icon = VishIcons.PictureInPictureAlt,
+                                            contentDesc = stringResource(R.string.player_pip),
+                                            active = false,
+                                            onClick = {
+                                                showControls = false
+                                                showZoomPanel = false
+                                                activeSheet = PlayerSheetType.NONE
+                                                onEnterPip(uiState.videoWidth, uiState.videoHeight, uiState.isPlaying)
+                                            },
+                                            testTag = "player_pip_button"
+                                        )
+                                    }
+                                    PlayerShortcutId.LONG_PRESS_SPEED -> {
+                                        PlayerCompactPill(
+                                            icon = VishIcons.TouchApp,
+                                            label = stringResource(R.string.player_hold_speed),
+                                            active = uiState.preferences.gestureConfig.longPressSpeedEnabled,
+                                            onClick = {
+                                                playerViewModel.toggleLongPressSpeedEnabled()
+                                                bumpInteraction()
+                                            },
+                                            testTag = "player_long_press_speed_button"
+                                        )
+                                    }
+                                    PlayerShortcutId.ASPECT_RATIO -> {
+                                        PlayerCompactPill(
+                                            icon = VishIcons.AspectRatio,
+                                            label = uiState.aspectRatioMode.label,
+                                            active = uiState.aspectRatioMode != AspectRatioMode.FIT,
+                                            onClick = {
+                                                playerViewModel.cycleAspectRatioMode()
+                                                bumpInteraction()
+                                            },
+                                            testTag = "player_aspect_button"
+                                        )
+                                    }
+                                    PlayerShortcutId.AUDIO -> {
+                                        PlayerCompactIconToggle(
+                                            icon = VishIcons.Audiotrack,
+                                            contentDesc = stringResource(R.string.player_audio),
+                                            active = uiState.isAudioDisabled || uiState.externalAudioUri != null,
+                                            onClick = {
+                                                activeSheet = PlayerSheetType.AUDIO
+                                                bumpInteraction()
+                                            },
+                                            testTag = "player_audio_shortcut_button"
+                                        )
+                                    }
+                                    PlayerShortcutId.SUBTITLES -> {
+                                        PlayerCompactIconToggle(
+                                            icon = VishIcons.Subtitles,
+                                            contentDesc = stringResource(R.string.player_subtitles),
+                                            active = uiState.primarySubtitleEnabled || uiState.secondarySubtitleEnabled,
+                                            onClick = {
+                                                activeSheet = PlayerSheetType.SUBTITLES
+                                                bumpInteraction()
+                                            },
+                                            testTag = "player_subtitles_shortcut_button"
+                                        )
+                                    }
+                                }
                             }
-                            PlayerCompactPill(
-                                icon = orientationIcon,
-                                label = uiState.orientationMode.shortLabel,
-                                active = uiState.orientationMode != ScreenOrientationMode.AUTO,
-                                onClick = {
-                                    playerViewModel.cycleOrientationMode()
-                                    bumpInteraction()
-                                },
-                                testTag = "player_orientation_button"
-                            )
-
-                            PlayerCompactPill(
-                                icon = VishIcons.Speed,
-                                label = FormatUtils.formatSpeed(uiState.playbackSpeed),
-                                active = kotlin.math.abs(uiState.playbackSpeed - 1f) > 0.02f,
-                                onClick = {
-                                    activeSheet = PlayerSheetType.SPEED
-                                    bumpInteraction()
-                                },
-                                testTag = "player_speed_button"
-                            )
-
-                            val zoomActive = !uiState.zoomState.isDefault || uiState.aspectRatioMode != AspectRatioMode.FIT
-                            val zoomLabel = when {
-                                uiState.zoomState.hasCustomSplit ->
-                                    "${ZoomMath.formatPercent(uiState.zoomState.splitPercentX)}×${ZoomMath.formatPercent(uiState.zoomState.splitPercentY)}"
-                                !uiState.zoomState.isDefault ->
-                                    ZoomMath.formatPercent(uiState.zoomState.uniformPercent)
-                                uiState.aspectRatioMode != AspectRatioMode.FIT ->
-                                    uiState.aspectRatioMode.label
-                                else -> stringResource(R.string.player_zoom)
-                            }
-                            PlayerCompactPill(
-                                icon = VishIcons.ZoomIn,
-                                label = zoomLabel,
-                                active = zoomActive,
-                                onClick = {
-                                    showZoomPanel = true
-                                    bumpInteraction()
-                                },
-                                testTag = "player_zoom_button"
-                            )
-
-                            PlayerCompactIconToggle(
-                                icon = VishIcons.Headphones,
-                                contentDesc = stringResource(R.string.player_background_play),
-                                active = uiState.isBackgroundPlayEnabled,
-                                onClick = { handleBackgroundPlayToggle() },
-                                testTag = "player_background_play_button"
-                            )
-
-                            PlayerCompactIconToggle(
-                                icon = VishIcons.PictureInPictureAlt,
-                                contentDesc = stringResource(R.string.player_pip),
-                                active = false,
-                                onClick = {
-                                    showControls = false
-                                    showZoomPanel = false
-                                    activeSheet = PlayerSheetType.NONE
-                                    onEnterPip(uiState.videoWidth, uiState.videoHeight, uiState.isPlaying)
-                                },
-                                testTag = "player_pip_button"
-                            )
                         }
 
                         Spacer(Modifier.width(8.dp))
@@ -1043,14 +1123,11 @@ fun VideoPlayerScreen(
                 )
             }
             PlayerSheetType.MORE -> {
-                MoreOptionsBottomSheet(
-                    mediaInfo = uiState.activeMediaInfo,
-                    onOpenAdvancedZoom = { showZoomPanel = true },
-                    onToggleLock = {
-                        playerViewModel.toggleControlsLock()
-                        showControls = true
-                    },
-                    onToggleRotation = { playerViewModel.cycleOrientationMode() },
+                ShortcutCustomizationBottomSheet(
+                    activeShortcuts = uiState.preferences.playerShortcuts,
+                    pipEnabled = uiState.preferences.pipEnabled,
+                    onUpdateShortcuts = { playerViewModel.setPlayerShortcuts(it) },
+                    onResetDefaults = { playerViewModel.resetPlayerShortcuts() },
                     onDismiss = { activeSheet = PlayerSheetType.NONE }
                 )
             }
@@ -1066,6 +1143,8 @@ private class TextureTransformHolder(
     var aspectRatioMode: AspectRatioMode = AspectRatioMode.FIT,
     var scaleX: Float = 1f,
     var scaleY: Float = 1f,
+    var offsetX: Float = 0f,
+    var offsetY: Float = 0f,
     val matrix: Matrix = Matrix()
 ) {
     fun applyTransform(view: TextureView, fallbackW: Float, fallbackH: Float) {
@@ -1077,15 +1156,15 @@ private class TextureTransformHolder(
             naturalRatio = naturalRatio,
             aspectRatioMode = aspectRatioMode
         )
-        // Exact centered GPU matrix transform:
-        // (baseW / viewW) restores natural aspect ratio in TextureView's [0..viewW, 0..viewH] space;
-        // multiplying by (scaleX, scaleY) guarantees uniform scaling when scaleX == scaleY,
-        // and genuine independent X/Y scaling in H/V Split mode, with natural GPU viewport clipping.
+        // Exact centered GPU matrix transform + clamped pan translation:
+        // Calls view.invalidate() so TextureView redraws immediately even when video is paused!
         val totalScaleX = (baseW / viewW) * scaleX
         val totalScaleY = (baseH / viewH) * scaleY
         matrix.reset()
         matrix.setScale(totalScaleX, totalScaleY, viewW / 2f, viewH / 2f)
+        matrix.postTranslate(offsetX, offsetY)
         view.setTransform(matrix)
+        view.invalidate()
     }
 }
 
@@ -1093,7 +1172,7 @@ private class TextureTransformHolder(
  * Hardware-accelerated GPU TextureView viewport with zero-freeze surface binding:
  * - Binds ExoPlayer.setVideoTextureView ONLY when the player instance changes (or on foreground return),
  *   NEVER on zoom/matrix updates, completely eliminating SurfaceTexture freezes & frame drops!
- * - Applies direct centered 3x3 Matrix scaling using actual laid-out TextureView dimensions.
+ * - Applies direct centered 3x3 Matrix scaling + pan offset using actual laid-out TextureView dimensions.
  */
 @Composable
 private fun VideoTextureViewport(
@@ -1137,6 +1216,8 @@ private fun VideoTextureViewport(
                         holder.aspectRatioMode = aspectRatioMode
                         holder.scaleX = effectiveScaleX
                         holder.scaleY = effectiveScaleY
+                        holder.offsetX = zoomState.offsetX
+                        holder.offsetY = zoomState.offsetY
 
                         addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                             holder.applyTransform(v as TextureView, containerW, containerH)
@@ -1164,6 +1245,8 @@ private fun VideoTextureViewport(
                     holder.aspectRatioMode = aspectRatioMode
                     holder.scaleX = effectiveScaleX
                     holder.scaleY = effectiveScaleY
+                    holder.offsetX = zoomState.offsetX
+                    holder.offsetY = zoomState.offsetY
                     holder.applyTransform(textureView, containerW, containerH)
                 },
                 onRelease = { textureView ->
@@ -1179,6 +1262,46 @@ private fun VideoTextureViewport(
 }
 
 @Composable
+fun PlayerLockButtonOverlay(
+    visible: Boolean,
+    alignStart: Boolean,
+    onUnlock: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(
+            animationSpec = VishMotion.snappySpring()
+        ) { fullW -> if (alignStart) -fullW else fullW } + fadeIn(VishMotion.gentleTween(150)),
+        exit = slideOutHorizontally(
+            animationSpec = VishMotion.gentleTween(160)
+        ) { fullW -> if (alignStart) -fullW else fullW } + fadeOut(VishMotion.gentleTween(140)),
+        modifier = modifier
+    ) {
+        Surface(
+            color = Color(0xFF191C19),
+            shape = CircleShape,
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+            modifier = Modifier
+                .size(54.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onUnlock)
+                .testTag("unlock_controls_button")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = VishIcons.LockOpen,
+                    contentDescription = stringResource(R.string.player_unlock),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PlayerCompactPill(
     icon: ImageVector,
     label: String,
@@ -1187,12 +1310,12 @@ private fun PlayerCompactPill(
     testTag: String
 ) {
     Surface(
-        color = if (active) MaterialTheme.colorScheme.primaryContainer else Color(0x99191C19),
+        color = if (active) MaterialTheme.colorScheme.primaryContainer else Color(0xFF191C19),
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(
             1.dp,
-            if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-            else Color.White.copy(alpha = 0.22f)
+            if (active) MaterialTheme.colorScheme.primary
+            else Color(0xFF3A403C)
         ),
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
@@ -1229,12 +1352,12 @@ private fun PlayerCompactIconToggle(
     testTag: String
 ) {
     Surface(
-        color = if (active) MaterialTheme.colorScheme.primaryContainer else Color(0x99191C19),
+        color = if (active) MaterialTheme.colorScheme.primaryContainer else Color(0xFF191C19),
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(
             1.dp,
-            if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
-            else Color.White.copy(alpha = 0.22f)
+            if (active) MaterialTheme.colorScheme.primary
+            else Color(0xFF3A403C)
         ),
         modifier = Modifier
             .size(38.dp)

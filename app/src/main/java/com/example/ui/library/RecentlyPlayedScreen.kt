@@ -1,5 +1,7 @@
 package com.example.ui.library
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -37,8 +40,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -119,8 +125,7 @@ fun RecentlyPlayedScreen(
                     if (entry.mediaType == PlaybackHistoryEntity.TYPE_AUDIO && onPlayHistoryAudio != null) {
                         onPlayHistoryAudio(entry)
                     } else {
-                        val videoQueue = uiState.recentHistory
-                            .filter { it.mediaType != PlaybackHistoryEntity.TYPE_AUDIO }
+                        val videoQueue = uiState.videoHistory
                             .map { PlaylistEntry(it.uri, it.title, it.isOnline) }
                         viewModel.setPlaybackQueue(videoQueue)
                         onOpenVideo(entry.uri, entry.title, entry.isOnline)
@@ -146,7 +151,8 @@ fun RecentlyPlayedContent(
     onDeleteEntry: (uri: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val entries = uiState.filteredRecentHistory
+    val videoHistory = uiState.videoHistory
+    val audioHistory = uiState.audioHistory
 
     LazyColumn(
         contentPadding = PaddingValues(
@@ -158,7 +164,7 @@ fun RecentlyPlayedContent(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier
             .fillMaxSize()
-            .testTag("recently_played_tab")
+            .testTag("history_screen")
     ) {
         item(key = "recent_filter_row") {
             Row(
@@ -198,45 +204,248 @@ fun RecentlyPlayedContent(
             }
         }
 
-        if (entries.isEmpty()) {
-            item(key = "recent_empty_state") {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 48.dp)
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = VishIcons.History,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                            modifier = Modifier.size(40.dp)
+        when (uiState.historyFilter) {
+            HistoryFilter.ALL -> {
+                if (videoHistory.isEmpty() && audioHistory.isEmpty()) {
+                    item(key = "recent_empty_state") {
+                        HistoryUnifiedEmptyState(
+                            icon = VishIcons.History,
+                            title = stringResource(R.string.empty_recent_title),
+                            subtitle = stringResource(R.string.empty_recent_subtitle),
+                            testTag = "history_unified_empty"
                         )
-                        Text(
-                            text = stringResource(R.string.empty_recent_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                    }
+                } else {
+                    item(key = "video_history_header") {
+                        HistoryCategoryHeader(
+                            title = stringResource(R.string.history_video_category),
+                            count = videoHistory.size,
+                            icon = VishIcons.VideoLibrary,
+                            testTag = "history_video_section_header"
                         )
-                        Text(
-                            text = stringResource(R.string.empty_recent_subtitle),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    if (videoHistory.isEmpty()) {
+                        item(key = "video_history_empty_card") {
+                            HistoryCategoryEmptyCard(
+                                icon = VishIcons.VideoLibrary,
+                                title = stringResource(R.string.history_video_empty),
+                                subtitle = stringResource(R.string.history_video_empty_sub),
+                                testTag = "history_video_empty"
+                            )
+                        }
+                    } else {
+                        items(videoHistory, key = { "video_${it.uri}" }) { entry ->
+                            RecentHistoryCard(
+                                entry = entry,
+                                onClick = { onClickEntry(entry) },
+                                onDelete = { onDeleteEntry(entry.uri) }
+                            )
+                        }
+                    }
+
+                    item(key = "audio_history_header") {
+                        HistoryCategoryHeader(
+                            title = stringResource(R.string.history_audio_category),
+                            count = audioHistory.size,
+                            icon = VishIcons.MusicNote,
+                            testTag = "history_audio_section_header",
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                    if (audioHistory.isEmpty()) {
+                        item(key = "audio_history_empty_card") {
+                            HistoryCategoryEmptyCard(
+                                icon = VishIcons.MusicNote,
+                                title = stringResource(R.string.history_audio_empty),
+                                subtitle = stringResource(R.string.history_audio_empty_sub),
+                                testTag = "history_audio_empty"
+                            )
+                        }
+                    } else {
+                        items(audioHistory, key = { "audio_${it.uri}" }) { entry ->
+                            RecentHistoryCard(
+                                entry = entry,
+                                onClick = { onClickEntry(entry) },
+                                onDelete = { onDeleteEntry(entry.uri) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            HistoryFilter.VIDEO -> {
+                if (videoHistory.isEmpty()) {
+                    item(key = "video_only_empty") {
+                        HistoryUnifiedEmptyState(
+                            icon = VishIcons.VideoLibrary,
+                            title = stringResource(R.string.history_video_empty),
+                            subtitle = stringResource(R.string.history_video_empty_sub),
+                            testTag = "history_video_empty"
+                        )
+                    }
+                } else {
+                    item(key = "video_only_header") {
+                        HistoryCategoryHeader(
+                            title = stringResource(R.string.history_video_category),
+                            count = videoHistory.size,
+                            icon = VishIcons.VideoLibrary,
+                            testTag = "history_video_section_header"
+                        )
+                    }
+                    items(videoHistory, key = { "video_${it.uri}" }) { entry ->
+                        RecentHistoryCard(
+                            entry = entry,
+                            onClick = { onClickEntry(entry) },
+                            onDelete = { onDeleteEntry(entry.uri) }
                         )
                     }
                 }
             }
-        } else {
-            items(entries, key = { it.uri }) { entry ->
-                RecentHistoryCard(
-                    entry = entry,
-                    onClick = { onClickEntry(entry) },
-                    onDelete = { onDeleteEntry(entry.uri) }
+
+            HistoryFilter.AUDIO -> {
+                if (audioHistory.isEmpty()) {
+                    item(key = "audio_only_empty") {
+                        HistoryUnifiedEmptyState(
+                            icon = VishIcons.MusicNote,
+                            title = stringResource(R.string.history_audio_empty),
+                            subtitle = stringResource(R.string.history_audio_empty_sub),
+                            testTag = "history_audio_empty"
+                        )
+                    }
+                } else {
+                    item(key = "audio_only_header") {
+                        HistoryCategoryHeader(
+                            title = stringResource(R.string.history_audio_category),
+                            count = audioHistory.size,
+                            icon = VishIcons.MusicNote,
+                            testTag = "history_audio_section_header"
+                        )
+                    }
+                    items(audioHistory, key = { "audio_${it.uri}" }) { entry ->
+                        RecentHistoryCard(
+                            entry = entry,
+                            onClick = { onClickEntry(entry) },
+                            onDelete = { onDeleteEntry(entry.uri) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryCategoryHeader(
+    title: String,
+    count: Int,
+    icon: ImageVector,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp, vertical = 2.dp)
+            .testTag(testTag)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f)
+        )
+        MetadataChip(
+            text = count.toString(),
+            accent = count > 0
+        )
+    }
+}
+
+@Composable
+private fun HistoryCategoryEmptyCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    testTag: String
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(14.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(24.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun HistoryUnifiedEmptyState(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    testTag: String
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 48.dp)
+            .testTag(testTag)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                modifier = Modifier.size(40.dp)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
@@ -249,6 +458,11 @@ private fun RecentHistoryCard(
     onDelete: () -> Unit
 ) {
     val isAudio = entry.mediaType == PlaybackHistoryEntity.TYPE_AUDIO
+    val hasProgress = entry.durationMs > 0L && entry.lastPositionMs > 1000L
+    val progress = if (hasProgress) {
+        (entry.lastPositionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(16.dp),
@@ -256,79 +470,101 @@ private fun RecentHistoryCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
+            .testTag("history_entry_${entry.uri}")
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp)
-        ) {
-            if (isAudio) {
-                AudioArtworkBox(
-                    artUri = entry.artworkUri,
-                    modifier = Modifier.size(width = 64.dp, height = 64.dp),
-                    cornerRadius = 12.dp
-                )
-            } else {
-                VideoThumbnailBox(
-                    uri = entry.uri,
-                    durationMs = entry.durationMs,
-                    lastPositionMs = entry.lastPositionMs,
-                    isOnline = entry.isOnline,
-                    modifier = Modifier.size(width = 108.dp, height = 64.dp)
-                )
-            }
-
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.weight(1f)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp)
             ) {
-                Text(
-                    text = entry.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (isAudio && entry.artist.isNotBlank()) {
-                    Text(
-                        text = entry.artist,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                if (isAudio) {
+                    AudioArtworkBox(
+                        artUri = entry.artworkUri,
+                        modifier = Modifier.size(width = 64.dp, height = 64.dp),
+                        cornerRadius = 12.dp
+                    )
+                } else {
+                    VideoThumbnailBox(
+                        uri = entry.uri,
+                        durationMs = entry.durationMs,
+                        lastPositionMs = entry.lastPositionMs,
+                        isOnline = entry.isOnline,
+                        modifier = Modifier.size(width = 108.dp, height = 64.dp)
                     )
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    if (entry.lastPositionMs > 1500L) {
-                        MetadataChip(
-                            text = "Resume ${FormatUtils.formatDuration(entry.lastPositionMs)}",
-                            accent = true
+                    Text(
+                        text = entry.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (isAudio && entry.artist.isNotBlank()) {
+                        Text(
+                            text = entry.artist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (isAudio) {
-                        MetadataChip(text = "Music")
-                    } else if (entry.isOnline || entry.mediaType == PlaybackHistoryEntity.TYPE_STREAM) {
-                        MetadataChip(text = "Stream")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (entry.lastPositionMs > 1500L) {
+                            MetadataChip(
+                                text = "Resume ${FormatUtils.formatDuration(entry.lastPositionMs)}",
+                                accent = true
+                            )
+                        }
+                        if (isAudio) {
+                            MetadataChip(text = "Audio")
+                            if (entry.durationMs > 0L) {
+                                MetadataChip(text = FormatUtils.formatDuration(entry.durationMs))
+                            }
+                        } else if (entry.isOnline || entry.mediaType == PlaybackHistoryEntity.TYPE_STREAM) {
+                            MetadataChip(text = "Stream")
+                        }
+                        val res = FormatUtils.formatResolution(entry.width, entry.height)
+                        if (!isAudio && res.isNotBlank()) {
+                            MetadataChip(text = res)
+                        }
                     }
-                    val res = FormatUtils.formatResolution(entry.width, entry.height)
-                    if (!isAudio && res.isNotBlank()) {
-                        MetadataChip(text = res)
-                    }
+                }
+
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = VishIcons.DeleteOutline,
+                        contentDescription = "Remove from history",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
 
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = VishIcons.DeleteOutline,
-                    contentDescription = "Remove from history",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
+            if (isAudio && hasProgress) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress)
+                            .height(2.5.dp)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
             }
         }
     }

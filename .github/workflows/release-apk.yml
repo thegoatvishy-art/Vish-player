@@ -1,0 +1,213 @@
+name: Release Signed Production APK
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Semantic version tag (e.g. v1.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vish-player-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build_and_release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate release tag format
+        id: tag_check
+        run: |
+          TAG_NAME="${{ inputs.tag_name || github.ref_name }}"
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error::Invalid semantic release tag '$TAG_NAME'. Expected format: vX.Y.Z (e.g. v1.1.0)."
+            exit 1
+          fi
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+          accept-android-sdk-licenses: true
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --install \
+            "platforms;android-36.1" \
+            "build-tools;36.1.0"
+
+      - name: Validate production signing secrets
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          MISSING=()
+          [ -z "$RELEASE_KEYSTORE_BASE64" ] && MISSING+=("RELEASE_KEYSTORE_BASE64")
+          [ -z "$RELEASE_STORE_PASSWORD" ] && MISSING+=("RELEASE_STORE_PASSWORD")
+          [ -z "$RELEASE_KEY_ALIAS" ] && MISSING+=("RELEASE_KEY_ALIAS")
+          [ -z "$RELEASE_KEY_PASSWORD" ] && MISSING+=("RELEASE_KEY_PASSWORD")
+          if [ ${#MISSING[@]} -ne 0 ]; then
+            echo "::error::Missing required production signing secrets: ${MISSING[*]}"
+            exit 1
+          fi
+          if [ "$RELEASE_KEY_ALIAS" != "upload" ]; then
+            echo "::error::RELEASE_KEY_ALIAS does not match 'upload' configured in app/build.gradle.kts."
+            exit 1
+          fi
+          echo "All four RELEASE_* signing secrets are present and alias matches app/build.gradle.kts."
+
+      - name: Decode production keystore to temporary file
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+        run: |
+          KEYSTORE_FILE="${{ runner.temp }}/vish-release-keystore.jks"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_FILE"
+          chmod 600 "$KEYSTORE_FILE"
+          if [ ! -s "$KEYSTORE_FILE" ]; then
+            echo "::error::Decoded keystore file is empty."
+            exit 1
+          fi
+          # Verify keystore readability and alias presence without exposing passwords
+          keytool -list -keystore "$KEYSTORE_FILE" \
+            -storepass:env RELEASE_STORE_PASSWORD \
+            -alias "$RELEASE_KEY_ALIAS" > /dev/null
+          echo "Production keystore decoded and alias verified."
+
+      - name: Extract Gradle version metadata
+        id: version
+        run: |
+          APP_ID=$(grep -E 'applicationId\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "application_id=$APP_ID" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "Gradle metadata -> package=$APP_ID, versionName=$VERSION_NAME, versionCode=$VERSION_CODE"
+
+      - name: Build signed Release APK
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/vish-release-keystore.jks
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          gradle :app:assembleRelease --no-daemon
+
+      - name: Verify signed Release APK, certificate, package ID and version metadata
+        id: verify_apk
+        env:
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+        run: |
+          APK_SOURCE=$(find app/build/outputs/apk/release -maxdepth 2 -type f -name "*.apk" ! -name "*unsigned*" ! -iname "*debug*" | head -n 1)
+          if [ -z "$APK_SOURCE" ]; then
+            echo "::error::No signed release APK found in app/build/outputs/apk/release."
+            exit 1
+          fi
+
+          BUILD_TOOLS="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/36.1.0"
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+          AAPT2="$BUILD_TOOLS/aapt2"
+
+          # 1. Verify APK signature (v1/v2/v3/v4)
+          SIGNER_OUTPUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_SOURCE")
+          echo "$SIGNER_OUTPUT"
+
+          # 2. Verify APK signing cert SHA-256 matches the production upload keystore cert
+          APK_SHA256=$(echo "$SIGNER_OUTPUT" | grep -i "Signer #1 certificate SHA-256 digest:" | head -n1 | awk '{print tolower($NF)}')
+          KEYSTORE_SHA256=$(keytool -list -v -keystore "${{ runner.temp }}/vish-release-keystore.jks" \
+            -storepass:env RELEASE_STORE_PASSWORD \
+            -alias "$RELEASE_KEY_ALIAS" \
+            | grep -i "SHA256:" | head -n1 | awk '{print tolower($NF)}' | tr -d ':')
+
+          if [ -z "$APK_SHA256" ] || [ -z "$KEYSTORE_SHA256" ] || [ "$APK_SHA256" != "$KEYSTORE_SHA256" ]; then
+            echo "::error::Signed APK certificate SHA-256 does not match the production keystore certificate."
+            exit 1
+          fi
+          echo "Verified APK signing certificate matches production keystore (SHA-256: $APK_SHA256)."
+
+          # 3. Verify APK package ID, versionCode, versionName, and non-debuggable status
+          BADGING=$("$AAPT2" dump badging "$APK_SOURCE")
+          APK_PKG=$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          APK_VC=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+          APK_VN=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+
+          echo "APK badging -> package=$APK_PKG, versionCode=$APK_VC, versionName=$APK_VN"
+
+          if [ "$APK_PKG" != "${{ steps.version.outputs.application_id }}" ]; then
+            echo "::error::APK package ID '$APK_PKG' does not match expected '${{ steps.version.outputs.application_id }}'."
+            exit 1
+          fi
+          if [ "$APK_VC" != "${{ steps.version.outputs.version_code }}" ]; then
+            echo "::error::APK versionCode '$APK_VC' does not match Gradle versionCode '${{ steps.version.outputs.version_code }}'."
+            exit 1
+          fi
+          if [ "$APK_VN" != "${{ steps.version.outputs.version_name }}" ]; then
+            echo "::error::APK versionName '$APK_VN' does not match Gradle versionName '${{ steps.version.outputs.version_name }}'."
+            exit 1
+          fi
+          if echo "$BADGING" | grep -q "application-debuggable"; then
+            echo "::error::Refusing to publish a debuggable APK as a Production release."
+            exit 1
+          fi
+
+          mkdir -p release-artifacts
+          OUT_APK="release-artifacts/VISH-PLAYER-${{ steps.tag_check.outputs.tag_name }}-release.apk"
+          cp "$APK_SOURCE" "$OUT_APK"
+          echo "apk_path=$OUT_APK" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Securely clean up temporary signing files
+        if: always()
+        run: |
+          KEYSTORE_FILE="${{ runner.temp }}/vish-release-keystore.jks"
+          if [ -f "$KEYSTORE_FILE" ]; then
+            shred -u "$KEYSTORE_FILE" 2>/dev/null || rm -f "$KEYSTORE_FILE"
+          fi
+          rm -f app/my-upload-key.jks my-upload-key.jks
+
+      - name: Publish Stable GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag_check.outputs.tag_name }}
+          name: "VISH PLAYER ${{ steps.tag_check.outputs.tag_name }}"
+          draft: false
+          prerelease: false
+          make_latest: true
+          generate_release_notes: true
+          body: |
+            versionCode: ${{ steps.version.outputs.version_code }}
+            versionName: ${{ steps.version.outputs.version_name }}
+            packageId: ${{ steps.version.outputs.application_id }}
+
+            ### Highlights
+            - Stable signed production release of VISH PLAYER (${{ steps.tag_check.outputs.tag_name }})
+            - Verified production signing certificate and in-app update compatibility
+          files: ${{ steps.verify_apk.outputs.apk_path }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

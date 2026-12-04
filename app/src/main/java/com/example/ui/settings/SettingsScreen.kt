@@ -1,14 +1,11 @@
 package com.example.ui.settings
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,88 +18,68 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.R
-import com.example.data.model.AudioDecoderMode
-import com.example.data.model.DoubleTapCenterAction
-import com.example.data.model.ThemeMode
-import com.example.data.model.VideoDecoderMode
-import com.example.ui.components.MetadataChip
+import com.example.data.local.PlayerPreferences
+import com.example.data.model.DecoderCapabilities
+import com.example.data.model.SettingsCategory
+import com.example.ui.components.ExpressiveIconBadge
+import com.example.ui.components.ExpressiveSectionHeader
 import com.example.ui.icons.VishIcons
+import com.example.ui.library.LibraryUiState
 import com.example.ui.library.LibraryViewModel
-import com.example.util.FormatUtils
+import com.example.update.UpdateCheckStatus
+import com.example.update.UpdateUiState
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: LibraryViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenCategory: (SettingsCategory) -> Unit,
+    onOpenUpdates: () -> Unit,
+    onOpenCreatorProfile: () -> Unit,
+    onOpenBuyMeACoffee: () -> Unit,
+    updateUiState: UpdateUiState? = null
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs = uiState.preferences
     val caps = uiState.decoderCapabilities
-
-    val folderPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri: Uri? ->
-        treeUri?.let { viewModel.addSafFolder(it) }
-    }
+    var longPressHelpCategory by remember { mutableStateOf<SettingsCategory?>(null) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                ),
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("settings_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back)
-                        )
-                    }
-                },
-                title = {
-                    Text(
-                        text = stringResource(R.string.settings_title),
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                }
-            )
-        }
+        contentWindowInsets = WindowInsets.safeDrawing
     ) { innerPadding ->
         Box(
             contentAlignment = Alignment.TopCenter,
@@ -111,361 +88,531 @@ fun SettingsScreen(
                 .padding(innerPadding)
         ) {
             LazyColumn(
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 12.dp,
+                    bottom = 32.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .widthIn(max = 680.dp)
                     .fillMaxSize()
+                    .testTag("settings_root_list")
             ) {
-                // Appearance & Material You Theme Card
-                item {
-                    SettingsSectionCard(title = stringResource(R.string.settings_appearance_section)) {
-                        Text(
-                            text = stringResource(R.string.settings_theme_mode),
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ThemeMode.entries.forEach { mode ->
-                                val selected = prefs.themeMode == mode
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { viewModel.setThemeMode(mode) },
-                                    label = { Text(mode.label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}")
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
+                // Header with circular tonal back button + bold "Settings"
+                item(key = "settings_header") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.settings_dynamic_color),
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = stringResource(R.string.settings_dynamic_color_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = prefs.dynamicColor,
-                                onCheckedChange = { viewModel.setDynamicColor(it) },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                    checkedTrackColor = MaterialTheme.colorScheme.primary
-                                ),
-                                modifier = Modifier.testTag("dynamic_color_switch")
+                            ExpressiveBackCircleButton(
+                                onClick = onBack,
+                                testTag = "settings_back_button"
                             )
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.settings_reduced_motion),
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = stringResource(R.string.settings_reduced_motion_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = prefs.reducedMotion,
-                                onCheckedChange = { viewModel.setReducedMotion(it) },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                    checkedTrackColor = MaterialTheme.colorScheme.primary
-                                ),
-                                modifier = Modifier.testTag("reduced_motion_switch")
-                            )
-                        }
-                    }
-                }
-
-                // Playback & Gestures Card
-                item {
-                    SettingsSectionCard(title = stringResource(R.string.settings_playback_section)) {
-                        // Long-Press Speed
-                        Text(
-                            text = stringResource(R.string.settings_long_press_speed),
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(1.5f, 2.0f, 2.5f, 3.0f, 4.0f).forEach { speed ->
-                                val selected = kotlin.math.abs(prefs.longPressSpeed - speed) < 0.05f
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { viewModel.setLongPressSpeed(speed) },
-                                    label = { Text(FormatUtils.formatSpeed(speed)) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    modifier = Modifier.testTag("long_press_speed_${speed}")
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // Double-Tap Seek Interval
-                        Text(
-                            text = stringResource(R.string.settings_double_tap_seek),
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(5, 10, 15, 30).forEach { sec ->
-                                val selected = prefs.doubleTapSeekSec == sec
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { viewModel.setDoubleTapSeekSec(sec) },
-                                    label = { Text("${sec}s") },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // Double-Tap Center Action
-                        Text(
-                            text = "Double-Tap Center Action",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            DoubleTapCenterAction.entries.forEach { action ->
-                                val selected = prefs.doubleTapCenterAction == action
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { viewModel.setDoubleTapCenterAction(action) },
-                                    label = { Text(action.label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // Remember Position Switch
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
                             Text(
-                                text = stringResource(R.string.settings_resume_playback),
-                                style = MaterialTheme.typography.titleSmall,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Switch(
-                                checked = prefs.rememberPosition,
-                                onCheckedChange = { viewModel.setRememberPosition(it) },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                    checkedTrackColor = MaterialTheme.colorScheme.primary
+                                text = stringResource(R.string.settings_title),
+                                style = MaterialTheme.typography.headlineLarge.copy(
+                                    fontWeight = FontWeight.Bold
                                 ),
-                                modifier = Modifier.testTag("remember_position_switch")
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                    }
-                }
 
-                // Default Decoders Card
-                item {
-                    SettingsSectionCard(title = "Default Decoders") {
-                        Text(
-                            text = stringResource(R.string.settings_default_video_decoder),
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            VideoDecoderMode.entries.forEach { mode ->
-                                val avail = caps.isVideoModeAvailable(mode)
-                                val selected = prefs.defaultVideoDecoder == mode && avail
-                                FilterChip(
-                                    selected = selected,
-                                    enabled = avail,
-                                    onClick = { viewModel.setDefaultVideoDecoder(mode) },
-                                    label = {
-                                        Text(
-                                            text = if (avail) "${mode.code} (${mode.label})" else "${mode.code} (N/A)"
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        Text(
-                            text = stringResource(R.string.settings_default_audio_decoder),
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AudioDecoderMode.entries.forEach { mode ->
-                                val avail = caps.isAudioModeAvailable(mode)
-                                val selected = prefs.defaultAudioDecoder == mode && avail
-                                FilterChip(
-                                    selected = selected,
-                                    enabled = avail,
-                                    onClick = { viewModel.setDefaultAudioDecoder(mode) },
-                                    label = {
-                                        Text(
-                                            text = if (avail) "${mode.code} (${mode.label})" else "${mode.code} (N/A)"
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Library Folders Card
-                item {
-                    SettingsSectionCard(title = stringResource(R.string.settings_library_section)) {
-                        if (uiState.safFolders.isEmpty()) {
+                        // Touch-and-hold helper tip row matching reference Image 2
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = VishIcons.TouchApp,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Text(
-                                text = "No custom folders linked yet.",
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = stringResource(R.string.settings_hold_tip),
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        } else {
-                            uiState.safFolders.forEach { saf ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(
-                                            imageVector = VishIcons.Folder,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Text(
-                                            text = saf.displayName,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    IconButton(onClick = { viewModel.removeSafFolder(saf.treeUri) }) {
-                                        Icon(
-                                            imageVector = VishIcons.DeleteOutline,
-                                            contentDescription = stringResource(R.string.action_remove_folder),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(
-                                onClick = { folderPickerLauncher.launch(null) },
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-                            ) {
-                                Icon(VishIcons.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.action_add_folder))
-                            }
-                            if (uiState.recentHistory.isNotEmpty()) {
-                                OutlinedButton(
-                                    onClick = { viewModel.clearHistory() },
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                ) {
-                                    Text(stringResource(R.string.settings_clear_history))
-                                }
-                            }
                         }
                     }
                 }
 
-                // Engine, Hardware Diagnostics & Author Credit
-                item {
-                    SettingsSectionCard(title = stringResource(R.string.settings_about_section)) {
-                        Text(
-                            text = stringResource(R.string.settings_engine_info),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            MetadataChip(text = "Video HW: ${caps.videoHwDecoderCount}", accent = caps.videoHwAvailable)
-                            MetadataChip(text = "Video SW: ${caps.videoSwDecoderCount}")
-                            MetadataChip(text = "Audio HW: ${caps.audioHwDecoderCount}", accent = caps.audioHwAvailable)
-                            MetadataChip(text = "Audio SW: ${caps.audioSwDecoderCount}")
+                // PERSONALIZATION
+                item(key = "header_personalization") {
+                    ExpressiveSectionHeader("Personalization")
+                }
+                item(key = "cat_appearance") {
+                    SettingsHubCategoryRow(
+                        category = SettingsCategory.APPEARANCE,
+                        summary = buildCategorySummary(SettingsCategory.APPEARANCE, uiState, prefs, caps),
+                        icon = VishIcons.Palette,
+                        badgeTint = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        onClick = { onOpenCategory(SettingsCategory.APPEARANCE) },
+                        onLongClick = { longPressHelpCategory = SettingsCategory.APPEARANCE }
+                    )
+                }
+                item(key = "cat_dock") {
+                    SettingsHubCategoryRow(
+                        category = SettingsCategory.DOCK,
+                        summary = buildCategorySummary(SettingsCategory.DOCK, uiState, prefs, caps),
+                        icon = VishIcons.DockView,
+                        badgeTint = MaterialTheme.colorScheme.secondaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        onClick = { onOpenCategory(SettingsCategory.DOCK) },
+                        onLongClick = { longPressHelpCategory = SettingsCategory.DOCK }
+                    )
+                }
+
+                // PLAYBACK AND CONTENT
+                item(key = "header_playback") {
+                    ExpressiveSectionHeader("Playback and Content")
+                }
+                item(key = "cat_player") {
+                    SettingsHubCategoryRow(
+                        category = SettingsCategory.PLAYER,
+                        summary = buildCategorySummary(SettingsCategory.PLAYER, uiState, prefs, caps),
+                        icon = VishIcons.Movie,
+                        badgeTint = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        onClick = { onOpenCategory(SettingsCategory.PLAYER) },
+                        onLongClick = { longPressHelpCategory = SettingsCategory.PLAYER }
+                    )
+                }
+                item(key = "cat_codecs") {
+                    SettingsHubCategoryRow(
+                        category = SettingsCategory.CODECS,
+                        summary = buildCategorySummary(SettingsCategory.CODECS, uiState, prefs, caps),
+                        icon = VishIcons.Memory,
+                        badgeTint = MaterialTheme.colorScheme.secondaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        onClick = { onOpenCategory(SettingsCategory.CODECS) },
+                        onLongClick = { longPressHelpCategory = SettingsCategory.CODECS }
+                    )
+                }
+                item(key = "cat_audio") {
+                    SettingsHubCategoryRow(
+                        category = SettingsCategory.AUDIO,
+                        summary = buildCategorySummary(SettingsCategory.AUDIO, uiState, prefs, caps),
+                        icon = VishIcons.Headphones,
+                        badgeTint = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        onClick = { onOpenCategory(SettingsCategory.AUDIO) },
+                        onLongClick = { longPressHelpCategory = SettingsCategory.AUDIO }
+                    )
+                }
+                item(key = "cat_subtitles") {
+                    SettingsHubCategoryRow(
+                        category = SettingsCategory.SUBTITLES,
+                        summary = buildCategorySummary(SettingsCategory.SUBTITLES, uiState, prefs, caps),
+                        icon = VishIcons.Subtitles,
+                        badgeTint = MaterialTheme.colorScheme.secondaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        onClick = { onOpenCategory(SettingsCategory.SUBTITLES) },
+                        onLongClick = { longPressHelpCategory = SettingsCategory.SUBTITLES }
+                    )
+                }
+                item(key = "cat_gestures") {
+                    SettingsHubCategoryRow(
+                        category = SettingsCategory.GESTURES,
+                        summary = buildCategorySummary(SettingsCategory.GESTURES, uiState, prefs, caps),
+                        icon = VishIcons.TouchApp,
+                        badgeTint = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        onClick = { onOpenCategory(SettingsCategory.GESTURES) },
+                        onLongClick = { longPressHelpCategory = SettingsCategory.GESTURES }
+                    )
+                }
+                item(key = "cat_library") {
+                    SettingsHubCategoryRow(
+                        category = SettingsCategory.LIBRARY,
+                        summary = buildCategorySummary(SettingsCategory.LIBRARY, uiState, prefs, caps),
+                        icon = VishIcons.Storage,
+                        badgeTint = MaterialTheme.colorScheme.secondaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        onClick = { onOpenCategory(SettingsCategory.LIBRARY) },
+                        onLongClick = { longPressHelpCategory = SettingsCategory.LIBRARY }
+                    )
+                }
+                item(key = "cat_music_player") {
+                    SettingsHubCategoryRow(
+                        category = SettingsCategory.MUSIC_PLAYER,
+                        summary = buildCategorySummary(SettingsCategory.MUSIC_PLAYER, uiState, prefs, caps),
+                        icon = VishIcons.MusicNote,
+                        badgeTint = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        onClick = { onOpenCategory(SettingsCategory.MUSIC_PLAYER) },
+                        onLongClick = { longPressHelpCategory = SettingsCategory.MUSIC_PLAYER }
+                    )
+                }
+
+                // ABOUT AND SUPPORT
+                item(key = "header_about") {
+                    ExpressiveSectionHeader("About and Support")
+                }
+                item(key = "cat_about") {
+                    SettingsHubCategoryRow(
+                        category = SettingsCategory.ABOUT,
+                        summary = buildCategorySummary(SettingsCategory.ABOUT, uiState, prefs, caps),
+                        icon = VishIcons.Info,
+                        badgeTint = MaterialTheme.colorScheme.secondaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        onClick = { onOpenCategory(SettingsCategory.ABOUT) },
+                        onLongClick = { longPressHelpCategory = SettingsCategory.ABOUT }
+                    )
+                }
+                item(key = "quick_updates") {
+                    val updateSummary = when (updateUiState?.status) {
+                        UpdateCheckStatus.UPDATE_AVAILABLE -> {
+                            val latest = updateUiState.latestRelease?.versionName.orEmpty()
+                            "Update available: v$latest • Tap to update"
                         }
+                        UpdateCheckStatus.UP_TO_DATE -> "v${BuildConfig.VERSION_NAME} • You're up to date"
+                        UpdateCheckStatus.CHECKING -> "v${BuildConfig.VERSION_NAME} • Checking GitHub Releases…"
+                        UpdateCheckStatus.NO_INTERNET -> "v${BuildConfig.VERSION_NAME} • No internet connection"
+                        UpdateCheckStatus.ERROR -> "v${BuildConfig.VERSION_NAME} • Unable to check for updates"
+                        else -> "v${BuildConfig.VERSION_NAME} • Check GitHub updates & ${caps.videoHwDecoderCount} HW codecs"
+                    }
+                    SettingsQuickLinkRow(
+                        title = stringResource(R.string.updates_title),
+                        summary = updateSummary,
+                        icon = VishIcons.Update,
+                        badgeText = if (updateUiState?.status == UpdateCheckStatus.UPDATE_AVAILABLE) "NEW" else null,
+                        testTag = "settings_updates_row",
+                        onClick = onOpenUpdates
+                    )
+                }
+                item(key = "quick_profile") {
+                    SettingsQuickLinkRow(
+                        title = stringResource(R.string.creator_profile_title),
+                        summary = "vishay • Instagram & GitHub",
+                        icon = VishIcons.Person,
+                        testTag = "settings_creator_profile_row",
+                        onClick = onOpenCreatorProfile
+                    )
+                }
+                item(key = "quick_coffee") {
+                    SettingsQuickLinkRow(
+                        title = stringResource(R.string.coffee_title),
+                        summary = "Support ongoing VISH PLAYER development",
+                        icon = VishIcons.Coffee,
+                        testTag = "settings_coffee_row",
+                        onClick = onOpenBuyMeACoffee
+                    )
+                }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        SettingsCreditSection()
+                item(key = "settings_credit_footer") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                    ) {
+                        SettingsCreditSection(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
+                        )
                     }
                 }
             }
         }
     }
+
+    longPressHelpCategory?.let { category ->
+        AlertDialog(
+            onDismissRequest = { longPressHelpCategory = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ExpressiveIconBadge(
+                        icon = categoryIcon(category),
+                        size = 42.dp,
+                        iconSize = 21.dp
+                    )
+                    Text(
+                        text = category.title,
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                }
+            },
+            text = {
+                Text(
+                    text = category.helpText,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val target = category
+                        longPressHelpCategory = null
+                        onOpenCategory(target)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Text("Open")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { longPressHelpCategory = null }) {
+                    Text("Got it")
+                }
+            }
+        )
+    }
 }
 
 @Composable
-private fun SettingsSectionCard(
-    title: String,
-    content: @Composable () -> Unit
+internal fun ExpressiveBackCircleButton(
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
-        modifier = Modifier.fillMaxWidth()
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        onClick = onClick,
+        modifier = modifier
+            .size(44.dp)
+            .minimumInteractiveComponentSize()
+            .testTag(testTag)
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = stringResource(R.string.action_back),
+                modifier = Modifier.size(22.dp)
             )
-            content()
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SettingsHubCategoryRow(
+    category: SettingsCategory,
+    summary: String,
+    icon: ImageVector,
+    badgeTint: Color,
+    iconTint: Color,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .combinedClickable(
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .testTag("settings_category_${category.name.lowercase()}")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp)
+        ) {
+            ExpressiveIconBadge(
+                icon = icon,
+                size = 46.dp,
+                iconSize = 22.dp,
+                containerColor = badgeTint,
+                iconTint = iconTint
+            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = category.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = VishIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsQuickLinkRow(
+    title: String,
+    summary: String,
+    icon: ImageVector,
+    testTag: String,
+    badgeText: String? = null,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(20.dp),
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            ExpressiveIconBadge(
+                icon = icon,
+                size = 42.dp,
+                iconSize = 20.dp,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                iconTint = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (!badgeText.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = VishIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+private fun categoryIcon(category: SettingsCategory): ImageVector = when (category) {
+    SettingsCategory.APPEARANCE -> VishIcons.Palette
+    SettingsCategory.PLAYER -> VishIcons.Movie
+    SettingsCategory.CODECS -> VishIcons.Memory
+    SettingsCategory.AUDIO -> VishIcons.Headphones
+    SettingsCategory.SUBTITLES -> VishIcons.Subtitles
+    SettingsCategory.GESTURES -> VishIcons.TouchApp
+    SettingsCategory.LIBRARY -> VishIcons.Storage
+    SettingsCategory.MUSIC_PLAYER -> VishIcons.MusicNote
+    SettingsCategory.DOCK -> VishIcons.DockView
+    SettingsCategory.ABOUT -> VishIcons.Info
+}
+
+private fun buildCategorySummary(
+    category: SettingsCategory,
+    uiState: LibraryUiState,
+    prefs: PlayerPreferences,
+    caps: DecoderCapabilities
+): String = when (category) {
+    SettingsCategory.APPEARANCE -> {
+        val colorDesc = if (prefs.dynamicColor) "Dynamic" else prefs.accentPreset.label
+        val motion = if (prefs.reducedMotion) "Reduced motion" else "Expressive spring"
+        "${prefs.themeMode.label}, $colorDesc • $motion"
+    }
+    SettingsCategory.PLAYER -> {
+        "${prefs.defaultOrientationMode.label}, ${prefs.defaultAspectRatio.label} • ${prefs.playerShortcuts.size} shortcuts"
+    }
+    SettingsCategory.CODECS -> {
+        "${prefs.defaultVideoDecoder.code} video, ${prefs.defaultAudioDecoder.code} audio • ${prefs.networkBufferProfile.label}"
+    }
+    SettingsCategory.AUDIO -> {
+        val focus = if (prefs.handleAudioFocus) "Audio focus on" else "Audio focus off"
+        val bg = if (prefs.defaultBackgroundPlayMusic) "Music BG on" else "Music BG off"
+        "$focus • $bg"
+    }
+    SettingsCategory.SUBTITLES -> {
+        "Primary ${prefs.primarySubtitleStyle.fontSizeSp.toInt()}sp • Secondary ${prefs.secondarySubtitleStyle.fontSizeSp.toInt()}sp"
+    }
+    SettingsCategory.GESTURES -> {
+        val enabledCount = listOf(
+            prefs.gestureConfig.doubleTapSeekEnabled,
+            prefs.gestureConfig.longPressSpeedEnabled,
+            prefs.gestureConfig.brightnessVolumeEnabled,
+            prefs.gestureConfig.zoomGesturesEnabled,
+            prefs.gestureConfig.horizontalSeekEnabled
+        ).count { it }
+        "$enabledCount/5 gestures active • ${prefs.doubleTapSeekSec}s tap, ${prefs.longPressSpeed}x hold"
+    }
+    SettingsCategory.LIBRARY -> {
+        val scan = if (prefs.autoScanLibrary) "Auto-scan on" else "Manual scan"
+        "${prefs.sortOption.label} (${prefs.sortOrder.label}) • ${uiState.safFolders.size} SAF folders • $scan"
+    }
+    SettingsCategory.MUSIC_PLAYER -> {
+        val popup = if (prefs.popupPlayerConfig.showPopupPlayer) prefs.popupPlayerConfig.sizePreset.label else "Popup off"
+        "Mini player: $popup • Lyrics ${prefs.lyricsConfig.fontSizeSp.toInt()}sp"
+    }
+    SettingsCategory.DOCK -> {
+        if (!prefs.dockConfig.isVisible) {
+            "Dock hidden • Using top section chips"
+        } else {
+            val searchDesc = if (prefs.dockConfig.showSearchButton) "Separate Search" else "Search hidden"
+            "${prefs.dockConfig.pillStyle.label} • ${prefs.dockConfig.indicatorStyle.label} • $searchDesc"
+        }
+    }
+    SettingsCategory.ABOUT -> {
+        "v${BuildConfig.VERSION_NAME} • ${caps.videoHwDecoderCount} HW decoders • Vikas Meena"
     }
 }
 

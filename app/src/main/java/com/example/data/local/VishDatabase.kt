@@ -53,6 +53,12 @@ data class SavedStreamEntity(
     val lastPlayedAtMs: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "favourite_tracks")
+data class FavouriteTrackEntity(
+    @PrimaryKey val uri: String,
+    val addedAtMs: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface PlaybackHistoryDao {
     @Query("SELECT * FROM playback_history ORDER BY lastPlayedAtMs DESC LIMIT 100")
@@ -104,15 +110,36 @@ interface SavedStreamDao {
     suspend fun clearAll()
 }
 
+@Dao
+interface FavouriteTrackDao {
+    @Query("SELECT uri FROM favourite_tracks ORDER BY addedAtMs DESC")
+    fun observeFavouriteUris(): Flow<List<String>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM favourite_tracks WHERE uri = :uri)")
+    suspend fun isFavourite(uri: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entity: FavouriteTrackEntity)
+
+    @Query("DELETE FROM favourite_tracks WHERE uri = :uri")
+    suspend fun deleteByUri(uri: String)
+}
+
 @Database(
-    entities = [PlaybackHistoryEntity::class, SafFolderEntity::class, SavedStreamEntity::class],
-    version = 2,
+    entities = [
+        PlaybackHistoryEntity::class,
+        SafFolderEntity::class,
+        SavedStreamEntity::class,
+        FavouriteTrackEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 abstract class VishDatabase : RoomDatabase() {
     abstract fun playbackHistoryDao(): PlaybackHistoryDao
     abstract fun safFolderDao(): SafFolderDao
     abstract fun savedStreamDao(): SavedStreamDao
+    abstract fun favouriteTrackDao(): FavouriteTrackDao
 
     companion object {
         @Volatile
@@ -139,6 +166,19 @@ abstract class VishDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS favourite_tracks (
+                        uri TEXT NOT NULL PRIMARY KEY,
+                        addedAtMs INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): VishDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -146,7 +186,7 @@ abstract class VishDatabase : RoomDatabase() {
                     VishDatabase::class.java,
                     "vish_player.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

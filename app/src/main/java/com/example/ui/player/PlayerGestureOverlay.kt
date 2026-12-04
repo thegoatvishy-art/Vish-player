@@ -10,6 +10,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -50,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.model.DoubleTapCenterAction
+import com.example.data.model.GestureSettingsConfig
 import com.example.data.model.SeekBarMath
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomState
@@ -87,6 +91,7 @@ fun PlayerGestureOverlay(
     longPressSpeed: Float,
     isLongPressBoostActive: Boolean,
     zoomState: ZoomState,
+    gestureConfig: GestureSettingsConfig = GestureSettingsConfig(),
     onSingleTap: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onToggleQuickZoom: () -> Unit,
@@ -95,6 +100,16 @@ fun PlayerGestureOverlay(
     onStartLongPressBoost: () -> Unit,
     onEndLongPressBoost: () -> Unit,
     onPinchZoom: (zoomFactor: Float) -> Unit,
+    onPinchZoomAndPan: (
+        zoomFactor: Float,
+        panDx: Float,
+        panDy: Float,
+        focalX: Float,
+        focalY: Float,
+        containerW: Float,
+        containerH: Float
+    ) -> Unit = { factor, _, _, _, _, _, _ -> onPinchZoom(factor) },
+    onLockedTap: (isLeftSide: Boolean) -> Unit = { onSingleTap() },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -112,14 +127,16 @@ fun PlayerGestureOverlay(
     val latestDur by rememberUpdatedState(durationMs)
     val latestSeekSec by rememberUpdatedState(doubleTapSeekSec)
     val latestCenterAction by rememberUpdatedState(doubleTapCenterAction)
+    val latestGestureConfig by rememberUpdatedState(gestureConfig)
     val latestOnSingleTap by rememberUpdatedState(onSingleTap)
+    val latestOnLockedTap by rememberUpdatedState(onLockedTap)
     val latestOnTogglePlayPause by rememberUpdatedState(onTogglePlayPause)
     val latestOnToggleQuickZoom by rememberUpdatedState(onToggleQuickZoom)
     val latestOnSeekCommit by rememberUpdatedState(onSeekCommit)
     val latestOnSeekStep by rememberUpdatedState(onSeekStep)
     val latestOnStartBoost by rememberUpdatedState(onStartLongPressBoost)
     val latestOnEndBoost by rememberUpdatedState(onEndLongPressBoost)
-    val latestOnPinchZoom by rememberUpdatedState(onPinchZoom)
+    val latestOnPinchZoomAndPan by rememberUpdatedState(onPinchZoomAndPan)
 
     var seekPreviewDeltaMs by remember { mutableLongStateOf(0L) }
     var seekPreviewTargetMs by remember { mutableLongStateOf(0L) }
@@ -211,7 +228,7 @@ fun PlayerGestureOverlay(
                             if (!change.pressed) break
                             if ((change.position - downPos).getDistance() > touchSlop) moved = true
                         }
-                        if (!moved) latestOnSingleTap()
+                        if (!moved) latestOnLockedTap(downPos.x < width * 0.5f)
                         return@awaitEachGesture
                     }
 
@@ -225,7 +242,11 @@ fun PlayerGestureOverlay(
 
                     val longPressJob = scope.launch {
                         delay(360L)
-                        if (mode == ActiveGestureMode.NONE && !hasMoved && !hadMultiTouch) {
+                        if (mode == ActiveGestureMode.NONE &&
+                            !hasMoved &&
+                            !hadMultiTouch &&
+                            latestGestureConfig.longPressSpeedEnabled
+                        ) {
                             mode = ActiveGestureMode.LONG_PRESS_SPEED
                             pendingSingleTapJob?.cancel()
                             latestOnStartBoost()
@@ -238,7 +259,7 @@ fun PlayerGestureOverlay(
                             val pressedChanges = event.changes.filter { it.pressed }
                             if (pressedChanges.isEmpty()) break
 
-                            // 2+ pointers -> Pure, Stable Uniform Pinch-to-Zoom (Zero Seeking / Zero Translation)
+                            // 2+ pointers -> Uniform Pinch-to-Zoom & Smooth Focal Pan
                             if (pressedChanges.size >= 2) {
                                 hadMultiTouch = true
                                 hasMoved = true
@@ -247,16 +268,30 @@ fun PlayerGestureOverlay(
                                 if (mode == ActiveGestureMode.LONG_PRESS_SPEED) {
                                     latestOnEndBoost()
                                 }
-                                if (mode != ActiveGestureMode.PINCH_ZOOM) {
-                                    mode = ActiveGestureMode.PINCH_ZOOM
-                                    showSeekIndicator = false
-                                    showBrightnessIndicator = false
-                                    showVolumeIndicator = false
-                                    showPinchIndicator = true
-                                } else {
-                                    val zoomFactor = event.calculateZoom()
-                                    if (zoomFactor.isFinite() && abs(zoomFactor - 1f) > 0.0025f) {
-                                        latestOnPinchZoom(zoomFactor)
+                                if (latestGestureConfig.zoomGesturesEnabled) {
+                                    if (mode != ActiveGestureMode.PINCH_ZOOM) {
+                                        mode = ActiveGestureMode.PINCH_ZOOM
+                                        showSeekIndicator = false
+                                        showBrightnessIndicator = false
+                                        showVolumeIndicator = false
+                                        showPinchIndicator = true
+                                    } else {
+                                        val zoomFactor = event.calculateZoom()
+                                        val pan = event.calculatePan()
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        val focalX = if (centroid.isSpecified && centroid.x.isFinite()) centroid.x else width / 2f
+                                        val focalY = if (centroid.isSpecified && centroid.y.isFinite()) centroid.y else height / 2f
+                                        if (zoomFactor.isFinite() && (abs(zoomFactor - 1f) > 0.002f || pan.getDistance() > 0.4f)) {
+                                            latestOnPinchZoomAndPan(
+                                                zoomFactor,
+                                                pan.x,
+                                                pan.y,
+                                                focalX,
+                                                focalY,
+                                                width,
+                                                height
+                                            )
+                                        }
                                     }
                                 }
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
@@ -284,14 +319,14 @@ fun PlayerGestureOverlay(
                                     val absX = abs(totalDelta.x)
                                     val absY = abs(totalDelta.y)
                                     if (absX > absY * 1.15f) {
-                                        if (latestIsSeekable && latestDur > 0L) {
+                                        if (latestGestureConfig.horizontalSeekEnabled && latestIsSeekable && latestDur > 0L) {
                                             mode = ActiveGestureMode.HORIZONTAL_SEEK
                                             startPositionMs = latestPos
                                             seekPreviewDeltaMs = 0L
                                             seekPreviewTargetMs = startPositionMs
                                             showSeekIndicator = true
                                         }
-                                    } else {
+                                    } else if (latestGestureConfig.brightnessVolumeEnabled) {
                                         if (downPos.x < width * 0.5f) {
                                             mode = ActiveGestureMode.VERTICAL_BRIGHTNESS
                                             startBrightness = readCurrentBrightness()
@@ -307,10 +342,11 @@ fun PlayerGestureOverlay(
                                 }
                             }
 
+                            val sensitivity = latestGestureConfig.gestureSensitivity.coerceIn(0.5f, 1.8f)
                             when (mode) {
                                 ActiveGestureMode.HORIZONTAL_SEEK -> {
                                     val fullSwipeMs = if (latestDur in 1L..90_000L) latestDur else 90_000L
-                                    val deltaMs = ((totalDelta.x / width) * fullSwipeMs).toLong()
+                                    val deltaMs = ((totalDelta.x / width) * fullSwipeMs * sensitivity).toLong()
                                     val target = SeekBarMath.clampSeekTarget(
                                         targetMs = startPositionMs + deltaMs,
                                         durationMs = latestDur,
@@ -321,12 +357,12 @@ fun PlayerGestureOverlay(
                                     change.consume()
                                 }
                                 ActiveGestureMode.VERTICAL_BRIGHTNESS -> {
-                                    val deltaFrac = -totalDelta.y / (height * 0.65f)
+                                    val deltaFrac = (-totalDelta.y / (height * 0.65f)) * sensitivity
                                     applyBrightness(startBrightness + deltaFrac)
                                     change.consume()
                                 }
                                 ActiveGestureMode.VERTICAL_VOLUME -> {
-                                    val deltaFrac = -totalDelta.y / (height * 0.65f)
+                                    val deltaFrac = (-totalDelta.y / (height * 0.65f)) * sensitivity
                                     applyVolume(startVolume + deltaFrac)
                                     change.consume()
                                 }
@@ -361,7 +397,11 @@ fun PlayerGestureOverlay(
                                         else -> TapZone.CENTER
                                     }
                                     val isDoubleTap = (now - lastTapTimeMs) <= 260L && lastTapZone == zone
-                                    if (isDoubleTap) {
+                                    val handleDoubleTap = isDoubleTap && (
+                                        (zone == TapZone.CENTER && (latestCenterAction != DoubleTapCenterAction.TOGGLE_ZOOM || latestGestureConfig.zoomGesturesEnabled)) ||
+                                            ((zone == TapZone.LEFT || zone == TapZone.RIGHT) && latestGestureConfig.doubleTapSeekEnabled)
+                                        )
+                                    if (handleDoubleTap) {
                                         pendingSingleTapJob?.cancel()
                                         lastTapTimeMs = now
                                         when (zone) {
@@ -427,7 +467,7 @@ fun PlayerGestureOverlay(
                 .padding(top = 28.dp)
         ) {
             Surface(
-                color = Color(0xCC111411),
+                color = Color(0xFF151917),
                 shape = RoundedCornerShape(20.dp)
             ) {
                 Row(
@@ -458,7 +498,7 @@ fun PlayerGestureOverlay(
             modifier = Modifier.align(Alignment.Center)
         ) {
             Surface(
-                color = Color(0xD9111411),
+                color = Color(0xFF151917),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(
@@ -520,7 +560,7 @@ fun PlayerGestureOverlay(
             modifier = Modifier.align(Alignment.Center)
         ) {
             Surface(
-                color = Color(0xD9111411),
+                color = Color(0xFF151917),
                 shape = RoundedCornerShape(18.dp)
             ) {
                 Row(
@@ -553,7 +593,7 @@ fun PlayerGestureOverlay(
                 .padding(start = 40.dp)
         ) {
             Surface(
-                color = Color(0xCC111411),
+                color = Color(0xFF151917),
                 shape = RoundedCornerShape(24.dp)
             ) {
                 Row(
@@ -586,7 +626,7 @@ fun PlayerGestureOverlay(
                 .padding(end = 40.dp)
         ) {
             Surface(
-                color = Color(0xCC111411),
+                color = Color(0xFF151917),
                 shape = RoundedCornerShape(24.dp)
             ) {
                 Row(
@@ -617,7 +657,7 @@ fun PlayerGestureOverlay(
             modifier = Modifier.align(Alignment.Center)
         ) {
             Surface(
-                color = Color(0xCC111411),
+                color = Color(0xFF151917),
                 shape = RoundedCornerShape(28.dp)
             ) {
                 Icon(
@@ -640,7 +680,7 @@ private fun VerticalMeterPill(
 ) {
     val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
     Surface(
-        color = Color(0xD9111411),
+        color = Color(0xFF151917),
         shape = RoundedCornerShape(20.dp)
     ) {
         Column(

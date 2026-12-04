@@ -8,12 +8,16 @@ import android.content.Intent
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
+import com.example.data.local.FavouriteTrackDao
+import com.example.data.local.FavouriteTrackEntity
 import com.example.data.local.PlaybackHistoryDao
 import com.example.data.local.PlaybackHistoryEntity
 import com.example.data.local.SafFolderDao
@@ -23,15 +27,24 @@ import com.example.data.local.SavedStreamEntity
 import com.example.data.local.VishDatabase
 import com.example.data.model.AudioItem
 import com.example.data.model.FileActionResult
+import com.example.data.model.LyricsConfig
+import com.example.data.model.LyricsStatus
+import com.example.data.model.ParsedLyrics
 import com.example.data.model.VideoFolder
 import com.example.data.model.VideoItem
 import com.example.data.model.VideoPropertiesInfo
+import com.example.player.LrcParser
+import com.example.player.LyricsEngine
+import com.example.player.LyricsFetchResult
+import com.example.player.LyricsQueryBuilder
+import com.example.player.TtmlLyricsParser
 import com.example.util.FileManagementUtils
 import com.example.util.FormatUtils
 import com.example.util.RenameValidationResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -39,7 +52,8 @@ class MediaLibraryRepository(
     private val context: Context,
     private val historyDao: PlaybackHistoryDao,
     private val safFolderDao: SafFolderDao,
-    private val savedStreamDao: SavedStreamDao = VishDatabase.getInstance(context).savedStreamDao()
+    private val savedStreamDao: SavedStreamDao = VishDatabase.getInstance(context).savedStreamDao(),
+    private val favouriteTrackDao: FavouriteTrackDao = VishDatabase.getInstance(context).favouriteTrackDao()
 ) {
     private data class CachedVideoMeta(
         val signature: String,
@@ -59,6 +73,7 @@ class MediaLibraryRepository(
     val allHistory: Flow<List<PlaybackHistoryEntity>> = historyDao.observeAllHistory()
     val safFolders: Flow<List<SafFolderEntity>> = safFolderDao.observeFolders()
     val savedStreams: Flow<List<SavedStreamEntity>> = savedStreamDao.observeStreams()
+    val favouriteUris: Flow<List<String>> = favouriteTrackDao.observeFavouriteUris()
 
     suspend fun addSafFolder(treeUri: Uri): SafFolderEntity? = withContext(Dispatchers.IO) {
         try {
@@ -932,5 +947,147 @@ class MediaLibraryRepository(
 
     suspend fun deleteSavedStream(url: String) = withContext(Dispatchers.IO) {
         savedStreamDao.deleteByUrl(url)
+    }
+
+    suspend fun toggleFavourite(uri: String): Boolean = withContext(Dispatchers.IO) {
+        if (favouriteTrackDao.isFavourite(uri)) {
+            favouriteTrackDao.deleteByUri(uri)
+            false
+        } else {
+            favouriteTrackDao.insert(FavouriteTrackEntity(uri = uri))
+            true
+        }
+    }
+
+    suspend fun loadLyricsFromUri(uri: Uri): ParsedLyrics? = withContext(Dispatchers.IO) {
+        try {
+            val label = uri.lastPathSegment?.substringAfterLast('/') ?: "External Lyrics"
+            val text = context.contentResolver.openInputStream(uri)?.use { stream ->
+                stream.bufferedReader().readText()
+            } ?: return@withContext null
+            val parsed = if (label.endsWith(".ttml", ignoreCase = true) || text.contains("<tt", ignoreCase = true)) {
+                TtmlLyricsParser.parse(text, label)
+            } else {
+                LrcParser.parse(text, label)
+            }
+            parsed.takeIf { it.lines.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun isNetworkAvailable(): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val activeNetwork = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            } else {
+                @Suppress("DEPRECATION")
+                cm.activeNetworkInfo?.isConnected == true
+            }
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    suspend fun findLyricsForTrack(
+        track: AudioItem,
+        config: LyricsConfig = LyricsConfig(),
+        onPhaseChanged: ((LyricsStatus, String?) -> Unit)? = null
+    ): LyricsFetchResult = withContext(Dispatchers.IO) {
+        val (embTitle, embArtist, embAlbum) = extractEmbeddedAudioMeta(track)
+        val localCandidate = findCompanionLyrics(track)
+        val query = LyricsQueryBuilder.build(
+            track = track,
+            embeddedTitle = embTitle,
+            embeddedArtist = embArtist,
+            embeddedAlbum = embAlbum
+        )
+        LyricsEngine.fetchLyrics(
+            track = track,
+            query = query,
+            localCandidate = localCandidate,
+            config = config,
+            isNetworkAvailable = isNetworkAvailable(),
+            onPhaseChanged = onPhaseChanged
+        )
+    }
+
+    private fun extractEmbeddedAudioMeta(track: AudioItem): Triple<String?, String?, String?> {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            val uri = Uri.parse(track.uri)
+            if (uri.scheme == "file" && uri.path != null) {
+                retriever.setDataSource(uri.path)
+            } else {
+                retriever.setDataSource(context, uri)
+            }
+            val t = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()?.takeIf { it.isNotBlank() }
+            val a = (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST))
+                ?.trim()?.takeIf { it.isNotBlank() }
+            val al = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim()?.takeIf { it.isNotBlank() }
+            Triple(t, a, al)
+        } catch (_: Exception) {
+            Triple(null, null, null)
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    suspend fun findCompanionLyrics(track: AudioItem): ParsedLyrics? = withContext(Dispatchers.IO) {
+        try {
+            val uri = Uri.parse(track.uri)
+            if (uri.scheme == "file") {
+                val mediaFile = uri.path?.let { File(it) }
+                if (mediaFile != null) {
+                    findSiblingLyricsFile(mediaFile)?.let { return@withContext it }
+                }
+            }
+            @Suppress("DEPRECATION")
+            context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.Audio.Media.DATA),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                if (dataCol >= 0 && cursor.moveToFirst()) {
+                    val path = cursor.getString(dataCol)
+                    if (!path.isNullOrBlank()) {
+                        findSiblingLyricsFile(File(path))?.let { return@withContext it }
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun findSiblingLyricsFile(mediaFile: File): ParsedLyrics? {
+        val parent = mediaFile.parentFile ?: return null
+        val base = mediaFile.nameWithoutExtension
+        val candidates = listOf(
+            File(parent, "$base.ttml"),
+            File(parent, "$base.lrc"),
+            File(parent, "$base.txt")
+        )
+        for (file in candidates) {
+            if (file.exists() && file.canRead()) {
+                val content = file.readText()
+                val parsed = if (file.extension.equals("ttml", ignoreCase = true) || content.contains("<tt", ignoreCase = true)) {
+                    TtmlLyricsParser.parse(content, file.name)
+                } else {
+                    LrcParser.parse(content, file.name)
+                }
+                if (parsed.lines.isNotEmpty()) return parsed
+            }
+        }
+        return null
     }
 }

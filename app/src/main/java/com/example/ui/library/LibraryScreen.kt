@@ -10,8 +10,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -34,14 +41,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,10 +73,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -92,6 +109,7 @@ import com.example.ui.components.VideoThumbnailBox
 import com.example.ui.components.VishFloatingBottomDock
 import com.example.ui.icons.VishIcons
 import com.example.util.FormatUtils
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,23 +118,68 @@ fun LibraryScreen(
     musicViewModel: MusicViewModel,
     onOpenFolder: (folderId: String, folderName: String) -> Unit,
     onOpenVideo: (uri: String, title: String, isOnline: Boolean) -> Unit,
+    onOpenRecentlyPlayed: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val musicState by musicViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     var showSortSheet by remember { mutableStateOf(false) }
+    var isUnifiedSearchOpen by remember { mutableStateOf(false) }
     var hasAutoPromptedPermission by remember { mutableStateOf(false) }
 
     var contextMenuVideo by remember { mutableStateOf<VideoItem?>(null) }
     var renameTargetVideo by remember { mutableStateOf<VideoItem?>(null) }
     var deleteTargetVideo by remember { mutableStateOf<VideoItem?>(null) }
     var showPropertiesSheet by remember { mutableStateOf(false) }
+    var isDockDragging by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = uiState.selectedDockDestination != DockDestination.VIDEO_PLAYER) {
-        viewModel.selectDockDestination(DockDestination.VIDEO_PLAYER)
+    val dockOrder = DockDestination.DEFAULT_ORDER
+    val reducedMotion = uiState.preferences.reducedMotion
+
+    val initialPage = remember(dockOrder) {
+        dockOrder.indexOf(uiState.selectedDockDestination).coerceAtLeast(0)
+    }
+    val pagerState = rememberPagerState(
+        initialPage = initialPage,
+        pageCount = { dockOrder.size }
+    )
+
+    LaunchedEffect(uiState.selectedDockDestination, dockOrder) {
+        val targetIndex = dockOrder.indexOf(uiState.selectedDockDestination)
+        if (targetIndex >= 0 && targetIndex != pagerState.currentPage && !pagerState.isScrollInProgress) {
+            if (reducedMotion) {
+                pagerState.scrollToPage(targetIndex)
+            } else {
+                pagerState.animateScrollToPage(
+                    page = targetIndex,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress, dockOrder) {
+        if (!pagerState.isScrollInProgress) {
+            val settledDest = dockOrder.getOrNull(pagerState.currentPage)
+            if (settledDest != null && settledDest != uiState.selectedDockDestination) {
+                viewModel.selectDockDestination(settledDest)
+            }
+        }
+    }
+
+    BackHandler(enabled = isUnifiedSearchOpen) {
+        isUnifiedSearchOpen = false
+    }
+
+    BackHandler(enabled = !isUnifiedSearchOpen && uiState.selectedDockDestination != dockOrder.first()) {
+        viewModel.selectDockDestination(dockOrder.first())
     }
 
     val consentLauncher = rememberLauncherForActivityResult(
@@ -163,8 +226,10 @@ fun LibraryScreen(
         val audioGranted = hasDeviceAudioPermission(context)
         viewModel.updateVideoPermission(videoGranted)
         viewModel.updateAudioPermission(audioGranted)
-        viewModel.refreshLibrarySilent()
-        viewModel.refreshAudioLibrarySilent()
+        if (uiState.preferences.autoScanLibrary) {
+            viewModel.refreshLibrarySilent()
+            viewModel.refreshAudioLibrarySilent()
+        }
     }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
@@ -184,9 +249,85 @@ fun LibraryScreen(
         }
     }
 
-    val bottomInsetPadding = if (musicState.currentTrack != null) 176.dp else 108.dp
+    fun handleDockSelection(destination: DockDestination) {
+        isUnifiedSearchOpen = false
+        viewModel.selectDockDestination(destination)
+        val idx = dockOrder.indexOf(destination)
+        if (idx >= 0 && idx != pagerState.currentPage) {
+            coroutineScope.launch {
+                if (reducedMotion) {
+                    pagerState.scrollToPage(idx)
+                } else {
+                    pagerState.animateScrollToPage(
+                        page = idx,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
+                }
+            }
+        }
+    }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val popupEnabled = uiState.preferences.popupPlayerConfig.showPopupPlayer
+    val (musicMorphState, musicNestedScroll) = rememberUnifiedMusicMorphState(
+        musicState = musicState,
+        showPopupPlayer = popupEnabled,
+        reducedMotion = reducedMotion,
+        onSetNowPlayingExpanded = { musicViewModel.setNowPlayingExpanded(it) }
+    )
+
+    fun handlePlayResume() {
+        // When an audio track is loaded, single tap toggles Pause/Resume in place without opening Full Music Player
+        if (musicState.currentTrack != null) {
+            musicViewModel.togglePlayPause()
+            return
+        }
+        val latest = uiState.recentHistory.firstOrNull()
+        when {
+            latest == null -> {
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar("No playback history yet")
+                }
+            }
+            latest.mediaType == PlaybackHistoryEntity.TYPE_AUDIO -> {
+                val matchedTrack = uiState.audioTracks.find { it.uri == latest.uri }
+                if (matchedTrack != null) {
+                    musicViewModel.playTrack(matchedTrack, uiState.audioTracks)
+                } else {
+                    musicViewModel.playHistoryAudio(
+                        uri = latest.uri,
+                        title = latest.title,
+                        artist = latest.artist,
+                        artworkUri = latest.artworkUri,
+                        durationMs = latest.durationMs
+                    )
+                }
+            }
+            else -> {
+                val queue = uiState.videoHistory
+                    .map { PlaylistEntry(it.uri, it.title, it.isOnline) }
+                viewModel.setPlaybackQueue(queue)
+                onOpenVideo(latest.uri, latest.title, latest.isOnline)
+            }
+        }
+    }
+
+    val dockVisible = uiState.preferences.dockConfig.isVisible
+    val popupVisible = musicState.currentTrack != null && popupEnabled && !musicMorphState.isDockedMode
+    val bottomInsetPadding = when {
+        popupVisible && dockVisible -> 182.dp
+        popupVisible -> 108.dp
+        dockVisible -> 108.dp
+        else -> 24.dp
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(musicNestedScroll)
+    ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
@@ -202,6 +343,20 @@ fun LibraryScreen(
                         containerColor = MaterialTheme.colorScheme.background,
                         titleContentColor = MaterialTheme.colorScheme.primary
                     ),
+                    navigationIcon = {
+                        if (isUnifiedSearchOpen) {
+                            IconButton(
+                                onClick = { isUnifiedSearchOpen = false },
+                                modifier = Modifier.testTag("unified_search_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = stringResource(R.string.action_back),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    },
                     title = {
                         Column {
                             Text(
@@ -212,7 +367,13 @@ fun LibraryScreen(
                                 ),
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            if (uiState.selectedDockDestination != DockDestination.VIDEO_PLAYER) {
+                            if (isUnifiedSearchOpen) {
+                                Text(
+                                    text = stringResource(R.string.action_search),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else if (uiState.selectedDockDestination != DockDestination.VIDEO_PLAYER) {
                                 Text(
                                     text = uiState.selectedDockDestination.accessibilityLabel,
                                     style = MaterialTheme.typography.labelSmall,
@@ -222,7 +383,7 @@ fun LibraryScreen(
                         }
                     },
                     actions = {
-                        if (uiState.selectedDockDestination == DockDestination.VIDEO_PLAYER) {
+                        if (!isUnifiedSearchOpen && uiState.selectedDockDestination == DockDestination.VIDEO_PLAYER) {
                             IconButton(
                                 onClick = { openFileLauncher.launch(arrayOf("video/*")) },
                                 modifier = Modifier.testTag("library_open_file_button")
@@ -254,6 +415,18 @@ fun LibraryScreen(
                                 )
                             }
                         }
+                        if (!isUnifiedSearchOpen) {
+                            IconButton(
+                                onClick = { isUnifiedSearchOpen = true },
+                                modifier = Modifier.testTag("library_search_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = stringResource(R.string.action_search),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = onOpenSettings,
                             modifier = Modifier.testTag("library_settings_button")
@@ -268,162 +441,212 @@ fun LibraryScreen(
                 )
             }
         ) { innerPadding ->
-            Box(
-                contentAlignment = Alignment.TopCenter,
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                if (!dockVisible && !isUnifiedSearchOpen) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .widthIn(max = 680.dp)
+                            .fillMaxWidth()
+                    ) {
+                        items(dockOrder, key = { it.name }) { dest ->
+                            FilterChip(
+                                selected = uiState.selectedDockDestination == dest,
+                                onClick = { handleDockSelection(dest) },
+                                label = { Text(dest.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            )
+                        }
+                    }
+                }
+
                 val maxContentModifier = Modifier
                     .widthIn(max = 680.dp)
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
 
-                Crossfade(
-                    targetState = uiState.selectedDockDestination,
-                    animationSpec = tween(durationMillis = if (uiState.preferences.reducedMotion) 0 else 180),
-                    label = "dock_tab_crossfade",
-                    modifier = maxContentModifier
-                ) { destination ->
-                    when (destination) {
-                        DockDestination.VIDEO_PLAYER -> {
-                            VideoLibraryContent(
-                                uiState = uiState,
-                                bottomInsetPadding = bottomInsetPadding,
-                                onPullToRefresh = { viewModel.pullToRefresh() },
-                                onRequestVideoPermission = {
-                                    videoPermissionLauncher.launch(requiredVideoScanPermissions())
-                                },
-                                onOpenFolder = onOpenFolder
+                if (isUnifiedSearchOpen) {
+                    UnifiedSearchTab(
+                        uiState = uiState,
+                        musicState = musicState,
+                        bottomInsetPadding = bottomInsetPadding,
+                        onQueryChange = { viewModel.updateUnifiedSearchQuery(it) },
+                        onSelectCategory = { viewModel.setUnifiedSearchCategory(it) },
+                        onOpenVideo = { video, list ->
+                            viewModel.setPlaybackQueue(
+                                list.map { PlaylistEntry(it.uri, it.title, it.isOnline) }
                             )
-                        }
+                            onOpenVideo(video.uri, video.title, video.isOnline)
+                        },
+                        onOpenFolder = onOpenFolder,
+                        onPlayAudio = { track, list ->
+                            musicViewModel.playTrack(track, list)
+                        },
+                        onPlayStream = { url, customTitle ->
+                            viewModel.recordAndOpenStream(url, customTitle) { finalUrl, finalTitle ->
+                                onOpenVideo(finalUrl, finalTitle, true)
+                            }
+                        },
+                        onLongClickVideo = { contextMenuVideo = it },
+                        modifier = maxContentModifier
+                    )
+                } else {
+                    HorizontalPager(
+                        state = pagerState,
+                        userScrollEnabled = !isDockDragging,
+                        beyondViewportPageCount = 1,
+                        flingBehavior = PagerDefaults.flingBehavior(
+                            state = pagerState,
+                            snapPositionalThreshold = 0.35f,
+                            snapAnimationSpec = if (reducedMotion) {
+                                snap()
+                            } else {
+                                spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            }
+                        ),
+                        key = { page -> dockOrder[page].name },
+                        modifier = maxContentModifier.testTag("main_horizontal_pager")
+                    ) { page ->
+                        when (dockOrder[page]) {
+                            DockDestination.VIDEO_PLAYER -> {
+                                VideoLibraryContent(
+                                    uiState = uiState,
+                                    bottomInsetPadding = bottomInsetPadding,
+                                    onPullToRefresh = { viewModel.pullToRefresh() },
+                                    onRequestVideoPermission = {
+                                        videoPermissionLauncher.launch(requiredVideoScanPermissions())
+                                    },
+                                    onOpenFolder = onOpenFolder
+                                )
+                            }
 
-                        DockDestination.MUSIC_PLAYER -> {
-                            MusicLibraryTab(
-                                uiState = uiState,
-                                musicState = musicState,
-                                bottomInsetPadding = bottomInsetPadding,
-                                onUpdateAudioPermission = { viewModel.updateAudioPermission(it) },
-                                onRefreshAudio = { viewModel.refreshAudioLibrary() },
-                                onPullToRefreshAudio = { viewModel.pullToRefreshAudio() },
-                                onPickAudioUri = { picked ->
-                                    viewModel.resolvePickedAudio(picked) { track ->
-                                        musicViewModel.playTrack(track, listOf(track))
-                                    }
-                                },
-                                onPlayTrack = { track, queue ->
-                                    musicViewModel.playTrack(track, queue)
-                                }
-                            )
-                        }
+                            DockDestination.MUSIC_PLAYER -> {
+                                MusicLibraryTab(
+                                    uiState = uiState,
+                                    musicState = musicState,
+                                    bottomInsetPadding = bottomInsetPadding,
+                                    onUpdateAudioPermission = { viewModel.updateAudioPermission(it) },
+                                    onRefreshAudio = { viewModel.refreshAudioLibrary() },
+                                    onPullToRefreshAudio = { viewModel.pullToRefreshAudio() },
+                                    onPickAudioUri = { picked ->
+                                        viewModel.resolvePickedAudio(picked) { track ->
+                                            musicViewModel.playTrack(track, listOf(track))
+                                        }
+                                    },
+                                    onPlayTrack = { track, queue ->
+                                        musicViewModel.playTrack(track, queue)
+                                    },
+                                    onToggleFavourite = { track ->
+                                        musicViewModel.toggleFavourite(track.uri)
+                                    },
+                                    onAddToQueue = { track ->
+                                        musicViewModel.addToQueue(track)
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar("Added \"${track.title}\" to queue")
+                                        }
+                                    },
+                                    reducedMotion = reducedMotion
+                                )
+                            }
 
-                        DockDestination.ONLINE_STREAMS -> {
-                            OnlineStreamsTab(
-                                savedStreams = uiState.savedStreams,
-                                bottomInsetPadding = bottomInsetPadding,
-                                onPlayStream = { url, customTitle ->
-                                    viewModel.recordAndOpenStream(url, customTitle) { finalUrl, finalTitle ->
-                                        onOpenVideo(finalUrl, finalTitle, true)
-                                    }
-                                },
-                                onDeleteSavedStream = { viewModel.deleteSavedStream(it) }
-                            )
-                        }
+                            DockDestination.ONLINE_STREAMS -> {
+                                OnlineStreamsTab(
+                                    savedStreams = uiState.savedStreams,
+                                    bottomInsetPadding = bottomInsetPadding,
+                                    onPlayStream = { url, customTitle ->
+                                        viewModel.recordAndOpenStream(url, customTitle) { finalUrl, finalTitle ->
+                                            onOpenVideo(finalUrl, finalTitle, true)
+                                        }
+                                    },
+                                    onDeleteSavedStream = { viewModel.deleteSavedStream(it) }
+                                )
+                            }
 
-                        DockDestination.RECENTLY_PLAYED -> {
-                            RecentlyPlayedContent(
-                                uiState = uiState,
-                                bottomInsetPadding = bottomInsetPadding,
-                                onSelectFilter = { viewModel.setHistoryFilter(it) },
-                                onClearHistory = { viewModel.clearHistory() },
-                                onClickEntry = { entry ->
-                                    if (entry.mediaType == PlaybackHistoryEntity.TYPE_AUDIO) {
-                                        musicViewModel.playHistoryAudio(
-                                            uri = entry.uri,
-                                            title = entry.title,
-                                            artist = entry.artist,
-                                            artworkUri = entry.artworkUri,
-                                            durationMs = entry.durationMs
-                                        )
-                                    } else {
-                                        val queue = uiState.recentHistory
-                                            .filter { it.mediaType != PlaybackHistoryEntity.TYPE_AUDIO }
-                                            .map { PlaylistEntry(it.uri, it.title, it.isOnline) }
-                                        viewModel.setPlaybackQueue(queue)
-                                        onOpenVideo(entry.uri, entry.title, entry.isOnline)
-                                    }
-                                },
-                                onDeleteEntry = { viewModel.deleteRecentItem(it) }
-                            )
-                        }
-
-                        DockDestination.SEARCH -> {
-                            UnifiedSearchTab(
-                                uiState = uiState,
-                                musicState = musicState,
-                                bottomInsetPadding = bottomInsetPadding,
-                                onQueryChange = { viewModel.updateUnifiedSearchQuery(it) },
-                                onSelectCategory = { viewModel.setUnifiedSearchCategory(it) },
-                                onOpenVideo = { video, list ->
-                                    viewModel.setPlaybackQueue(
-                                        list.map { PlaylistEntry(it.uri, it.title, it.isOnline) }
-                                    )
-                                    onOpenVideo(video.uri, video.title, video.isOnline)
-                                },
-                                onOpenFolder = onOpenFolder,
-                                onPlayAudio = { track, list ->
-                                    musicViewModel.playTrack(track, list)
-                                },
-                                onPlayStream = { url, customTitle ->
-                                    viewModel.recordAndOpenStream(url, customTitle) { finalUrl, finalTitle ->
-                                        onOpenVideo(finalUrl, finalTitle, true)
-                                    }
-                                },
-                                onLongClickVideo = { contextMenuVideo = it }
-                            )
+                            DockDestination.HISTORY -> {
+                                RecentlyPlayedContent(
+                                    uiState = uiState,
+                                    bottomInsetPadding = bottomInsetPadding,
+                                    onSelectFilter = { viewModel.setHistoryFilter(it) },
+                                    onClearHistory = { viewModel.clearHistory() },
+                                    onClickEntry = { entry ->
+                                        if (entry.mediaType == PlaybackHistoryEntity.TYPE_AUDIO) {
+                                            val matched = uiState.audioTracks.find { it.uri == entry.uri }
+                                            if (matched != null) {
+                                                musicViewModel.playTrack(matched, uiState.audioTracks)
+                                            } else {
+                                                musicViewModel.playHistoryAudio(
+                                                    uri = entry.uri,
+                                                    title = entry.title,
+                                                    artist = entry.artist,
+                                                    artworkUri = entry.artworkUri,
+                                                    durationMs = entry.durationMs
+                                                )
+                                            }
+                                        } else {
+                                            val queue = uiState.videoHistory
+                                                .map { PlaylistEntry(it.uri, it.title, it.isOnline) }
+                                            viewModel.setPlaybackQueue(queue)
+                                            onOpenVideo(entry.uri, entry.title, entry.isOnline)
+                                        }
+                                    },
+                                    onDeleteEntry = { viewModel.deleteRecentItem(it) }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Single unified floating bottom dock (+ mini music player when active)
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        // Single unified floating bottom dock (Play/Resume circle synchronizes with docked music morph)
+        val dockSwipeDensity = androidx.compose.ui.platform.LocalDensity.current
+        val dockSwipeSpanPx = remember(dockSwipeDensity) { with(dockSwipeDensity) { 210.dp.toPx() } }
+        VishFloatingBottomDock(
+            selectedDestination = uiState.selectedDockDestination,
+            onSelectDestination = ::handleDockSelection,
+            reducedMotion = reducedMotion,
+            dockConfig = uiState.preferences.dockConfig,
+            onReorderDestinations = { viewModel.setDockOrder(it) },
+            isResumeActivePlaying = musicState.isPlaying,
+            isDockedMusicActive = musicState.currentTrack != null && musicMorphState.isDockedMode,
+            hasLoadedMusic = musicState.currentTrack != null,
+            hasResumableMedia = uiState.recentHistory.isNotEmpty() || musicState.currentTrack != null,
+            onPlayResume = ::handlePlayResume,
+            pagePosition = {
+                (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    .coerceIn(0f, (dockOrder.size - 1).coerceAtLeast(0).toFloat())
+            },
+            onDragActiveChange = { isDockDragging = it },
+            dockedMorphFraction = { (1f - musicMorphState.progress).coerceIn(0f, 1f) },
+            onDockButtonBoundsChanged = { bounds -> musicMorphState.dockButtonBoundsInRoot = bounds },
+            onDockSwipeUpDrag = if (musicState.currentTrack != null) {
+                { deltaY -> musicMorphState.dragFromDockUp(deltaY, dockSwipeSpanPx) }
+            } else null,
+            onDockSwipeUpEnd = if (musicState.currentTrack != null) {
+                { dy, vy, cancelled -> musicMorphState.endDockSwipeUp(dy, vy, cancelled) }
+            } else null,
             modifier = Modifier.align(Alignment.BottomCenter)
-        ) {
-            if (musicState.currentTrack != null) {
-                MusicMiniPlayerBar(
-                    musicState = musicState,
-                    onTogglePlayPause = { musicViewModel.togglePlayPause() },
-                    onPlayNext = { musicViewModel.playNext() },
-                    onExpand = { musicViewModel.setNowPlayingExpanded(true) },
-                    onDismiss = { musicViewModel.stopAndDismiss() }
-                )
-            }
-            VishFloatingBottomDock(
-                selectedDestination = uiState.selectedDockDestination,
-                onSelectDestination = { viewModel.selectDockDestination(it) },
-                reducedMotion = uiState.preferences.reducedMotion
-            )
-        }
-    }
-
-    if (musicState.isNowPlayingExpanded && musicState.currentTrack != null) {
-        MusicNowPlayingSheet(
-            musicState = musicState,
-            onDismiss = { musicViewModel.setNowPlayingExpanded(false) },
-            onTogglePlayPause = { musicViewModel.togglePlayPause() },
-            onPlayNext = { musicViewModel.playNext() },
-            onPlayPrevious = { musicViewModel.playPrevious() },
-            onSeekTo = { musicViewModel.seekTo(it) },
-            onToggleShuffle = { musicViewModel.toggleShuffle() },
-            onCycleRepeat = { musicViewModel.cycleRepeatMode() },
-            onSelectSpeed = { musicViewModel.setPlaybackSpeed(it) },
-            onToggleBackgroundPlay = { musicViewModel.toggleBackgroundPlay() },
-            onSelectQueueItem = { track -> musicViewModel.playTrack(track, musicState.queue) }
         )
     }
+
+    UnifiedMusicOverlayHost(
+        musicState = musicState,
+        preferences = uiState.preferences,
+        morphState = musicMorphState,
+        musicViewModel = musicViewModel
+    )
 
     if (showSortSheet) {
         SortBottomSheet(
@@ -622,7 +845,7 @@ private fun FolderCard(
                 )
             } else {
                 Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.size(width = 76.dp, height = 58.dp)
                 ) {

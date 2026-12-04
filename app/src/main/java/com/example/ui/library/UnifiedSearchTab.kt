@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -23,10 +24,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,19 +32,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AudioItem
-import com.example.data.model.PlaylistEntry
 import com.example.data.model.SearchCategory
 import com.example.data.model.StreamUrlValidator
 import com.example.data.model.VideoItem
 import com.example.player.MusicUiState
+import com.example.ui.components.ExpressiveIconBadge
+import com.example.ui.components.ExpressiveSectionHeader
 import com.example.ui.components.MetadataChip
 import com.example.ui.icons.VishIcons
 
@@ -108,11 +109,28 @@ fun UnifiedSearchTab(
     }
     val isDirectUrl = remember(query) { StreamUrlValidator.isValidStreamUrl(query) }
 
+    // For idle "Browse Your Library" matching Reference Image 1
+    val browseMusic = remember(uiState.audioTracks, category) {
+        if (category == SearchCategory.ALL || category == SearchCategory.MUSIC) {
+            uiState.audioTracks.take(8)
+        } else emptyList()
+    }
+    val browseVideos = remember(uiState.allVideos, category) {
+        if (category == SearchCategory.ALL || category == SearchCategory.VIDEOS) {
+            uiState.allVideos.take(8)
+        } else emptyList()
+    }
+    val browseStreams = remember(uiState.savedStreams, category) {
+        if (category == SearchCategory.ALL || category == SearchCategory.STREAMS) {
+            uiState.savedStreams.take(5)
+        } else emptyList()
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = 8.dp,
+            top = 4.dp,
             bottom = bottomInsetPadding
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -120,49 +138,99 @@ fun UnifiedSearchTab(
             .fillMaxSize()
             .testTag("unified_search_tab")
     ) {
+        item(key = "unified_search_heading") {
+            Text(
+                text = stringResource(R.string.action_search),
+                style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(bottom = 2.dp)
+            )
+        }
+
+        // Expressive Pill Search Bar with scalloped trailing badge matching Reference Image 1
         item(key = "unified_search_bar") {
-            OutlinedTextField(
-                value = uiState.unifiedSearchQuery,
-                onValueChange = onQueryChange,
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.unified_search_hint),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                leadingIcon = {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(30.dp),
+                border = BorderStroke(
+                    width = 1.4.dp,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 7.dp, bottom = 7.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
                     )
-                },
-                trailingIcon = {
-                    if (uiState.unifiedSearchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onQueryChange("") },
-                            modifier = Modifier.testTag("unified_search_clear")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.action_close)
+
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (uiState.unifiedSearchQuery.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.unified_search_hint),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        BasicTextField(
+                            value = uiState.unifiedSearchQuery,
+                            onValueChange = onQueryChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("unified_search_input")
+                        )
                     }
-                },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                ),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("unified_search_input")
-            )
+
+                    if (uiState.unifiedSearchQuery.isNotEmpty()) {
+                        ExpressiveIconBadge(
+                            icon = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                            size = 40.dp,
+                            iconSize = 20.dp,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier
+                                .clickable { onQueryChange("") }
+                                .testTag("unified_search_clear")
+                        )
+                    } else {
+                        ExpressiveIconBadge(
+                            icon = VishIcons.MusicNote,
+                            contentDescription = stringResource(R.string.search_section_music),
+                            size = 40.dp,
+                            iconSize = 20.dp,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.clickable {
+                                val next = if (category == SearchCategory.MUSIC) {
+                                    SearchCategory.ALL
+                                } else {
+                                    SearchCategory.MUSIC
+                                }
+                                onSelectCategory(next)
+                            }
+                        )
+                    }
+                }
+            }
         }
 
         item(key = "unified_search_categories") {
@@ -189,11 +257,11 @@ fun UnifiedSearchTab(
             item(key = "direct_url_launch") {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .clickable { onPlayStream(query, "") }
                 ) {
                     Row(
@@ -226,37 +294,85 @@ fun UnifiedSearchTab(
         }
 
         if (query.isBlank()) {
-            item(key = "unified_search_idle") {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 40.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                        modifier = Modifier.size(40.dp)
-                    )
+            val hasAnyMedia = browseMusic.isNotEmpty() || browseVideos.isNotEmpty() || browseStreams.isNotEmpty()
+            if (!hasAnyMedia) {
+                item(key = "unified_search_idle") {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 40.dp)
+                    ) {
+                        ExpressiveIconBadge(
+                            icon = Icons.Rounded.Search,
+                            size = 56.dp,
+                            iconSize = 26.dp
+                        )
+                        Text(
+                            text = stringResource(R.string.unified_search_idle_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.unified_search_summary,
+                                uiState.allVideos.size,
+                                uiState.audioTracks.size,
+                                uiState.savedStreams.size
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                item(key = "browse_library_heading") {
                     Text(
-                        text = stringResource(R.string.unified_search_idle_title),
-                        style = MaterialTheme.typography.titleMedium,
+                        text = stringResource(R.string.search_browse_library),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center
+                        modifier = Modifier.padding(top = 4.dp)
                     )
-                    Text(
-                        text = stringResource(
-                            R.string.unified_search_summary,
-                            uiState.allVideos.size,
-                            uiState.audioTracks.size,
-                            uiState.savedStreams.size
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
+                }
+
+                if (browseMusic.isNotEmpty()) {
+                    items(browseMusic, key = { "browse_music:${it.uri}" }) { track ->
+                        AudioTrackCard(
+                            track = track,
+                            isActive = musicState.currentTrack?.uri == track.uri,
+                            isPlaying = musicState.currentTrack?.uri == track.uri && musicState.isPlaying,
+                            onClick = { onPlayAudio(track, uiState.audioTracks.ifEmpty { browseMusic }) }
+                        )
+                    }
+                }
+
+                if (browseVideos.isNotEmpty()) {
+                    item(key = "browse_videos_sub") {
+                        ExpressiveSectionHeader(stringResource(R.string.search_section_videos))
+                    }
+                    items(browseVideos, key = { "browse_video:${it.uri}" }) { video ->
+                        VideoRowCard(
+                            video = video,
+                            showFolderChip = true,
+                            onClick = { onOpenVideo(video, browseVideos) },
+                            onLongClick = { onLongClickVideo(video) }
+                        )
+                    }
+                }
+
+                if (browseStreams.isNotEmpty()) {
+                    item(key = "browse_streams_sub") {
+                        ExpressiveSectionHeader(stringResource(R.string.search_section_streams))
+                    }
+                    items(browseStreams, key = { "browse_stream:${it.url}" }) { stream ->
+                        SavedStreamCard(
+                            stream = stream,
+                            onClick = { onPlayStream(stream.url, stream.title) }
+                        )
+                    }
                 }
             }
         } else if (
@@ -283,15 +399,15 @@ fun UnifiedSearchTab(
         } else {
             if (matchingFolders.isNotEmpty()) {
                 item(key = "search_folders_header") {
-                    SearchSectionHeader(stringResource(R.string.search_section_folders))
+                    ExpressiveSectionHeader(stringResource(R.string.search_section_folders))
                 }
                 items(matchingFolders, key = { "folder:${it.id}" }) { folder ->
                     Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable { onOpenFolder(folder.id, folder.name) }
                     ) {
                         Row(
@@ -299,10 +415,10 @@ fun UnifiedSearchTab(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.padding(12.dp)
                         ) {
-                            Icon(
-                                imageVector = VishIcons.Folder,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
+                            ExpressiveIconBadge(
+                                icon = VishIcons.Folder,
+                                size = 40.dp,
+                                iconSize = 20.dp
                             )
                             Text(
                                 text = folder.name,
@@ -318,7 +434,7 @@ fun UnifiedSearchTab(
 
             if (matchingVideos.isNotEmpty()) {
                 item(key = "search_videos_header") {
-                    SearchSectionHeader(stringResource(R.string.search_section_videos))
+                    ExpressiveSectionHeader(stringResource(R.string.search_section_videos))
                 }
                 items(matchingVideos, key = { "video:${it.uri}" }) { video ->
                     VideoRowCard(
@@ -332,7 +448,7 @@ fun UnifiedSearchTab(
 
             if (matchingMusic.isNotEmpty()) {
                 item(key = "search_music_header") {
-                    SearchSectionHeader(stringResource(R.string.search_section_music))
+                    ExpressiveSectionHeader(stringResource(R.string.search_section_music))
                 }
                 items(matchingMusic, key = { "music:${it.uri}" }) { track ->
                     AudioTrackCard(
@@ -346,7 +462,7 @@ fun UnifiedSearchTab(
 
             if (matchingStreams.isNotEmpty()) {
                 item(key = "search_streams_header") {
-                    SearchSectionHeader(stringResource(R.string.search_section_streams))
+                    ExpressiveSectionHeader(stringResource(R.string.search_section_streams))
                 }
                 items(matchingStreams, key = { "stream:${it.url}" }) { stream ->
                     SavedStreamCard(
@@ -357,14 +473,4 @@ fun UnifiedSearchTab(
             }
         }
     }
-}
-
-@Composable
-private fun SearchSectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 4.dp)
-    )
 }

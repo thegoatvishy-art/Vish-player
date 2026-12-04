@@ -504,6 +504,18 @@ object RecentlyPlayedRoute
 object SettingsRoute
 
 @Serializable
+data class SettingsDetailRoute(val categoryId: String)
+
+@Serializable
+object UpdatesRoute
+
+@Serializable
+object CreatorProfileRoute
+
+@Serializable
+object BuyMeACoffeeRoute
+
+@Serializable
 data class PlayerRoute(
     val uri: String,
     val title: String,
@@ -514,11 +526,22 @@ enum class DockDestination(
     val label: String,
     val accessibilityLabel: String
 ) {
-    VIDEO_PLAYER("Videos", "Video Player"),
-    MUSIC_PLAYER("Music", "Music Player"),
+    VIDEO_PLAYER("Video", "Video"),
+    MUSIC_PLAYER("Audio", "Audio"),
     ONLINE_STREAMS("Streams", "Online Streams"),
-    RECENTLY_PLAYED("Recent", "Recently Played"),
-    SEARCH("Search", "Search")
+    HISTORY("History", "History");
+
+    companion object {
+        val DEFAULT_ORDER: List<DockDestination> = listOf(
+            VIDEO_PLAYER,
+            MUSIC_PLAYER,
+            ONLINE_STREAMS,
+            HISTORY
+        )
+
+        fun normalizeOrder(@Suppress("UNUSED_PARAMETER") order: List<DockDestination>): List<DockDestination> =
+            DEFAULT_ORDER
+    }
 }
 
 enum class ThemeMode(val label: String) {
@@ -527,11 +550,326 @@ enum class ThemeMode(val label: String) {
     DARK("Dark")
 }
 
+enum class AccentPalettePreset(val label: String, val previewHex: Long) {
+    EXPRESSIVE_SAGE("Sage Green", 0xFFA5D6A7),
+    OCEAN_BLUE("Ocean Blue", 0xFF8ECAFF),
+    AMBER_GOLD("Amber Gold", 0xFFF3C677),
+    ROSE_QUARTZ("Rose Quartz", 0xFFFFB1C8),
+    VIOLET_PULSE("Violet Pulse", 0xFFD3BCFF)
+}
+
+enum class NetworkBufferProfile(
+    val label: String,
+    val description: String,
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val bufferForPlaybackMs: Int,
+    val bufferForRebufferMs: Int
+) {
+    FAST_START("Fast Start", "Low startup latency for local & fast Wi-Fi", 6_000, 24_000, 1_000, 2_000),
+    BALANCED("Balanced", "Recommended mix of quick start and stability", 12_000, 45_000, 1_500, 3_500),
+    HIGH_STABILITY("High Buffer", "Larger buffer for slower or unstable streams", 20_000, 75_000, 2_500, 5_000)
+}
+
+enum class PlayerShortcutId(val label: String, val description: String) {
+    BACKGROUND_PLAY("Background Playback", "Continue audio playback when leaving the video player"),
+    LOCK("Player Lock", "Lock screen gestures and player controls"),
+    ZOOM("Zoom Controls", "Open Fit/Fill/Uniform and X/Y split zoom controls"),
+    LONG_PRESS_SPEED("Long-Press Speed", "Toggle long-press speed boost gesture"),
+    PIP("Picture-in-Picture", "Enter floating system PiP window"),
+    ORIENTATION("Screen Orientation", "Toggle Auto, Portrait, and Landscape orientation"),
+    SPEED("Playback Speed", "Open compact playback speed selector"),
+    ASPECT_RATIO("Aspect Ratio", "Cycle Fit, Fill, Stretch, 16:9, and 4:3"),
+    AUDIO("Audio Track", "Switch audio track or load external audio"),
+    SUBTITLES("Subtitles", "Select and style primary or secondary subtitles")
+}
+
+object PlayerShortcutDefaults {
+    val DEFAULT_ORDER: List<PlayerShortcutId> = listOf(
+        PlayerShortcutId.LOCK,
+        PlayerShortcutId.ORIENTATION,
+        PlayerShortcutId.SPEED,
+        PlayerShortcutId.ZOOM,
+        PlayerShortcutId.BACKGROUND_PLAY,
+        PlayerShortcutId.PIP
+    )
+}
+
+data class GestureSettingsConfig(
+    val doubleTapSeekEnabled: Boolean = true,
+    val longPressSpeedEnabled: Boolean = true,
+    val brightnessVolumeEnabled: Boolean = true,
+    val zoomGesturesEnabled: Boolean = true,
+    val horizontalSeekEnabled: Boolean = true,
+    val gestureSensitivity: Float = 1.0f
+)
+
+enum class DockPillStyle(val label: String) {
+    FLOATING_PILL("Floating Pill"),
+    COMPACT_PILL("Compact Pill"),
+    SOFT_CAPSULE("Elevated Capsule")
+}
+
+enum class DockIndicatorStyle(val label: String) {
+    PILL("Expressive Pill"),
+    CIRCLE("Soft Circle"),
+    UNDERLINE("Minimal Bar")
+}
+
+enum class DockIndicatorAnimation(val label: String) {
+    JELLY_SPRING("Jelly Spring"),
+    SMOOTH_SLIDE("Smooth Slide"),
+    INSTANT("Instant")
+}
+
+enum class DockSearchButtonStyle(val label: String) {
+    PRIMARY_CIRCLE("Primary Circle"),
+    TONAL_CIRCLE("Tonal Circle"),
+    OUTLINED_CIRCLE("Outlined Circle")
+}
+
+data class DockCustomizationConfig(
+    val isVisible: Boolean = true,
+    val showLabels: Boolean = false,
+    val showSearchButton: Boolean = true,
+    val pillStyle: DockPillStyle = DockPillStyle.FLOATING_PILL,
+    val indicatorStyle: DockIndicatorStyle = DockIndicatorStyle.PILL,
+    val indicatorAnimation: DockIndicatorAnimation = DockIndicatorAnimation.JELLY_SPRING,
+    val dockSpacingDp: Int = 12,
+    val searchButtonStyle: DockSearchButtonStyle = DockSearchButtonStyle.PRIMARY_CIRCLE,
+    val iconScale: Float = 1.0f,
+    val dockOrder: List<DockDestination> = DockDestination.DEFAULT_ORDER
+) {
+    val showPlayResumeButton: Boolean get() = showSearchButton
+    val normalizedOrder: List<DockDestination> get() = DockDestination.normalizeOrder(dockOrder)
+}
+
+enum class PopupSizePreset(val label: String) {
+    COMPACT("Compact"),
+    STANDARD("Standard"),
+    LARGE("Expanded")
+}
+
+enum class PopupBackgroundStyle(val label: String) {
+    ARTWORK_TINT("Artwork Tint"),
+    SURFACE_TONAL("Material Tonal"),
+    HIGH_CONTRAST("High Contrast")
+}
+
+enum class PopupControlOrder(val label: String) {
+    PLAY_THEN_NEXT("Play/Pause → Next"),
+    NEXT_THEN_PLAY("Next → Play/Pause"),
+    MINIMAL_PLAY("Play/Pause Only")
+}
+
+data class PopupPlayerConfig(
+    val showPopupPlayer: Boolean = true,
+    val showArtwork: Boolean = true,
+    val showTitle: Boolean = true,
+    val showArtist: Boolean = true,
+    val showPrevious: Boolean = false,
+    val showPlayPause: Boolean = true,
+    val showNext: Boolean = true,
+    val showFavourite: Boolean = false,
+    val showQueue: Boolean = false,
+    val showProgress: Boolean = true,
+    val sizePreset: PopupSizePreset = PopupSizePreset.STANDARD,
+    val artworkSizeDp: Int = 46,
+    val backgroundStyle: PopupBackgroundStyle = PopupBackgroundStyle.ARTWORK_TINT,
+    val cornerRadiusDp: Int = 26,
+    val animateArtwork: Boolean = true,
+    val animationIntensity: Float = 1.0f,
+    val animationSpeed: Float = 1.0f,
+    val controlOrder: PopupControlOrder = PopupControlOrder.PLAY_THEN_NEXT,
+    val swipeRightNext: Boolean = true,
+    val swipeLeftPrev: Boolean = true,
+    val swipeUpExpand: Boolean = true,
+    val swipeDownCollapse: Boolean = true
+)
+
+enum class LyricsFontStyle(val label: String) {
+    BOLD_EXPRESSIVE("Expressive Bold"),
+    CLEAN_SANS("Clean Sans"),
+    SERIF_EDITORIAL("Editorial Serif")
+}
+
+enum class LyricsHighlightStyle(val label: String) {
+    GLOW_AND_SCALE("Scale & Emphasis"),
+    ACCENT_FILL("Primary Accent"),
+    UNDERLINE_HIGHLIGHT("Clean Contrast")
+}
+
+enum class LyricsBackgroundStyle(val label: String) {
+    ARTWORK_GRADIENT("Artwork Gradient"),
+    AMOLED_DARK("Pure AMOLED"),
+    SURFACE_SOFT("Tonal Surface")
+}
+
+enum class LyricsSyncType(val label: String) {
+    WORD_SYNCED("Word-synced"),
+    LINE_SYNCED("Line-synced"),
+    UNSYNCED("Unsynced"),
+    NONE("None")
+}
+
+enum class LyricsStatus(val label: String) {
+    IDLE("Idle"),
+    SEARCHING("Searching for lyrics"),
+    FETCHING_SOURCES("Fetching from available sources"),
+    COMPARING_RESULTS("Comparing results"),
+    LOADED("Lyrics loaded"),
+    NO_LYRICS_FOUND("No lyrics found"),
+    NETWORK_ERROR("Network error"),
+    PROVIDER_UNAVAILABLE("Provider unavailable"),
+    API_KEY_REQUIRED("API key required")
+}
+
+enum class ProviderAvailability {
+    AVAILABLE,
+    API_KEY_REQUIRED,
+    UNAVAILABLE
+}
+
+enum class LyricsSource(
+    val displayName: String,
+    val description: String,
+    val requiresConfig: Boolean = false,
+    val configKeyName: String = ""
+) {
+    AUTO("Auto", "Searches all available providers and picks the best synced match"),
+    IRC_RED_BEST("Irc.red – Best Match / Word-synced", "Word-by-word TTML / LRC best match via lrc.red"),
+    IRC_RED_CURRENT("Irc.red – Current Word-synced", "Current catalog word-synced lookup via lrc.red"),
+    BINI_LYRICS("BiniLyrics", "am-lyrics / binimum multi-provider synced lyrics"),
+    BETTER_LYRICS("BetterLyrics", "TTML word-synced and syllable lyrics via BetterLyrics"),
+    BETTER_LYRICS_PORTATO("BetterLyrics Portato", "BetterLyrics Portato QQ word-synced endpoint"),
+    LYRICS_PLUS("LyricsPlus – Word-synced", "Word-synced syllable lyrics via LyricsPlus mirrors"),
+    SIMP_MUSIC("SimpMusic", "SimpMusic rich-synced & LRC community database"),
+    YOUTUBE_CAPTIONS("YouTube Captions", "Timed captions & subtitles from YouTube tracks"),
+    YOUTUBE_MUSIC("YouTube Music", "Lyrics sheet via YouTube Music browse API"),
+    MEGALOBIZ("Megalobiz", "Megalobiz synced LRC archive search"),
+    KUGOU("KuGou", "KuGou KRC karaoke word-synced & LRC lyrics"),
+    LRCLIB("LRCLIB", "Open-source synced & plain lyrics archive"),
+    MUSIXMATCH(
+        displayName = "Musixmatch",
+        description = "Musixmatch matcher API (optional MUSIXMATCH_API environment variable)",
+        requiresConfig = true,
+        configKeyName = "MUSIXMATCH_API"
+    ),
+    GENIUS(
+        displayName = "Genius",
+        description = "Genius search & song page lyrics (optional GENIUS_API_KEY environment variable)",
+        requiresConfig = true,
+        configKeyName = "GENIUS_API_KEY"
+    )
+}
+
+data class LyricsConfig(
+    val fontSizeSp: Float = 26f,
+    val fontStyle: LyricsFontStyle = LyricsFontStyle.BOLD_EXPRESSIVE,
+    val highlightStyle: LyricsHighlightStyle = LyricsHighlightStyle.GLOW_AND_SCALE,
+    val inactiveOpacity: Float = 0.42f,
+    val bounceAnimation: Boolean = true,
+    val animationIntensity: Float = 1.0f,
+    val scrollSpeed: Float = 1.0f,
+    val backgroundStyle: LyricsBackgroundStyle = LyricsBackgroundStyle.ARTWORK_GRADIENT,
+    val animationsEnabled: Boolean = true,
+    val autoScrollEnabled: Boolean = true,
+    val selectedSource: LyricsSource = LyricsSource.AUTO,
+    val syncOffsetMs: Long = 0L,
+    val preferWordSynced: Boolean = true,
+    val autoFallbackLineSynced: Boolean = true
+)
+
+data class LyricWord(
+    val timestampMs: Long,
+    val text: String
+)
+
+data class LyricLine(
+    val timestampMs: Long?,
+    val text: String,
+    val words: List<LyricWord> = emptyList()
+)
+
+data class ParsedLyrics(
+    val lines: List<LyricLine> = emptyList(),
+    val isSynchronized: Boolean = false,
+    val hasWordTiming: Boolean = false,
+    val sourceLabel: String = "",
+    val source: LyricsSource? = null
+) {
+    val syncType: LyricsSyncType
+        get() = when {
+            lines.isEmpty() -> LyricsSyncType.NONE
+            hasWordTiming -> LyricsSyncType.WORD_SYNCED
+            isSynchronized -> LyricsSyncType.LINE_SYNCED
+            else -> LyricsSyncType.UNSYNCED
+        }
+}
+
+data class ProviderLyricsOutcome(
+    val source: LyricsSource,
+    val status: LyricsStatus,
+    val lyrics: ParsedLyrics? = null,
+    val matchScore: Double = 0.0,
+    val matchedTitle: String = "",
+    val matchedArtist: String = "",
+    val matchedAlbum: String = "",
+    val matchedDurationSec: Long? = null,
+    val detailMessage: String? = null,
+    val latencyMs: Long = 0L
+)
+
+enum class SettingsCategory(
+    val title: String,
+    val helpText: String
+) {
+    APPEARANCE(
+        title = "Appearance",
+        helpText = "Customize app theme (Light, Dark, System), Material You Dynamic Color, accent color presets, reduced motion, and dynamic artwork backdrops."
+    ),
+    PLAYER(
+        title = "Player",
+        helpText = "Configure default screen orientation, aspect ratio, zoom memory, PiP, background playback, resume behavior, and bottom-left player shortcuts."
+    ),
+    CODECS(
+        title = "Codecs and Playback",
+        helpText = "Choose Hardware, Hardware+, or Software decoders, adjust streaming buffer size, and toggle seek compatibility flags for local MP4/TS files."
+    ),
+    AUDIO(
+        title = "Audio",
+        helpText = "Manage audio focus handling, background music/video playback defaults, and default audio decoding preferences."
+    ),
+    SUBTITLES(
+        title = "Subtitles",
+        helpText = "Style primary and secondary subtitle tracks independently: font size, text color, background box opacity, outline/shadow edges, and vertical position."
+    ),
+    GESTURES(
+        title = "Gestures",
+        helpText = "Enable or disable double-tap seek, long-press speed boost, brightness/volume vertical swipes, pinch-to-zoom, horizontal scrub, and sensitivity."
+    ),
+    LIBRARY(
+        title = "Library and Storage",
+        helpText = "Manage video folders via Storage Access Framework, sorting rules, automatic MediaStore scanning, and playback history."
+    ),
+    MUSIC_PLAYER(
+        title = "Music Player",
+        helpText = "Customize the floating Popup Mini Player layout, artwork animation, swipe gestures, and Fullscreen Lyrics typography and motion."
+    ),
+    DOCK(
+        title = "Dock Customization",
+        helpText = "Customize the four-item floating dock pill, swipe or long-press drag navigation, selection indicator style & spring animation, spacing, labels, and the circular Play/Resume button."
+    ),
+    ABOUT(
+        title = "About, Updates and Credits",
+        helpText = "Inspect app version and device hardware decoders, check creator Profile links, open Buy Me a Coffee, and view credits."
+    )
+}
+
 enum class HistoryFilter(val label: String) {
     ALL("All"),
-    VIDEOS("Videos"),
-    MUSIC("Music"),
-    STREAMS("Streams")
+    VIDEO("Video History"),
+    AUDIO("Audio History")
 }
 
 enum class SearchCategory(val label: String) {

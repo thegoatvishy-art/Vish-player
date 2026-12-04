@@ -10,8 +10,29 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AccentPalettePreset
+import com.example.data.model.AspectRatioMode
 import com.example.data.model.AudioDecoderMode
+import com.example.data.model.DockCustomizationConfig
+import com.example.data.model.DockDestination
+import com.example.data.model.DockIndicatorAnimation
+import com.example.data.model.DockIndicatorStyle
+import com.example.data.model.DockPillStyle
+import com.example.data.model.DockSearchButtonStyle
 import com.example.data.model.DoubleTapCenterAction
+import com.example.data.model.GestureSettingsConfig
+import com.example.data.model.LyricsBackgroundStyle
+import com.example.data.model.LyricsConfig
+import com.example.data.model.LyricsFontStyle
+import com.example.data.model.LyricsHighlightStyle
+import com.example.data.model.NetworkBufferProfile
+import com.example.data.model.PlayerShortcutDefaults
+import com.example.data.model.PlayerShortcutId
+import com.example.data.model.PopupBackgroundStyle
+import com.example.data.model.PopupControlOrder
+import com.example.data.model.PopupPlayerConfig
+import com.example.data.model.PopupSizePreset
+import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.SubtitleEdgeStyle
@@ -19,6 +40,10 @@ import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.ThemeMode
 import com.example.data.model.VideoDecoderMode
+import com.example.data.model.ZoomMath
+import com.example.data.model.ZoomMode
+import com.example.data.model.ZoomState
+import com.example.update.UpdatePreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -37,7 +62,28 @@ data class PlayerPreferences(
     val secondarySubtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig.DefaultSecondary,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
-    val reducedMotion: Boolean = false
+    val reducedMotion: Boolean = false,
+    val accentPreset: AccentPalettePreset = AccentPalettePreset.EXPRESSIVE_SAGE,
+    val dynamicArtworkBackground: Boolean = true,
+    val musicArtworkAnimation: Boolean = true,
+    val defaultOrientationMode: ScreenOrientationMode = ScreenOrientationMode.AUTO,
+    val defaultAspectRatio: AspectRatioMode = AspectRatioMode.FIT,
+    val defaultBackgroundPlayVideo: Boolean = false,
+    val defaultBackgroundPlayMusic: Boolean = true,
+    val pipEnabled: Boolean = true,
+    val rememberCustomZoom: Boolean = true,
+    val savedZoomState: ZoomState = ZoomState(),
+    val autoScanLibrary: Boolean = true,
+    val networkBufferProfile: NetworkBufferProfile = NetworkBufferProfile.BALANCED,
+    val ignoreMp4EditLists: Boolean = true,
+    val allowNonIdrKeyframes: Boolean = true,
+    val handleAudioFocus: Boolean = true,
+    val playerShortcuts: List<PlayerShortcutId> = PlayerShortcutDefaults.DEFAULT_ORDER,
+    val gestureConfig: GestureSettingsConfig = GestureSettingsConfig(),
+    val dockConfig: DockCustomizationConfig = DockCustomizationConfig(),
+    val popupPlayerConfig: PopupPlayerConfig = PopupPlayerConfig(),
+    val lyricsConfig: LyricsConfig = LyricsConfig(),
+    val updatePreferences: UpdatePreferences = UpdatePreferences()
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -72,30 +118,135 @@ class PreferencesRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
+        val ACCENT_PRESET = stringPreferencesKey("accent_preset")
+        val DYNAMIC_ARTWORK_BG = booleanPreferencesKey("dynamic_artwork_bg")
+        val MUSIC_ARTWORK_ANIM = booleanPreferencesKey("music_artwork_anim")
+
+        // Player & Playback
+        val DEFAULT_ORIENTATION = stringPreferencesKey("default_orientation")
+        val DEFAULT_ASPECT_RATIO = stringPreferencesKey("default_aspect_ratio")
+        val DEFAULT_BG_PLAY_VIDEO = booleanPreferencesKey("default_bg_play_video")
+        val DEFAULT_BG_PLAY_MUSIC = booleanPreferencesKey("default_bg_play_music")
+        val PIP_ENABLED = booleanPreferencesKey("pip_enabled")
+        val REMEMBER_CUSTOM_ZOOM = booleanPreferencesKey("remember_custom_zoom")
+        val SAVED_ZOOM_MODE = stringPreferencesKey("saved_zoom_mode")
+        val SAVED_ZOOM_UNIFORM = floatPreferencesKey("saved_zoom_uniform")
+        val SAVED_ZOOM_SPLIT_X = floatPreferencesKey("saved_zoom_split_x")
+        val SAVED_ZOOM_SPLIT_Y = floatPreferencesKey("saved_zoom_split_y")
+        val AUTO_SCAN_LIBRARY = booleanPreferencesKey("auto_scan_library")
+        val NETWORK_BUFFER_PROFILE = stringPreferencesKey("network_buffer_profile")
+        val IGNORE_MP4_EDIT_LISTS = booleanPreferencesKey("ignore_mp4_edit_lists")
+        val ALLOW_NON_IDR_KEYFRAMES = booleanPreferencesKey("allow_non_idr_keyframes")
+        val HANDLE_AUDIO_FOCUS = booleanPreferencesKey("handle_audio_focus")
+        val PLAYER_SHORTCUTS = stringPreferencesKey("player_shortcuts")
+
+        // Gestures
+        val GESTURE_DOUBLE_TAP = booleanPreferencesKey("gesture_double_tap")
+        val GESTURE_LONG_PRESS = booleanPreferencesKey("gesture_long_press")
+        val GESTURE_BRIGHTNESS_VOL = booleanPreferencesKey("gesture_brightness_vol")
+        val GESTURE_ZOOM = booleanPreferencesKey("gesture_zoom")
+        val GESTURE_HORIZ_SEEK = booleanPreferencesKey("gesture_horiz_seek")
+        val GESTURE_SENSITIVITY = floatPreferencesKey("gesture_sensitivity")
+
+        // Dock Customization
+        val DOCK_VISIBLE = booleanPreferencesKey("dock_visible")
+        val DOCK_SHOW_LABELS = booleanPreferencesKey("dock_show_labels")
+        val DOCK_SHOW_SEARCH = booleanPreferencesKey("dock_show_search")
+        val DOCK_PILL_STYLE = stringPreferencesKey("dock_pill_style")
+        val DOCK_INDICATOR_STYLE = stringPreferencesKey("dock_indicator_style")
+        val DOCK_INDICATOR_ANIM = stringPreferencesKey("dock_indicator_anim")
+        val DOCK_SPACING_DP = intPreferencesKey("dock_spacing_dp")
+        val DOCK_SEARCH_STYLE = stringPreferencesKey("dock_search_style")
+        val DOCK_ICON_SCALE = floatPreferencesKey("dock_icon_scale")
+        val DOCK_ORDER = stringPreferencesKey("dock_order")
+
+        // Popup Mini Player Customization
+        val POPUP_SHOW = booleanPreferencesKey("popup_show")
+        val POPUP_ARTWORK = booleanPreferencesKey("popup_artwork")
+        val POPUP_TITLE = booleanPreferencesKey("popup_title")
+        val POPUP_ARTIST = booleanPreferencesKey("popup_artist")
+        val POPUP_PREV = booleanPreferencesKey("popup_prev")
+        val POPUP_PLAY_PAUSE = booleanPreferencesKey("popup_play_pause")
+        val POPUP_NEXT = booleanPreferencesKey("popup_next")
+        val POPUP_FAV = booleanPreferencesKey("popup_fav")
+        val POPUP_QUEUE = booleanPreferencesKey("popup_queue")
+        val POPUP_PROGRESS = booleanPreferencesKey("popup_progress")
+        val POPUP_SIZE = stringPreferencesKey("popup_size")
+        val POPUP_ARTWORK_SIZE = intPreferencesKey("popup_artwork_size")
+        val POPUP_BG_STYLE = stringPreferencesKey("popup_bg_style")
+        val POPUP_CORNER_RADIUS = intPreferencesKey("popup_corner_radius")
+        val POPUP_ANIMATE_ART = booleanPreferencesKey("popup_animate_art")
+        val POPUP_ANIM_INTENSITY = floatPreferencesKey("popup_anim_intensity")
+        val POPUP_ANIM_SPEED = floatPreferencesKey("popup_anim_speed")
+        val POPUP_CONTROL_ORDER = stringPreferencesKey("popup_control_order")
+        val POPUP_SWIPE_RIGHT = booleanPreferencesKey("popup_swipe_right")
+        val POPUP_SWIPE_LEFT = booleanPreferencesKey("popup_swipe_left")
+        val POPUP_SWIPE_UP = booleanPreferencesKey("popup_swipe_up")
+        val POPUP_SWIPE_DOWN = booleanPreferencesKey("popup_swipe_down")
+
+        // Lyrics Customization
+        val LYRICS_FONT_SIZE = floatPreferencesKey("lyrics_font_size")
+        val LYRICS_FONT_STYLE = stringPreferencesKey("lyrics_font_style")
+        val LYRICS_HIGHLIGHT_STYLE = stringPreferencesKey("lyrics_highlight_style")
+        val LYRICS_INACTIVE_OPACITY = floatPreferencesKey("lyrics_inactive_opacity")
+        val LYRICS_BOUNCE = booleanPreferencesKey("lyrics_bounce")
+        val LYRICS_ANIM_INTENSITY = floatPreferencesKey("lyrics_anim_intensity")
+        val LYRICS_SCROLL_SPEED = floatPreferencesKey("lyrics_scroll_speed")
+        val LYRICS_BG_STYLE = stringPreferencesKey("lyrics_bg_style")
+        val LYRICS_ANIMS_ENABLED = booleanPreferencesKey("lyrics_anims_enabled")
+        val LYRICS_AUTO_SCROLL = booleanPreferencesKey("lyrics_auto_scroll")
+        val LYRICS_SOURCE = stringPreferencesKey("lyrics_source")
+        val LYRICS_SYNC_OFFSET_MS = longPreferencesKey("lyrics_sync_offset_ms")
+        val LYRICS_PREFER_WORD_SYNCED = booleanPreferencesKey("lyrics_prefer_word_synced")
+        val LYRICS_AUTO_FALLBACK_LINE = booleanPreferencesKey("lyrics_auto_fallback_line")
+
+        // In-App Updates
+        val UPDATE_AUTO_CHECK = booleanPreferencesKey("update_auto_check")
+        val UPDATE_LAST_CHECK_MS = longPreferencesKey("update_last_check_ms")
+        val UPDATE_LAST_CHECKED_VERSION = stringPreferencesKey("update_last_checked_version")
+        val UPDATE_SKIPPED_TAG = stringPreferencesKey("update_skipped_tag")
+        val UPDATE_SKIPPED_CODE = longPreferencesKey("update_skipped_code")
+        val UPDATE_LAST_KNOWN_VERSION = stringPreferencesKey("update_last_known_version")
+        val UPDATE_LAST_KNOWN_URL = stringPreferencesKey("update_last_known_url")
+        val UPDATE_PENDING_APK_PATH = stringPreferencesKey("update_pending_apk_path")
+        val UPDATE_PENDING_APK_VERSION = stringPreferencesKey("update_pending_apk_version")
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.vishDataStore.data.map { prefs ->
         val def1 = SubtitleStyleConfig.DefaultPrimary
         val def2 = SubtitleStyleConfig.DefaultSecondary
+        val defDock = DockCustomizationConfig()
+        val defPopup = PopupPlayerConfig()
+        val defLyrics = LyricsConfig()
+        val defGesture = GestureSettingsConfig()
+
+        val shortcutsRaw = prefs[Keys.PLAYER_SHORTCUTS]
+        val parsedShortcuts = when {
+            shortcutsRaw == null -> PlayerShortcutDefaults.DEFAULT_ORDER
+            shortcutsRaw == "__NONE__" -> emptyList()
+            shortcutsRaw.isBlank() -> PlayerShortcutDefaults.DEFAULT_ORDER
+            else -> shortcutsRaw.split(',')
+                .mapNotNull { token -> PlayerShortcutId.entries.find { it.name == token.trim() } }
+                .distinct()
+                .ifEmpty { PlayerShortcutDefaults.DEFAULT_ORDER }
+        }
+
+        val parsedDockOrder = DockDestination.DEFAULT_ORDER
 
         PlayerPreferences(
-            sortOption = prefs[Keys.SORT_OPTION]?.let { name ->
-                SortOption.entries.find { it.name == name }
-            } ?: SortOption.DATE,
-            sortOrder = prefs[Keys.SORT_ORDER]?.let { name ->
-                SortOrder.entries.find { it.name == name }
-            } ?: SortOrder.DESCENDING,
+            sortOption = prefs[Keys.SORT_OPTION]?.let { n -> SortOption.entries.find { it.name == n } } ?: SortOption.DATE,
+            sortOrder = prefs[Keys.SORT_ORDER]?.let { n -> SortOrder.entries.find { it.name == n } } ?: SortOrder.DESCENDING,
             longPressSpeed = (prefs[Keys.LONG_PRESS_SPEED] ?: 2.0f).coerceIn(1.25f, 4.0f),
             doubleTapSeekSec = (prefs[Keys.DOUBLE_TAP_SEEK_SEC] ?: 10).coerceIn(5, 60),
-            doubleTapCenterAction = prefs[Keys.DOUBLE_TAP_CENTER_ACTION]?.let { name ->
-                DoubleTapCenterAction.entries.find { it.name == name }
+            doubleTapCenterAction = prefs[Keys.DOUBLE_TAP_CENTER_ACTION]?.let { n ->
+                DoubleTapCenterAction.entries.find { it.name == n }
             } ?: DoubleTapCenterAction.PLAY_PAUSE,
             rememberPosition = prefs[Keys.REMEMBER_POSITION] ?: true,
-            defaultVideoDecoder = prefs[Keys.DEFAULT_VIDEO_DECODER]?.let { name ->
-                VideoDecoderMode.entries.find { it.name == name }
+            defaultVideoDecoder = prefs[Keys.DEFAULT_VIDEO_DECODER]?.let { n ->
+                VideoDecoderMode.entries.find { it.name == n }
             } ?: VideoDecoderMode.HW,
-            defaultAudioDecoder = prefs[Keys.DEFAULT_AUDIO_DECODER]?.let { name ->
-                AudioDecoderMode.entries.find { it.name == name }
+            defaultAudioDecoder = prefs[Keys.DEFAULT_AUDIO_DECODER]?.let { n ->
+                AudioDecoderMode.entries.find { it.name == n }
             } ?: AudioDecoderMode.SW,
             primarySubtitleStyle = SubtitleStyleConfig(
                 textColorArgb = prefs[Keys.SUB1_TEXT_COLOR] ?: def1.textColorArgb,
@@ -117,11 +268,111 @@ class PreferencesRepository(private val context: Context) {
                 } ?: def2.edgeStyle,
                 verticalPositionFraction = (prefs[Keys.SUB2_POS_Y] ?: def2.verticalPositionFraction).coerceIn(0.06f, 0.94f)
             ),
-            themeMode = prefs[Keys.THEME_MODE]?.let { name ->
-                ThemeMode.entries.find { it.name == name }
-            } ?: ThemeMode.SYSTEM,
+            themeMode = prefs[Keys.THEME_MODE]?.let { n -> ThemeMode.entries.find { it.name == n } } ?: ThemeMode.SYSTEM,
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
-            reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false
+            reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
+            accentPreset = prefs[Keys.ACCENT_PRESET]?.let { n ->
+                AccentPalettePreset.entries.find { it.name == n }
+            } ?: AccentPalettePreset.EXPRESSIVE_SAGE,
+            dynamicArtworkBackground = prefs[Keys.DYNAMIC_ARTWORK_BG] ?: true,
+            musicArtworkAnimation = prefs[Keys.MUSIC_ARTWORK_ANIM] ?: true,
+            defaultOrientationMode = prefs[Keys.DEFAULT_ORIENTATION]?.let { n ->
+                ScreenOrientationMode.entries.find { it.name == n }
+            } ?: ScreenOrientationMode.AUTO,
+            defaultAspectRatio = prefs[Keys.DEFAULT_ASPECT_RATIO]?.let { n ->
+                AspectRatioMode.entries.find { it.name == n }
+            } ?: AspectRatioMode.FIT,
+            defaultBackgroundPlayVideo = prefs[Keys.DEFAULT_BG_PLAY_VIDEO] ?: false,
+            defaultBackgroundPlayMusic = prefs[Keys.DEFAULT_BG_PLAY_MUSIC] ?: true,
+            pipEnabled = prefs[Keys.PIP_ENABLED] ?: true,
+            rememberCustomZoom = prefs[Keys.REMEMBER_CUSTOM_ZOOM] ?: true,
+            savedZoomState = ZoomState(
+                mode = prefs[Keys.SAVED_ZOOM_MODE]?.let { n -> ZoomMode.entries.find { it.name == n } } ?: ZoomMode.UNIFORM,
+                uniformScale = (prefs[Keys.SAVED_ZOOM_UNIFORM] ?: ZoomMath.DEFAULT_SCALE).coerceIn(ZoomMath.MIN_SCALE, ZoomMath.MAX_SCALE),
+                splitScaleX = (prefs[Keys.SAVED_ZOOM_SPLIT_X] ?: ZoomMath.DEFAULT_SCALE).coerceIn(ZoomMath.MIN_SCALE, ZoomMath.MAX_SCALE),
+                splitScaleY = (prefs[Keys.SAVED_ZOOM_SPLIT_Y] ?: ZoomMath.DEFAULT_SCALE).coerceIn(ZoomMath.MIN_SCALE, ZoomMath.MAX_SCALE)
+            ),
+            autoScanLibrary = prefs[Keys.AUTO_SCAN_LIBRARY] ?: true,
+            networkBufferProfile = prefs[Keys.NETWORK_BUFFER_PROFILE]?.let { n ->
+                NetworkBufferProfile.entries.find { it.name == n }
+            } ?: NetworkBufferProfile.BALANCED,
+            ignoreMp4EditLists = prefs[Keys.IGNORE_MP4_EDIT_LISTS] ?: true,
+            allowNonIdrKeyframes = prefs[Keys.ALLOW_NON_IDR_KEYFRAMES] ?: true,
+            handleAudioFocus = prefs[Keys.HANDLE_AUDIO_FOCUS] ?: true,
+            playerShortcuts = parsedShortcuts,
+            gestureConfig = GestureSettingsConfig(
+                doubleTapSeekEnabled = prefs[Keys.GESTURE_DOUBLE_TAP] ?: defGesture.doubleTapSeekEnabled,
+                longPressSpeedEnabled = prefs[Keys.GESTURE_LONG_PRESS] ?: defGesture.longPressSpeedEnabled,
+                brightnessVolumeEnabled = prefs[Keys.GESTURE_BRIGHTNESS_VOL] ?: defGesture.brightnessVolumeEnabled,
+                zoomGesturesEnabled = prefs[Keys.GESTURE_ZOOM] ?: defGesture.zoomGesturesEnabled,
+                horizontalSeekEnabled = prefs[Keys.GESTURE_HORIZ_SEEK] ?: defGesture.horizontalSeekEnabled,
+                gestureSensitivity = (prefs[Keys.GESTURE_SENSITIVITY] ?: defGesture.gestureSensitivity).coerceIn(0.5f, 1.8f)
+            ),
+            dockConfig = DockCustomizationConfig(
+                isVisible = prefs[Keys.DOCK_VISIBLE] ?: defDock.isVisible,
+                showLabels = prefs[Keys.DOCK_SHOW_LABELS] ?: defDock.showLabels,
+                showSearchButton = prefs[Keys.DOCK_SHOW_SEARCH] ?: defDock.showSearchButton,
+                pillStyle = prefs[Keys.DOCK_PILL_STYLE]?.let { n -> DockPillStyle.entries.find { it.name == n } } ?: defDock.pillStyle,
+                indicatorStyle = prefs[Keys.DOCK_INDICATOR_STYLE]?.let { n -> DockIndicatorStyle.entries.find { it.name == n } } ?: defDock.indicatorStyle,
+                indicatorAnimation = prefs[Keys.DOCK_INDICATOR_ANIM]?.let { n -> DockIndicatorAnimation.entries.find { it.name == n } } ?: defDock.indicatorAnimation,
+                dockSpacingDp = (prefs[Keys.DOCK_SPACING_DP] ?: defDock.dockSpacingDp).coerceIn(6, 24),
+                searchButtonStyle = prefs[Keys.DOCK_SEARCH_STYLE]?.let { n -> DockSearchButtonStyle.entries.find { it.name == n } } ?: defDock.searchButtonStyle,
+                iconScale = (prefs[Keys.DOCK_ICON_SCALE] ?: defDock.iconScale).coerceIn(0.85f, 1.25f),
+                dockOrder = parsedDockOrder
+            ),
+            popupPlayerConfig = PopupPlayerConfig(
+                showPopupPlayer = prefs[Keys.POPUP_SHOW] ?: defPopup.showPopupPlayer,
+                showArtwork = prefs[Keys.POPUP_ARTWORK] ?: defPopup.showArtwork,
+                showTitle = prefs[Keys.POPUP_TITLE] ?: defPopup.showTitle,
+                showArtist = prefs[Keys.POPUP_ARTIST] ?: defPopup.showArtist,
+                showPrevious = prefs[Keys.POPUP_PREV] ?: defPopup.showPrevious,
+                showPlayPause = prefs[Keys.POPUP_PLAY_PAUSE] ?: defPopup.showPlayPause,
+                showNext = prefs[Keys.POPUP_NEXT] ?: defPopup.showNext,
+                showFavourite = prefs[Keys.POPUP_FAV] ?: defPopup.showFavourite,
+                showQueue = prefs[Keys.POPUP_QUEUE] ?: defPopup.showQueue,
+                showProgress = prefs[Keys.POPUP_PROGRESS] ?: defPopup.showProgress,
+                sizePreset = prefs[Keys.POPUP_SIZE]?.let { n -> PopupSizePreset.entries.find { it.name == n } } ?: defPopup.sizePreset,
+                artworkSizeDp = (prefs[Keys.POPUP_ARTWORK_SIZE] ?: defPopup.artworkSizeDp).coerceIn(38, 64),
+                backgroundStyle = prefs[Keys.POPUP_BG_STYLE]?.let { n -> PopupBackgroundStyle.entries.find { it.name == n } } ?: defPopup.backgroundStyle,
+                cornerRadiusDp = (prefs[Keys.POPUP_CORNER_RADIUS] ?: defPopup.cornerRadiusDp).coerceIn(14, 36),
+                animateArtwork = prefs[Keys.POPUP_ANIMATE_ART] ?: defPopup.animateArtwork,
+                animationIntensity = (prefs[Keys.POPUP_ANIM_INTENSITY] ?: defPopup.animationIntensity).coerceIn(0.2f, 1.5f),
+                animationSpeed = (prefs[Keys.POPUP_ANIM_SPEED] ?: defPopup.animationSpeed).coerceIn(0.5f, 2.0f),
+                controlOrder = prefs[Keys.POPUP_CONTROL_ORDER]?.let { n -> PopupControlOrder.entries.find { it.name == n } } ?: defPopup.controlOrder,
+                swipeRightNext = prefs[Keys.POPUP_SWIPE_RIGHT] ?: defPopup.swipeRightNext,
+                swipeLeftPrev = prefs[Keys.POPUP_SWIPE_LEFT] ?: defPopup.swipeLeftPrev,
+                swipeUpExpand = prefs[Keys.POPUP_SWIPE_UP] ?: defPopup.swipeUpExpand,
+                swipeDownCollapse = prefs[Keys.POPUP_SWIPE_DOWN] ?: defPopup.swipeDownCollapse
+            ),
+            lyricsConfig = LyricsConfig(
+                fontSizeSp = (prefs[Keys.LYRICS_FONT_SIZE] ?: defLyrics.fontSizeSp).coerceIn(16f, 40f),
+                fontStyle = prefs[Keys.LYRICS_FONT_STYLE]?.let { n -> LyricsFontStyle.entries.find { it.name == n } } ?: defLyrics.fontStyle,
+                highlightStyle = prefs[Keys.LYRICS_HIGHLIGHT_STYLE]?.let { n -> LyricsHighlightStyle.entries.find { it.name == n } } ?: defLyrics.highlightStyle,
+                inactiveOpacity = (prefs[Keys.LYRICS_INACTIVE_OPACITY] ?: defLyrics.inactiveOpacity).coerceIn(0.15f, 0.75f),
+                bounceAnimation = prefs[Keys.LYRICS_BOUNCE] ?: defLyrics.bounceAnimation,
+                animationIntensity = (prefs[Keys.LYRICS_ANIM_INTENSITY] ?: defLyrics.animationIntensity).coerceIn(0.2f, 1.5f),
+                scrollSpeed = (prefs[Keys.LYRICS_SCROLL_SPEED] ?: defLyrics.scrollSpeed).coerceIn(0.5f, 2.0f),
+                backgroundStyle = prefs[Keys.LYRICS_BG_STYLE]?.let { n -> LyricsBackgroundStyle.entries.find { it.name == n } } ?: defLyrics.backgroundStyle,
+                animationsEnabled = prefs[Keys.LYRICS_ANIMS_ENABLED] ?: defLyrics.animationsEnabled,
+                autoScrollEnabled = prefs[Keys.LYRICS_AUTO_SCROLL] ?: defLyrics.autoScrollEnabled,
+                selectedSource = prefs[Keys.LYRICS_SOURCE]?.let { n ->
+                    com.example.data.model.LyricsSource.entries.find { it.name == n }
+                } ?: defLyrics.selectedSource,
+                syncOffsetMs = (prefs[Keys.LYRICS_SYNC_OFFSET_MS] ?: defLyrics.syncOffsetMs).coerceIn(-10_000L, 10_000L),
+                preferWordSynced = prefs[Keys.LYRICS_PREFER_WORD_SYNCED] ?: defLyrics.preferWordSynced,
+                autoFallbackLineSynced = prefs[Keys.LYRICS_AUTO_FALLBACK_LINE] ?: defLyrics.autoFallbackLineSynced
+            ),
+            updatePreferences = UpdatePreferences(
+                autoCheckEnabled = prefs[Keys.UPDATE_AUTO_CHECK] ?: true,
+                lastCheckTimestampMs = prefs[Keys.UPDATE_LAST_CHECK_MS] ?: 0L,
+                lastCheckedVersion = prefs[Keys.UPDATE_LAST_CHECKED_VERSION].orEmpty(),
+                skippedVersionTag = prefs[Keys.UPDATE_SKIPPED_TAG].orEmpty(),
+                skippedVersionCode = prefs[Keys.UPDATE_SKIPPED_CODE] ?: 0L,
+                lastKnownLatestVersion = prefs[Keys.UPDATE_LAST_KNOWN_VERSION].orEmpty(),
+                lastKnownReleaseUrl = prefs[Keys.UPDATE_LAST_KNOWN_URL].orEmpty(),
+                pendingDownloadedApkPath = prefs[Keys.UPDATE_PENDING_APK_PATH].orEmpty(),
+                pendingDownloadedVersion = prefs[Keys.UPDATE_PENDING_APK_VERSION].orEmpty()
+            )
         )
     }
 
@@ -133,39 +384,27 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setLongPressSpeed(speed: Float) {
-        context.vishDataStore.edit {
-            it[Keys.LONG_PRESS_SPEED] = speed.coerceIn(1.25f, 4.0f)
-        }
+        context.vishDataStore.edit { it[Keys.LONG_PRESS_SPEED] = speed.coerceIn(1.25f, 4.0f) }
     }
 
     suspend fun setDoubleTapSeekSec(seconds: Int) {
-        context.vishDataStore.edit {
-            it[Keys.DOUBLE_TAP_SEEK_SEC] = seconds.coerceIn(5, 60)
-        }
+        context.vishDataStore.edit { it[Keys.DOUBLE_TAP_SEEK_SEC] = seconds.coerceIn(5, 60) }
     }
 
     suspend fun setDoubleTapCenterAction(action: DoubleTapCenterAction) {
-        context.vishDataStore.edit {
-            it[Keys.DOUBLE_TAP_CENTER_ACTION] = action.name
-        }
+        context.vishDataStore.edit { it[Keys.DOUBLE_TAP_CENTER_ACTION] = action.name }
     }
 
     suspend fun setRememberPosition(enabled: Boolean) {
-        context.vishDataStore.edit {
-            it[Keys.REMEMBER_POSITION] = enabled
-        }
+        context.vishDataStore.edit { it[Keys.REMEMBER_POSITION] = enabled }
     }
 
     suspend fun setDefaultVideoDecoder(mode: VideoDecoderMode) {
-        context.vishDataStore.edit {
-            it[Keys.DEFAULT_VIDEO_DECODER] = mode.name
-        }
+        context.vishDataStore.edit { it[Keys.DEFAULT_VIDEO_DECODER] = mode.name }
     }
 
     suspend fun setDefaultAudioDecoder(mode: AudioDecoderMode) {
-        context.vishDataStore.edit {
-            it[Keys.DEFAULT_AUDIO_DECODER] = mode.name
-        }
+        context.vishDataStore.edit { it[Keys.DEFAULT_AUDIO_DECODER] = mode.name }
     }
 
     suspend fun setSubtitleStyle(slot: SubtitleSlot, style: SubtitleStyleConfig) {
@@ -189,20 +428,215 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
-        context.vishDataStore.edit {
-            it[Keys.THEME_MODE] = mode.name
-        }
+        context.vishDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
     suspend fun setDynamicColor(enabled: Boolean) {
-        context.vishDataStore.edit {
-            it[Keys.DYNAMIC_COLOR] = enabled
-        }
+        context.vishDataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
     }
 
     suspend fun setReducedMotion(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.REDUCED_MOTION] = enabled }
+    }
+
+    suspend fun setAccentPreset(preset: AccentPalettePreset) {
+        context.vishDataStore.edit { it[Keys.ACCENT_PRESET] = preset.name }
+    }
+
+    suspend fun setDynamicArtworkBackground(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.DYNAMIC_ARTWORK_BG] = enabled }
+    }
+
+    suspend fun setMusicArtworkAnimation(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.MUSIC_ARTWORK_ANIM] = enabled }
+    }
+
+    suspend fun setDefaultOrientation(mode: ScreenOrientationMode) {
+        context.vishDataStore.edit { it[Keys.DEFAULT_ORIENTATION] = mode.name }
+    }
+
+    suspend fun setDefaultAspectRatio(mode: AspectRatioMode) {
+        context.vishDataStore.edit { it[Keys.DEFAULT_ASPECT_RATIO] = mode.name }
+    }
+
+    suspend fun setDefaultBackgroundPlayVideo(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.DEFAULT_BG_PLAY_VIDEO] = enabled }
+    }
+
+    suspend fun setDefaultBackgroundPlayMusic(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.DEFAULT_BG_PLAY_MUSIC] = enabled }
+    }
+
+    suspend fun setPipEnabled(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.PIP_ENABLED] = enabled }
+    }
+
+    suspend fun setRememberCustomZoom(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.REMEMBER_CUSTOM_ZOOM] = enabled }
+    }
+
+    suspend fun saveZoomState(zoomState: ZoomState) {
         context.vishDataStore.edit {
-            it[Keys.REDUCED_MOTION] = enabled
+            it[Keys.SAVED_ZOOM_MODE] = zoomState.mode.name
+            it[Keys.SAVED_ZOOM_UNIFORM] = zoomState.uniformScale.coerceIn(ZoomMath.MIN_SCALE, ZoomMath.MAX_SCALE)
+            it[Keys.SAVED_ZOOM_SPLIT_X] = zoomState.splitScaleX.coerceIn(ZoomMath.MIN_SCALE, ZoomMath.MAX_SCALE)
+            it[Keys.SAVED_ZOOM_SPLIT_Y] = zoomState.splitScaleY.coerceIn(ZoomMath.MIN_SCALE, ZoomMath.MAX_SCALE)
+        }
+    }
+
+    suspend fun setAutoScanLibrary(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.AUTO_SCAN_LIBRARY] = enabled }
+    }
+
+    suspend fun setNetworkBufferProfile(profile: NetworkBufferProfile) {
+        context.vishDataStore.edit { it[Keys.NETWORK_BUFFER_PROFILE] = profile.name }
+    }
+
+    suspend fun setIgnoreMp4EditLists(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.IGNORE_MP4_EDIT_LISTS] = enabled }
+    }
+
+    suspend fun setAllowNonIdrKeyframes(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.ALLOW_NON_IDR_KEYFRAMES] = enabled }
+    }
+
+    suspend fun setHandleAudioFocus(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.HANDLE_AUDIO_FOCUS] = enabled }
+    }
+
+    suspend fun setPlayerShortcuts(shortcuts: List<PlayerShortcutId>) {
+        val safe = shortcuts.distinct()
+        context.vishDataStore.edit {
+            it[Keys.PLAYER_SHORTCUTS] = if (safe.isEmpty()) "__NONE__" else safe.joinToString(",") { s -> s.name }
+        }
+    }
+
+    suspend fun updateGestureConfig(config: GestureSettingsConfig) {
+        context.vishDataStore.edit {
+            it[Keys.GESTURE_DOUBLE_TAP] = config.doubleTapSeekEnabled
+            it[Keys.GESTURE_LONG_PRESS] = config.longPressSpeedEnabled
+            it[Keys.GESTURE_BRIGHTNESS_VOL] = config.brightnessVolumeEnabled
+            it[Keys.GESTURE_ZOOM] = config.zoomGesturesEnabled
+            it[Keys.GESTURE_HORIZ_SEEK] = config.horizontalSeekEnabled
+            it[Keys.GESTURE_SENSITIVITY] = config.gestureSensitivity.coerceIn(0.5f, 1.8f)
+        }
+    }
+
+    suspend fun updateDockConfig(config: DockCustomizationConfig) {
+        val fixedOrder = DockDestination.DEFAULT_ORDER
+        context.vishDataStore.edit {
+            it[Keys.DOCK_VISIBLE] = config.isVisible
+            it[Keys.DOCK_SHOW_LABELS] = config.showLabels
+            it[Keys.DOCK_SHOW_SEARCH] = config.showSearchButton
+            it[Keys.DOCK_PILL_STYLE] = config.pillStyle.name
+            it[Keys.DOCK_INDICATOR_STYLE] = config.indicatorStyle.name
+            it[Keys.DOCK_INDICATOR_ANIM] = config.indicatorAnimation.name
+            it[Keys.DOCK_SPACING_DP] = config.dockSpacingDp.coerceIn(6, 24)
+            it[Keys.DOCK_SEARCH_STYLE] = config.searchButtonStyle.name
+            it[Keys.DOCK_ICON_SCALE] = config.iconScale.coerceIn(0.85f, 1.25f)
+            it[Keys.DOCK_ORDER] = fixedOrder.joinToString(",") { d -> d.name }
+        }
+    }
+
+    suspend fun setDockOrder(@Suppress("UNUSED_PARAMETER") order: List<DockDestination>) {
+        context.vishDataStore.edit {
+            it[Keys.DOCK_ORDER] = DockDestination.DEFAULT_ORDER.joinToString(",") { d -> d.name }
+        }
+    }
+
+    suspend fun updatePopupPlayerConfig(config: PopupPlayerConfig) {
+        context.vishDataStore.edit {
+            it[Keys.POPUP_SHOW] = config.showPopupPlayer
+            it[Keys.POPUP_ARTWORK] = config.showArtwork
+            it[Keys.POPUP_TITLE] = config.showTitle
+            it[Keys.POPUP_ARTIST] = config.showArtist
+            it[Keys.POPUP_PREV] = config.showPrevious
+            it[Keys.POPUP_PLAY_PAUSE] = config.showPlayPause
+            it[Keys.POPUP_NEXT] = config.showNext
+            it[Keys.POPUP_FAV] = config.showFavourite
+            it[Keys.POPUP_QUEUE] = config.showQueue
+            it[Keys.POPUP_PROGRESS] = config.showProgress
+            it[Keys.POPUP_SIZE] = config.sizePreset.name
+            it[Keys.POPUP_ARTWORK_SIZE] = config.artworkSizeDp.coerceIn(38, 64)
+            it[Keys.POPUP_BG_STYLE] = config.backgroundStyle.name
+            it[Keys.POPUP_CORNER_RADIUS] = config.cornerRadiusDp.coerceIn(14, 36)
+            it[Keys.POPUP_ANIMATE_ART] = config.animateArtwork
+            it[Keys.POPUP_ANIM_INTENSITY] = config.animationIntensity.coerceIn(0.2f, 1.5f)
+            it[Keys.POPUP_ANIM_SPEED] = config.animationSpeed.coerceIn(0.5f, 2.0f)
+            it[Keys.POPUP_CONTROL_ORDER] = config.controlOrder.name
+            it[Keys.POPUP_SWIPE_RIGHT] = config.swipeRightNext
+            it[Keys.POPUP_SWIPE_LEFT] = config.swipeLeftPrev
+            it[Keys.POPUP_SWIPE_UP] = config.swipeUpExpand
+            it[Keys.POPUP_SWIPE_DOWN] = config.swipeDownCollapse
+        }
+    }
+
+    suspend fun updateLyricsConfig(config: LyricsConfig) {
+        context.vishDataStore.edit {
+            it[Keys.LYRICS_FONT_SIZE] = config.fontSizeSp.coerceIn(16f, 40f)
+            it[Keys.LYRICS_FONT_STYLE] = config.fontStyle.name
+            it[Keys.LYRICS_HIGHLIGHT_STYLE] = config.highlightStyle.name
+            it[Keys.LYRICS_INACTIVE_OPACITY] = config.inactiveOpacity.coerceIn(0.15f, 0.75f)
+            it[Keys.LYRICS_BOUNCE] = config.bounceAnimation
+            it[Keys.LYRICS_ANIM_INTENSITY] = config.animationIntensity.coerceIn(0.2f, 1.5f)
+            it[Keys.LYRICS_SCROLL_SPEED] = config.scrollSpeed.coerceIn(0.5f, 2.0f)
+            it[Keys.LYRICS_BG_STYLE] = config.backgroundStyle.name
+            it[Keys.LYRICS_ANIMS_ENABLED] = config.animationsEnabled
+            it[Keys.LYRICS_AUTO_SCROLL] = config.autoScrollEnabled
+            it[Keys.LYRICS_SOURCE] = config.selectedSource.name
+            it[Keys.LYRICS_SYNC_OFFSET_MS] = config.syncOffsetMs.coerceIn(-10_000L, 10_000L)
+            it[Keys.LYRICS_PREFER_WORD_SYNCED] = config.preferWordSynced
+            it[Keys.LYRICS_AUTO_FALLBACK_LINE] = config.autoFallbackLineSynced
+        }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.UPDATE_AUTO_CHECK] = enabled }
+    }
+
+    suspend fun recordUpdateCheck(
+        checkedAtMs: Long,
+        installedVersion: String,
+        latestVersion: String? = null,
+        latestReleaseUrl: String? = null
+    ) {
+        context.vishDataStore.edit {
+            it[Keys.UPDATE_LAST_CHECK_MS] = checkedAtMs
+            it[Keys.UPDATE_LAST_CHECKED_VERSION] = installedVersion
+            if (!latestVersion.isNullOrBlank()) {
+                it[Keys.UPDATE_LAST_KNOWN_VERSION] = latestVersion
+            }
+            if (!latestReleaseUrl.isNullOrBlank()) {
+                it[Keys.UPDATE_LAST_KNOWN_URL] = latestReleaseUrl
+            }
+        }
+    }
+
+    suspend fun setSkippedUpdateVersion(tagName: String, versionCode: Long) {
+        context.vishDataStore.edit {
+            it[Keys.UPDATE_SKIPPED_TAG] = tagName
+            it[Keys.UPDATE_SKIPPED_CODE] = versionCode
+        }
+    }
+
+    suspend fun clearSkippedUpdateVersion() {
+        context.vishDataStore.edit {
+            it[Keys.UPDATE_SKIPPED_TAG] = ""
+            it[Keys.UPDATE_SKIPPED_CODE] = 0L
+        }
+    }
+
+    suspend fun savePendingDownloadedApk(filePath: String, versionName: String) {
+        context.vishDataStore.edit {
+            it[Keys.UPDATE_PENDING_APK_PATH] = filePath
+            it[Keys.UPDATE_PENDING_APK_VERSION] = versionName
+        }
+    }
+
+    suspend fun clearPendingDownloadedApk() {
+        context.vishDataStore.edit {
+            it[Keys.UPDATE_PENDING_APK_PATH] = ""
+            it[Keys.UPDATE_PENDING_APK_VERSION] = ""
         }
     }
 }

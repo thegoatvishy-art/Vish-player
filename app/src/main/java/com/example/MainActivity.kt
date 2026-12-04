@@ -18,12 +18,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -31,21 +40,35 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.data.local.PlaybackHistoryEntity
+import com.example.data.model.BuyMeACoffeeRoute
+import com.example.data.model.CreatorProfileRoute
+import com.example.data.model.DockDestination
 import com.example.data.model.FolderDetailRoute
 import com.example.data.model.LibraryRoute
 import com.example.data.model.PlayerRoute
 import com.example.data.model.PlaylistEntry
 import com.example.data.model.RecentlyPlayedRoute
+import com.example.data.model.SettingsCategory
+import com.example.data.model.SettingsDetailRoute
 import com.example.data.model.SettingsRoute
 import com.example.data.model.ThemeMode
+import com.example.data.model.UpdatesRoute
 import com.example.player.MusicViewModel
+import com.example.ui.components.VishMotion
 import com.example.ui.library.FolderDetailScreen
 import com.example.ui.library.LibraryScreen
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.library.RecentlyPlayedScreen
 import com.example.ui.player.VideoPlayerScreen
+import com.example.ui.settings.BuyMeACoffeeScreen
+import com.example.ui.settings.CreatorProfileScreen
+import com.example.ui.settings.SettingsDetailScreen
 import com.example.ui.settings.SettingsScreen
+import com.example.ui.settings.UpdateOverlayHost
+import com.example.ui.settings.UpdatesScreen
 import com.example.ui.theme.VishPlayerTheme
+import com.example.update.UpdateViewModel
 
 class MainActivity : ComponentActivity() {
 
@@ -76,6 +99,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val libraryViewModel: LibraryViewModel = viewModel()
             val musicViewModel: MusicViewModel = viewModel()
+            val updateViewModel: UpdateViewModel = viewModel()
             val uiState by libraryViewModel.uiState.collectAsStateWithLifecycle()
             val useDarkTheme = when (uiState.preferences.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -84,11 +108,13 @@ class MainActivity : ComponentActivity() {
             }
             VishPlayerTheme(
                 darkTheme = useDarkTheme,
-                dynamicColor = uiState.preferences.dynamicColor
+                dynamicColor = uiState.preferences.dynamicColor,
+                accentPreset = uiState.preferences.accentPreset
             ) {
                 VishPlayerNavRoot(
                     libraryViewModel = libraryViewModel,
                     musicViewModel = musicViewModel,
+                    updateViewModel = updateViewModel,
                     pendingExternalVideo = pendingExternalVideo,
                     onExternalVideoConsumed = { pendingExternalVideo = null },
                     isInPipMode = isInPipMode,
@@ -199,6 +225,7 @@ class MainActivity : ComponentActivity() {
 private fun VishPlayerNavRoot(
     libraryViewModel: LibraryViewModel,
     musicViewModel: MusicViewModel,
+    updateViewModel: UpdateViewModel,
     pendingExternalVideo: PlayerRoute?,
     onExternalVideoConsumed: () -> Unit,
     isInPipMode: Boolean,
@@ -208,6 +235,13 @@ private fun VishPlayerNavRoot(
 ) {
     val navController = rememberNavController()
     val activeQueue by libraryViewModel.activePlaybackQueue.collectAsStateWithLifecycle()
+    val libState by libraryViewModel.uiState.collectAsStateWithLifecycle()
+    val updateState by updateViewModel.uiState.collectAsStateWithLifecycle()
+    val reducedMotion = libState.preferences.reducedMotion
+
+    LaunchedEffect(Unit) {
+        updateViewModel.checkForUpdatesIfDue()
+    }
 
     fun openVideoPlayer(uri: String, title: String, isOnline: Boolean) {
         musicViewModel.pauseForExternalPlayback()
@@ -231,9 +265,50 @@ private fun VishPlayerNavRoot(
         }
     }
 
-    NavHost(
+    Box(modifier = Modifier.fillMaxSize()) {
+        NavHost(
         navController = navController,
-        startDestination = LibraryRoute
+        startDestination = LibraryRoute,
+        enterTransition = {
+            if (reducedMotion) {
+                fadeIn(snap())
+            } else {
+                slideInHorizontally(
+                    initialOffsetX = { fullW -> fullW / 5 },
+                    animationSpec = tween(240, easing = VishMotion.EmphasizedDecelerateEasing)
+                ) + fadeIn(tween(200, easing = VishMotion.StandardEasing))
+            }
+        },
+        exitTransition = {
+            if (reducedMotion) {
+                fadeOut(snap())
+            } else {
+                slideOutHorizontally(
+                    targetOffsetX = { fullW -> -fullW / 8 },
+                    animationSpec = tween(220, easing = VishMotion.StandardEasing)
+                ) + fadeOut(tween(180))
+            }
+        },
+        popEnterTransition = {
+            if (reducedMotion) {
+                fadeIn(snap())
+            } else {
+                slideInHorizontally(
+                    initialOffsetX = { fullW -> -fullW / 8 },
+                    animationSpec = tween(240, easing = VishMotion.EmphasizedDecelerateEasing)
+                ) + fadeIn(tween(200, easing = VishMotion.StandardEasing))
+            }
+        },
+        popExitTransition = {
+            if (reducedMotion) {
+                fadeOut(snap())
+            } else {
+                slideOutHorizontally(
+                    targetOffsetX = { fullW -> fullW / 5 },
+                    animationSpec = tween(220, easing = VishMotion.StandardEasing)
+                ) + fadeOut(tween(180))
+            }
+        }
     ) {
         composable<LibraryRoute> {
             LibraryScreen(
@@ -245,6 +320,9 @@ private fun VishPlayerNavRoot(
                 onOpenVideo = { uri, title, isOnline ->
                     openVideoPlayer(uri, title, isOnline)
                 },
+                onOpenRecentlyPlayed = {
+                    navController.navigate(RecentlyPlayedRoute)
+                },
                 onOpenSettings = {
                     navController.navigate(SettingsRoute)
                 }
@@ -253,6 +331,7 @@ private fun VishPlayerNavRoot(
 
         composable<FolderDetailRoute> { backStackEntry ->
             val route = backStackEntry.toRoute<FolderDetailRoute>()
+            val libraryState by libraryViewModel.uiState.collectAsStateWithLifecycle()
             FolderDetailScreen(
                 folderId = route.folderId,
                 folderName = route.folderName,
@@ -291,6 +370,49 @@ private fun VishPlayerNavRoot(
         composable<SettingsRoute> {
             SettingsScreen(
                 viewModel = libraryViewModel,
+                onBack = { navController.popBackStack() },
+                onOpenCategory = { category ->
+                    navController.navigate(SettingsDetailRoute(category.name))
+                },
+                onOpenUpdates = { navController.navigate(UpdatesRoute) },
+                onOpenCreatorProfile = { navController.navigate(CreatorProfileRoute) },
+                onOpenBuyMeACoffee = { navController.navigate(BuyMeACoffeeRoute) },
+                updateUiState = updateState
+            )
+        }
+
+        composable<SettingsDetailRoute> { backStackEntry ->
+            val route = backStackEntry.toRoute<SettingsDetailRoute>()
+            val category = SettingsCategory.entries.find { it.name == route.categoryId }
+                ?: SettingsCategory.APPEARANCE
+            SettingsDetailScreen(
+                category = category,
+                viewModel = libraryViewModel,
+                onBack = { navController.popBackStack() },
+                onOpenUpdates = { navController.navigate(UpdatesRoute) },
+                onOpenCreatorProfile = { navController.navigate(CreatorProfileRoute) },
+                onOpenBuyMeACoffee = { navController.navigate(BuyMeACoffeeRoute) }
+            )
+        }
+
+        composable<UpdatesRoute> {
+            UpdatesScreen(
+                viewModel = libraryViewModel,
+                onBack = { navController.popBackStack() },
+                onOpenCreatorProfile = { navController.navigate(CreatorProfileRoute) },
+                onOpenBuyMeACoffee = { navController.navigate(BuyMeACoffeeRoute) },
+                updateViewModel = updateViewModel
+            )
+        }
+
+        composable<CreatorProfileRoute> {
+            CreatorProfileScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable<BuyMeACoffeeRoute> {
+            BuyMeACoffeeScreen(
                 onBack = { navController.popBackStack() }
             )
         }
@@ -309,5 +431,11 @@ private fun VishPlayerNavRoot(
                 onNavigateBack = { navController.popBackStack() }
             )
         }
+        }
+
+        UpdateOverlayHost(
+            updateViewModel = updateViewModel,
+            isInPipMode = isInPipMode
+        )
     }
 }

@@ -21,6 +21,38 @@ android {
     versionName = "1.0.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    fun resolveOptionalEnvValue(vararg keys: String): String {
+      val envFile = rootProject.file(".env")
+      val dotEnvMap = if (envFile.exists()) {
+        envFile.readLines()
+          .asSequence()
+          .map { it.trim() }
+          .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains("=") }
+          .associate { line ->
+            val idx = line.indexOf('=')
+            line.substring(0, idx).trim() to line.substring(idx + 1).trim().trim('"', '\'')
+          }
+      } else {
+        emptyMap()
+      }
+      for (k in keys) {
+        val fromEnv = System.getenv(k)?.trim().orEmpty()
+        if (fromEnv.isNotEmpty()) return fromEnv
+        val fromDotEnv = dotEnvMap[k]?.trim().orEmpty()
+        if (fromDotEnv.isNotEmpty()) return fromDotEnv
+        val fromProp = (project.findProperty(k) as? String)?.trim().orEmpty()
+        if (fromProp.isNotEmpty()) return fromProp
+      }
+      return ""
+    }
+
+    val optMusixmatch = resolveOptionalEnvValue("MUSIXMATCH_API", "MUSIXMATCH_API_KEY")
+      .replace("\\", "\\\\").replace("\"", "\\\"")
+    val optGenius = resolveOptionalEnvValue("GENIUS_API_KEY")
+      .replace("\\", "\\\\").replace("\"", "\\\"")
+    buildConfigField("String", "OPTIONAL_MUSIXMATCH_API", "\"$optMusixmatch\"")
+    buildConfigField("String", "OPTIONAL_GENIUS_API_KEY", "\"$optGenius\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

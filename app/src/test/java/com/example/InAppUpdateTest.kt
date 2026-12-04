@@ -1,0 +1,505 @@
+package com.example
+
+import android.app.Application
+import android.content.Intent
+import android.os.Looper
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.PreferencesRepository
+import com.example.ui.settings.FloatingUpdateDownloadPill
+import com.example.ui.settings.NewUpdateAvailableDialog
+import com.example.ui.settings.ReadyToInstallDialog
+import com.example.ui.settings.UpdatesSectionCard
+import com.example.ui.theme.VishPlayerTheme
+import com.example.update.AndroidApkVerifierAndInstaller
+import com.example.update.ApkDownloadState
+import com.example.update.ApkVerificationResult
+import com.example.update.ApkVerifier
+import com.example.update.GitHubReleaseInfo
+import com.example.update.GitHubUpdateEngine
+import com.example.update.ParseReleaseOutcome
+import com.example.update.ReleaseCheckResult
+import com.example.update.UpdateCheckStatus
+import com.example.update.UpdateHttpResponse
+import com.example.update.UpdateHttpTransport
+import com.example.update.UpdatePreferences
+import com.example.update.UpdateUiState
+import com.example.update.UpdateViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class InAppUpdateTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private class FakeUpdateTransport(
+        var nextJsonResponse: UpdateHttpResponse = UpdateHttpResponse(200, "[]"),
+        var downloadBytes: ByteArray = ByteArray(2048) { idx ->
+            when (idx) {
+                0 -> 0x50
+                1 -> 0x4B
+                2 -> 0x03
+                3 -> 0x04
+                else -> 0x11
+            }
+        },
+        var failDownloadMessage: String? = null
+    ) : UpdateHttpTransport {
+        var jsonRequestCount: Int = 0
+            private set
+        var downloadRequestCount: Int = 0
+            private set
+
+        override suspend fun getJson(url: String): UpdateHttpResponse {
+            jsonRequestCount++
+            return nextJsonResponse
+        }
+
+        override suspend fun downloadToFile(
+            url: String,
+            destination: File,
+            expectedBytes: Long,
+            onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+        ): Result<File> {
+            downloadRequestCount++
+            val fail = failDownloadMessage
+            if (fail != null) {
+                return Result.failure(IllegalStateException(fail))
+            }
+            destination.parentFile?.mkdirs()
+            val half = downloadBytes.size / 2
+            onProgress(half.toLong(), downloadBytes.size.toLong())
+            destination.writeBytes(downloadBytes)
+            onProgress(downloadBytes.size.toLong(), downloadBytes.size.toLong())
+            return Result.success(destination)
+        }
+    }
+
+    private val sampleReleasesJson = """
+        [
+          {
+            "tag_name": "latest",
+            "name": "Latest VISH Player Build",
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-12-04T10:00:00Z",
+            "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/latest",
+            "body": "Rolling debug APK",
+            "assets": [
+              {
+                "name": "VISH-PLAYER-debug.apk",
+                "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/latest/VISH-PLAYER-debug.apk",
+                "size": 12000000
+              }
+            ]
+          },
+          {
+            "tag_name": "v1.3.0",
+            "name": "Draft Release",
+            "draft": true,
+            "prerelease": false,
+            "published_at": "2026-12-04T09:00:00Z",
+            "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.3.0",
+            "body": "versionCode: 6\n- Unreleased draft",
+            "assets": [
+              {
+                "name": "VISH-PLAYER-v1.3.0-release.apk",
+                "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.3.0/VISH-PLAYER-v1.3.0-release.apk",
+                "size": 15000000
+              }
+            ]
+          },
+          {
+            "tag_name": "v1.2.1",
+            "name": "Beta Release",
+            "draft": false,
+            "prerelease": true,
+            "published_at": "2026-12-04T08:00:00Z",
+            "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.2.1",
+            "body": "versionCode: 5\n- Beta only",
+            "assets": [
+              {
+                "name": "VISH-PLAYER-v1.2.1-release.apk",
+                "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.2.1/VISH-PLAYER-v1.2.1-release.apk",
+                "size": 14800000
+              }
+            ]
+          },
+          {
+            "tag_name": "v1.2.0",
+            "name": "VISH PLAYER v1.2.0",
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-12-01T14:30:00Z",
+            "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.2.0",
+            "body": "versionCode: 4\n### Highlights\n- Improved word-synced lyrics engine\n- Faster hardware HEVC decoding\n- Smooth in-app GitHub updates\n- Extra fourth item trimmed",
+            "assets": [
+              {
+                "name": "source-code.zip",
+                "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.2.0/source-code.zip",
+                "size": 500000
+              },
+              {
+                "name": "VISH-PLAYER-v1.2.0-release.apk",
+                "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.2.0/VISH-PLAYER-v1.2.0-release.apk",
+                "size": 14680064
+              }
+            ]
+          }
+        ]
+    """.trimIndent()
+
+    private fun sampleRelease(): GitHubReleaseInfo = GitHubReleaseInfo(
+        tagName = "v1.2.0",
+        versionName = "1.2.0",
+        versionCode = 4L,
+        releaseName = "VISH PLAYER v1.2.0",
+        publishedAtIso = "2026-12-01T14:30:00Z",
+        publishedAtDisplay = "Dec 1, 2026",
+        htmlUrl = "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.2.0",
+        changelogHighlights = listOf(
+            "Improved word-synced lyrics engine",
+            "Faster hardware HEVC decoding",
+            "Smooth in-app GitHub updates"
+        ),
+        fullNotes = "Full notes",
+        apkAssetName = "VISH-PLAYER-v1.2.0-release.apk",
+        apkDownloadUrl = "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.2.0/VISH-PLAYER-v1.2.0-release.apk",
+        apkSizeBytes = 14_680_064L
+    )
+
+    @Test
+    fun parseLatestStableRelease_ignoresDraftsPrereleasesRollingTagsAndSelectsApkAsset() {
+        val engine = GitHubUpdateEngine(FakeUpdateTransport())
+        val parsed = engine.parseLatestStableRelease(sampleReleasesJson)
+        assertTrue(parsed is ParseReleaseOutcome.Found)
+        val release = (parsed as ParseReleaseOutcome.Found).release
+
+        assertEquals("v1.2.0", release.tagName)
+        assertEquals("1.2.0", release.versionName)
+        assertEquals(4L, release.versionCode)
+        assertEquals("VISH-PLAYER-v1.2.0-release.apk", release.apkAssetName)
+        assertEquals(3, release.changelogHighlights.size)
+        assertEquals("Improved word-synced lyrics engine", release.changelogHighlights[0])
+    }
+
+    @Test
+    fun parseLatestStableRelease_returnsMissingApkAsset_whenOnlyZipExists() {
+        val json = """
+            [
+              {
+                "tag_name": "v1.4.0",
+                "name": "No APK",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-04T10:00:00Z",
+                "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.4.0",
+                "body": "versionCode: 8",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-src.zip",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.4.0/src.zip",
+                    "size": 10000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val engine = GitHubUpdateEngine(FakeUpdateTransport())
+        val parsed = engine.parseLatestStableRelease(json)
+        assertTrue(parsed is ParseReleaseOutcome.MissingApkAsset)
+        assertEquals("v1.4.0", (parsed as ParseReleaseOutcome.MissingApkAsset).releaseTag)
+    }
+
+    @Test
+    fun parseLatestStableRelease_rejectsDebugOnlyApkAsset_forProductionUpdates() {
+        val json = """
+            [
+              {
+                "tag_name": "v1.5.0",
+                "name": "Accidental Debug Asset",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-04T11:00:00Z",
+                "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.5.0",
+                "body": "versionCode: 9",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-debug.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.5.0/VISH-PLAYER-debug.apk",
+                    "size": 12000000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val engine = GitHubUpdateEngine(FakeUpdateTransport())
+        val parsed = engine.parseLatestStableRelease(json)
+        assertTrue(parsed is ParseReleaseOutcome.MissingApkAsset)
+        assertEquals("v1.5.0", (parsed as ParseReleaseOutcome.MissingApkAsset).releaseTag)
+    }
+
+    @Test
+    fun versionComparison_blocksDowngradeAndUsesVersionCodePrimary() {
+        val engine = GitHubUpdateEngine(FakeUpdateTransport())
+        val release = sampleRelease() // v1.2.0, versionCode 4
+
+        assertTrue(engine.isNewerVersion(installedVersionCode = 1L, installedVersionName = "1.0", release = release))
+        assertTrue(engine.isNewerVersion(installedVersionCode = 3L, installedVersionName = "1.0.2", release = release))
+        assertFalse(engine.isNewerVersion(installedVersionCode = 4L, installedVersionName = "1.2.0", release = release))
+        assertFalse(engine.isNewerVersion(installedVersionCode = 5L, installedVersionName = "1.1.0", release = release))
+
+        val noCodeRelease = release.copy(versionCode = null, versionName = "1.0.5")
+        assertTrue(engine.isNewerVersion(installedVersionCode = 3L, installedVersionName = "1.0.2", release = noCodeRelease))
+        assertFalse(engine.isNewerVersion(installedVersionCode = 3L, installedVersionName = "1.0.5", release = noCodeRelease))
+        assertFalse(engine.isNewerVersion(installedVersionCode = 3L, installedVersionName = "1.1.0", release = noCodeRelease))
+    }
+
+    @Test
+    fun checkForUpdate_handlesOfflineRateLimitAndMalformedJson() = runBlocking {
+        val transport = FakeUpdateTransport()
+        val engine = GitHubUpdateEngine(transport)
+
+        val offline = engine.checkForUpdate(1L, "1.0", isOnline = false)
+        assertTrue(offline is ReleaseCheckResult.NetworkError && offline.isOffline)
+
+        transport.nextJsonResponse = UpdateHttpResponse(
+            statusCode = 403,
+            body = """{"message":"API rate limit exceeded"}""",
+            headers = mapOf("x-ratelimit-remaining" to "0", "x-ratelimit-reset" to "1796400000")
+        )
+        val rateLimited = engine.checkForUpdate(1L, "1.0", isOnline = true)
+        assertTrue(rateLimited is ReleaseCheckResult.RateLimited)
+
+        transport.nextJsonResponse = UpdateHttpResponse(statusCode = 200, body = "{not-valid-json")
+        val malformed = engine.checkForUpdate(1L, "1.0", isOnline = true)
+        assertTrue(malformed is ReleaseCheckResult.InvalidMetadata)
+    }
+
+    @Test
+    fun apkVerifier_rejectsCorruptFile_andCreatesSecureFileProviderIntent() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val updatesDir = AndroidApkVerifierAndInstaller.getUpdatesCacheDir(context)
+        val bogusFile = File(updatesDir, "corrupt.apk").apply { writeText("not a zip archive") }
+
+        val invalidResult = AndroidApkVerifierAndInstaller.verifyApk(
+            context = context,
+            apkFile = bogusFile,
+            expectedPackageName = context.packageName,
+            installedVersionCode = 1L
+        )
+        assertTrue(invalidResult is ApkVerificationResult.InvalidArchive)
+
+        val installIntent = AndroidApkVerifierAndInstaller.createInstallApkIntent(context, bogusFile)
+        assertEquals(Intent.ACTION_VIEW, installIntent.action)
+        assertEquals("application/vnd.android.package-archive", installIntent.type)
+        assertNotNull(installIntent.data)
+        assertEquals("content", installIntent.data?.scheme)
+        assertTrue((installIntent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+        bogusFile.delete()
+    }
+
+    @Test
+    fun updateViewModel_downloadVerificationSuccessAndSignatureMismatchFlow() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val transport = FakeUpdateTransport(
+            nextJsonResponse = UpdateHttpResponse(200, sampleReleasesJson)
+        )
+        var currentTimeMs = 1_796_000_000_000L
+        var verificationOutcome: ApkVerificationResult = ApkVerificationResult.Valid(
+            packageName = app.packageName,
+            versionCode = 4L,
+            versionName = "1.2.0"
+        )
+        val fakeVerifier = object : ApkVerifier {
+            override fun verifyApk(
+                context: android.content.Context,
+                apkFile: File,
+                expectedPackageName: String,
+                installedVersionCode: Long
+            ): ApkVerificationResult = verificationOutcome
+        }
+
+        val vm = UpdateViewModel(
+            application = app,
+            preferencesRepository = PreferencesRepository(app),
+            updateEngine = GitHubUpdateEngine(transport),
+            apkVerifier = fakeVerifier,
+            isOnlineProvider = { true },
+            clockMs = { currentTimeMs },
+            installedVersionName = "1.0",
+            installedVersionCode = 1L,
+            isDebugBuild = true,
+            expectedPackageName = app.packageName
+        )
+
+        vm.checkForUpdatesManually()
+        waitUntil { vm.uiState.value.status == UpdateCheckStatus.UPDATE_AVAILABLE }
+        assertTrue(vm.uiState.value.showUpdateDialog)
+        assertEquals("1.2.0", vm.uiState.value.latestRelease?.versionName)
+
+        // Start download and verify ready-to-install dialog appears
+        vm.startDownload()
+        waitUntil { vm.uiState.value.downloadState is ApkDownloadState.ReadyToInstall }
+        assertTrue(vm.uiState.value.showReadyToInstallDialog)
+        val ready = vm.uiState.value.downloadState as ApkDownloadState.ReadyToInstall
+        assertEquals(4L, ready.verifiedVersionCode)
+        assertTrue(File(ready.apkFilePath).exists())
+
+        // Verify signature mismatch blocks installation and cleans up APK
+        verificationOutcome = ApkVerificationResult.SignatureMismatch("Debug vs Release certificate mismatch")
+        vm.startDownload(ready.release)
+        waitUntil { vm.uiState.value.downloadState is ApkDownloadState.Failed }
+        val failed = vm.uiState.value.downloadState as ApkDownloadState.Failed
+        assertTrue(failed.errorMessage.contains("certificate mismatch", ignoreCase = true))
+        assertFalse(vm.uiState.value.showReadyToInstallDialog)
+    }
+
+    @Test
+    fun composeUi_updatesSectionCard_displaysVersionStatusAndTriggersCheck() {
+        var checkClicked = false
+        val release = sampleRelease()
+
+        composeRule.setContent {
+            VishPlayerTheme(darkTheme = true, dynamicColor = false) {
+                UpdatesSectionCard(
+                    updateState = UpdateUiState(
+                        status = UpdateCheckStatus.UPDATE_AVAILABLE,
+                        currentVersionName = "1.0",
+                        currentVersionCode = 1L,
+                        isDebugBuild = true,
+                        latestRelease = release,
+                        statusMessage = "Update available: v1.2.0",
+                        preferences = UpdatePreferences(
+                            autoCheckEnabled = true,
+                            lastCheckTimestampMs = 1_796_000_000_000L
+                        )
+                    ),
+                    onCheckForUpdates = { checkClicked = true },
+                    onOpenUpdatePopup = {},
+                    onOpenReadyInstall = {},
+                    onToggleAutoCheck = {},
+                    onOpenGitHubReleases = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("updates_installed_version").assertTextContains("Version 1.0 (Build 1) • Debug")
+        composeRule.onNodeWithTag("updates_status_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("check_for_updates_button").performClick()
+        assertTrue(checkClicked)
+    }
+
+    @Test
+    fun composeUi_newUpdateAvailableDialog_rendersMetadataAndHandlesAllActions() {
+        var updateNowClicked = false
+        var laterClicked = false
+        var skipClicked = false
+        var releaseNotesClicked = false
+        val release = sampleRelease()
+
+        composeRule.setContent {
+            VishPlayerTheme(darkTheme = false, dynamicColor = false) {
+                NewUpdateAvailableDialog(
+                    release = release,
+                    installedVersionName = "1.0",
+                    installedVersionCode = 1L,
+                    onUpdateNow = { updateNowClicked = true },
+                    onLater = { laterClicked = true },
+                    onSkipVersion = { skipClicked = true },
+                    onViewReleaseNotes = { releaseNotesClicked = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_update_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("New Update Available").assertIsDisplayed()
+        composeRule.onNodeWithTag("update_view_release_notes_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("update_now_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("update_later_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("update_skip_version_button").performScrollTo().performClick()
+        assertTrue(releaseNotesClicked)
+        assertTrue(updateNowClicked)
+        assertTrue(laterClicked)
+        assertTrue(skipClicked)
+    }
+
+    @Test
+    fun composeUi_floatingDownloadPill_rendersLiveDownloadPercent() {
+        val release = sampleRelease()
+        composeRule.setContent {
+            VishPlayerTheme(darkTheme = true, dynamicColor = false) {
+                FloatingUpdateDownloadPill(
+                    downloadState = ApkDownloadState.Downloading(
+                        release = release,
+                        progressFraction = 0.64f,
+                        downloadedBytes = 9_400_000L,
+                        totalBytes = 14_680_064L
+                    ),
+                    onRetry = {},
+                    onDismiss = {},
+                    onOpenReadyToInstall = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("floating_update_pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("update_pill_percent").assertTextContains("64%")
+    }
+
+    @Test
+    fun composeUi_readyToInstallDialog_rendersPermissionHintAndTriggersInstall() {
+        var installNowClicked = false
+        val release = sampleRelease()
+
+        composeRule.setContent {
+            VishPlayerTheme(darkTheme = true, dynamicColor = false) {
+                ReadyToInstallDialog(
+                    readyState = ApkDownloadState.ReadyToInstall(
+                        release = release,
+                        apkFilePath = "/tmp/vish.apk",
+                        verifiedVersionCode = 4L,
+                        verifiedVersionName = "1.2.0"
+                    ),
+                    installPermissionNeeded = true,
+                    onInstallNow = { installNowClicked = true },
+                    onLater = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ready_to_install_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("install_now_button").performClick()
+        assertTrue(installNowClicked)
+    }
+
+    private suspend fun waitUntil(timeoutMs: Long = 3_000L, condition: () -> Boolean) {
+        val start = System.currentTimeMillis()
+        while (!condition() && System.currentTimeMillis() - start < timeoutMs) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(25L)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Timed out waiting for expected update state", condition())
+    }
+}

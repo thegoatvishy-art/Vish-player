@@ -4,6 +4,15 @@ import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,15 +50,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.local.PlaybackHistoryEntity
 import com.example.data.model.DockDestination
 import com.example.data.model.PlaylistEntry
 import com.example.data.model.VideoItem
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import com.example.player.MusicViewModel
 import com.example.ui.components.DeleteVideoConfirmDialog
 import com.example.ui.components.RenameVideoDialog
@@ -73,6 +86,7 @@ fun FolderDetailScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val musicState by musicViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     var searchActive by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -109,9 +123,29 @@ fun FolderDetailScreen(
         else list.filter { it.title.contains(searchQuery.trim(), ignoreCase = true) }
     }
 
-    val bottomClearance = if (musicState.currentTrack != null) 176.dp else 108.dp
+    val reducedMotion = uiState.preferences.reducedMotion
+    val popupEnabled = uiState.preferences.popupPlayerConfig.showPopupPlayer
+    val (musicMorphState, musicNestedScroll) = rememberUnifiedMusicMorphState(
+        musicState = musicState,
+        showPopupPlayer = popupEnabled,
+        reducedMotion = reducedMotion,
+        onSetNowPlayingExpanded = { musicViewModel.setNowPlayingExpanded(it) }
+    )
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val dockVisible = uiState.preferences.dockConfig.isVisible
+    val popupVisible = musicState.currentTrack != null && popupEnabled && !musicMorphState.isDockedMode
+    val bottomClearance = when {
+        popupVisible && dockVisible -> 182.dp
+        popupVisible -> 108.dp
+        dockVisible -> 108.dp
+        else -> 24.dp
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(musicNestedScroll)
+    ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
@@ -228,43 +262,70 @@ fun FolderDetailScreen(
             }
         }
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        val dockSwipeDensity = androidx.compose.ui.platform.LocalDensity.current
+        val dockSwipeSpanPx = remember(dockSwipeDensity) { with(dockSwipeDensity) { 210.dp.toPx() } }
+        VishFloatingBottomDock(
+            selectedDestination = DockDestination.VIDEO_PLAYER,
+            onSelectDestination = onSelectDockDestination,
+            reducedMotion = reducedMotion,
+            dockConfig = uiState.preferences.dockConfig,
+            onReorderDestinations = { viewModel.setDockOrder(it) },
+            isResumeActivePlaying = musicState.isPlaying,
+            isDockedMusicActive = musicState.currentTrack != null && musicMorphState.isDockedMode,
+            hasLoadedMusic = musicState.currentTrack != null,
+            hasResumableMedia = uiState.recentHistory.isNotEmpty() || musicState.currentTrack != null,
+            onPlayResume = {
+                if (musicState.currentTrack != null) {
+                    musicViewModel.togglePlayPause()
+                    return@VishFloatingBottomDock
+                }
+                val latest = uiState.recentHistory.firstOrNull()
+                when {
+                    latest == null -> {
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar("No playback history yet")
+                        }
+                    }
+                    latest.mediaType == PlaybackHistoryEntity.TYPE_AUDIO -> {
+                        val matched = uiState.audioTracks.find { it.uri == latest.uri }
+                        if (matched != null) {
+                            musicViewModel.playTrack(matched, uiState.audioTracks)
+                        } else {
+                            musicViewModel.playHistoryAudio(
+                                uri = latest.uri,
+                                title = latest.title,
+                                artist = latest.artist,
+                                artworkUri = latest.artworkUri,
+                                durationMs = latest.durationMs
+                            )
+                        }
+                    }
+                    else -> {
+                        val queue = uiState.videoHistory
+                            .map { PlaylistEntry(it.uri, it.title, it.isOnline) }
+                        viewModel.setPlaybackQueue(queue)
+                        onOpenVideo(latest.uri, latest.title, latest.isOnline)
+                    }
+                }
+            },
+            dockedMorphFraction = { (1f - musicMorphState.progress).coerceIn(0f, 1f) },
+            onDockButtonBoundsChanged = { bounds -> musicMorphState.dockButtonBoundsInRoot = bounds },
+            onDockSwipeUpDrag = if (musicState.currentTrack != null) {
+                { deltaY -> musicMorphState.dragFromDockUp(deltaY, dockSwipeSpanPx) }
+            } else null,
+            onDockSwipeUpEnd = if (musicState.currentTrack != null) {
+                { dy, vy, cancelled -> musicMorphState.endDockSwipeUp(dy, vy, cancelled) }
+            } else null,
             modifier = Modifier.align(Alignment.BottomCenter)
-        ) {
-            if (musicState.currentTrack != null) {
-                MusicMiniPlayerBar(
-                    musicState = musicState,
-                    onTogglePlayPause = { musicViewModel.togglePlayPause() },
-                    onPlayNext = { musicViewModel.playNext() },
-                    onExpand = { musicViewModel.setNowPlayingExpanded(true) },
-                    onDismiss = { musicViewModel.stopAndDismiss() }
-                )
-            }
-            VishFloatingBottomDock(
-                selectedDestination = DockDestination.VIDEO_PLAYER,
-                onSelectDestination = onSelectDockDestination,
-                reducedMotion = uiState.preferences.reducedMotion
-            )
-        }
-    }
-
-    if (musicState.isNowPlayingExpanded && musicState.currentTrack != null) {
-        MusicNowPlayingSheet(
-            musicState = musicState,
-            onDismiss = { musicViewModel.setNowPlayingExpanded(false) },
-            onTogglePlayPause = { musicViewModel.togglePlayPause() },
-            onPlayNext = { musicViewModel.playNext() },
-            onPlayPrevious = { musicViewModel.playPrevious() },
-            onSeekTo = { musicViewModel.seekTo(it) },
-            onToggleShuffle = { musicViewModel.toggleShuffle() },
-            onCycleRepeat = { musicViewModel.cycleRepeatMode() },
-            onSelectSpeed = { musicViewModel.setPlaybackSpeed(it) },
-            onToggleBackgroundPlay = { musicViewModel.toggleBackgroundPlay() },
-            onSelectQueueItem = { track -> musicViewModel.playTrack(track, musicState.queue) }
         )
     }
+
+    UnifiedMusicOverlayHost(
+        musicState = musicState,
+        preferences = uiState.preferences,
+        morphState = musicMorphState,
+        musicViewModel = musicViewModel
+    )
 
     if (showSortSheet) {
         SortBottomSheet(

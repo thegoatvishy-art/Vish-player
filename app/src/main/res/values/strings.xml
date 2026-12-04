@@ -22,10 +22,11 @@
     <string name="action_pick_audio">Pick Audio</string>
 
     <!-- Dock Destinations -->
-    <string name="dock_video_player">Videos</string>
-    <string name="dock_music_player">Music</string>
+    <string name="dock_video_player">Video</string>
+    <string name="dock_music_player">Audio</string>
     <string name="dock_online_streams">Streams</string>
-    <string name="dock_recently_played">Recent</string>
+    <string name="dock_history">History</string>
+    <string name="dock_play_resume">Resume Last Played</string>
     <string name="dock_search">Search</string>
 
     <!-- Music Player -->
@@ -64,6 +65,7 @@
     <string name="search_section_videos">Videos</string>
     <string name="search_section_music">Music</string>
     <string name="search_section_streams">Online Streams</string>
+    <string name="search_browse_library">Browse Your Library</string>
 
     <!-- Empty states -->
     <string name="empty_library_simple_title">No videos found</string>
@@ -71,6 +73,12 @@
     <string name="empty_folder_title">No videos in this folder</string>
     <string name="empty_recent_title">No playback history yet</string>
     <string name="empty_recent_subtitle">Videos, music, and streams you play appear here for quick resume.</string>
+    <string name="history_video_category">Video History</string>
+    <string name="history_audio_category">Audio History</string>
+    <string name="history_video_empty">No video history yet</string>
+    <string name="history_video_empty_sub">Videos and streams you watch appear here with resume progress.</string>
+    <string name="history_audio_empty">No audio history yet</string>
+    <string name="history_audio_empty_sub">Tracks you play appear here so you can jump back in anytime.</string>
     <string name="empty_search_title">No matching videos</string>
 
     <!-- Sort options -->
@@ -102,7 +110,9 @@
     <string name="player_decoder">Decoder</string>
     <string name="player_zoom">Zoom</string>
     <string name="player_aspect">Aspect</string>
-    <string name="player_more">More</string>
+    <string name="player_more">Customize Shortcuts</string>
+    <string name="player_customize_shortcuts">Customize Shortcuts</string>
+    <string name="player_hold_speed">Hold Speed</string>
     <string name="player_lock">Lock Controls</string>
     <string name="player_unlock">Unlock</string>
     <string name="player_controls_locked_hint">Screen Locked</string>
@@ -144,6 +154,7 @@
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
+    <string name="settings_hold_tip">Touch and hold any setting to learn what it does</string>
     <string name="settings_appearance_section">Appearance</string>
     <string name="settings_theme_mode">App Theme</string>
     <string name="settings_dynamic_color">Material You Dynamic Color</string>
@@ -157,9 +168,68 @@
     <string name="settings_default_video_decoder">Default Video Decoder</string>
     <string name="settings_default_audio_decoder">Default Audio Decoder</string>
     <string name="settings_library_section">Library Folders</string>
-    <string name="settings_clear_history">Clear Recently Played</string>
+    <string name="settings_clear_history">Clear Playback History</string>
     <string name="settings_about_section">About</string>
     <string name="settings_engine_info">Engine: AndroidX Media3 ExoPlayer (Hardware GPU)</string>
     <string name="settings_created_by_label">Created by</string>
     <string name="settings_created_by_author">Vikas Meena</string>
+
+    <!-- Updates, Creator Profile & Buy Me a Coffee -->
+    <string name="updates_title">Updates &amp; Diagnostics</string>
+    <string name="creator_profile_title">Creator Profile</string>
+    <string name="creator_display_name">vishay</string>
+    <string name="creator_bio">Designer &amp; developer of VISH PLAYER — crafting an expressive local video and music experience on Android.</string>
+    <string name="coffee_title">Buy Me a Coffee</string>
+    <string name="coffee_headline">Support VISH PLAYER</string>
+    <string name="coffee_body">VISH PLAYER is built with care, zero ads, and no tracking. If it improves your daily video and music playback, you can support ongoing development and maintenance.</string>
+    <string name="coffee_cta">Open Buy Me a Coffee</string>
+
+    <!-- Music & Lyrics -->
+    <string name="music_tab_favorites">Favorites</string>
+    <string name="music_favorites_empty_title">No favorite songs yet</string>
+    <string name="music_favorites_empty_sub">Tap the heart icon on any song to save it here for quick listening.</string>
+    <string name="music_lyrics_title">Lyrics</string>
+    <string name="music_load_lrc">Load .lrc Lyrics</string>
+    <string name="music_no_lyrics">No lyrics loaded</string>
+    <string name="lyrics_loading">Searching for lyrics…</string>
+    <string name="lyrics_status_searching">Searching for lyrics</string>
+    <string name="lyrics_status_fetching">Fetching from available sources</string>
+    <string name="lyrics_status_comparing">Comparing results</string>
+    <string name="lyrics_status_no_lyrics">No lyrics found</string>
+    <string name="lyrics_status_network_error">Network error</string>
+    <string name="lyrics_status_provider_unavailable">Provider unavailable</string>
+    <string name="lyrics_status_api_key_required">API key required</string>
+    <string name="lyrics_retry">Retry</string>
+    <string name="lyrics_choose_source">Choose Source</string>
+    <string name="lyrics_switch_to_auto">Switch to Auto</string>
+    <string name="lyrics_source_sheet_title">Lyrics Source</string>
+    <string name="lyrics_source_sheet_subtitle">Switch providers without leaving lyrics. Auto searches all available sources concurrently.</string>
+    <string name="lyrics_sync_sheet_title">Lyrics Sync</string>
+    <string name="lyrics_sync_button">Sync</string>
+    <string name="lyrics_api_key_badge">API Key Required</string>
+    <string name="lyrics_unavailable_sub">No embedded, local, or online lyrics matched this track.</string>
+    <string name="lyrics_sync_section">Lyrics Synchronisation</string>
+    <string name="lyrics_reset_offset">Reset Offset</string>
+
+    <!-- In-App Updates -->
+    <string name="update_section_title">App Updates</string>
+    <string name="update_new_available_title">New Update Available</string>
+    <string name="update_ready_to_install_title">Update Ready to Install</string>
+    <string name="update_check_button">Check for Updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_now">Update Now</string>
+    <string name="update_later">Later</string>
+    <string name="update_skip_version">Skip This Version</string>
+    <string name="update_view_release_notes">View Full Release Notes</string>
+    <string name="update_install_now">Install Now</string>
+    <string name="update_retry">Retry</string>
+    <string name="update_auto_check_title">Automatic Update Checks</string>
+    <string name="update_auto_check_enabled_desc">Checks GitHub Releases automatically on launch (every 12 hours)</string>
+    <string name="update_auto_check_disabled_desc">Automatic launch checks are paused; check manually anytime</string>
+    <string name="update_status_up_to_date">You\'re up to date</string>
+    <string name="update_status_available">Update Available</string>
+    <string name="update_status_no_internet">No internet connection</string>
+    <string name="update_status_error">Unable to check for updates</string>
+    <string name="update_unknown_sources_hint">Allow \"Install unknown apps\" for Vish Player in Android Settings, then return to complete installation.</string>
+    <string name="update_open_github_releases">View GitHub Releases</string>
 </resources>

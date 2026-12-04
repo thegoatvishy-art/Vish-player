@@ -19,19 +19,30 @@ import com.example.data.local.PreferencesRepository
 import com.example.data.local.SafFolderEntity
 import com.example.data.local.SavedStreamEntity
 import com.example.data.local.VishDatabase
+import com.example.data.model.AccentPalettePreset
+import com.example.data.model.AspectRatioMode
 import com.example.data.model.AudioDecoderMode
 import com.example.data.model.AudioFolder
 import com.example.data.model.AudioItem
 import com.example.data.model.DecoderCapabilities
+import com.example.data.model.DockCustomizationConfig
 import com.example.data.model.DockDestination
 import com.example.data.model.DoubleTapCenterAction
 import com.example.data.model.FileActionResult
+import com.example.data.model.GestureSettingsConfig
 import com.example.data.model.HistoryFilter
+import com.example.data.model.LyricsConfig
+import com.example.data.model.NetworkBufferProfile
+import com.example.data.model.PlayerShortcutId
 import com.example.data.model.PlaylistEntry
+import com.example.data.model.PopupPlayerConfig
+import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SearchCategory
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.StreamUrlValidator
+import com.example.data.model.SubtitleSlot
+import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.ThemeMode
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoFolder
@@ -65,10 +76,11 @@ data class LibraryUiState(
     val isInspectingProperties: Boolean = false,
     val hasVideoPermission: Boolean = false,
 
-    // Unified 5-option Floating Dock & Tab States
+    // Unified Floating Dock & Tab States
     val selectedDockDestination: DockDestination = DockDestination.VIDEO_PLAYER,
     val audioTracks: List<AudioItem> = emptyList(),
     val audioFolders: List<AudioFolder> = emptyList(),
+    val favouriteUris: Set<String> = emptySet(),
     val hasCompletedAudioScan: Boolean = false,
     val isAudioRefreshing: Boolean = false,
     val hasAudioPermission: Boolean = false,
@@ -97,18 +109,17 @@ data class LibraryUiState(
             }
         }
 
+    val videoHistory: List<PlaybackHistoryEntity>
+        get() = recentHistory.filter { it.mediaType != PlaybackHistoryEntity.TYPE_AUDIO }
+
+    val audioHistory: List<PlaybackHistoryEntity>
+        get() = recentHistory.filter { it.mediaType == PlaybackHistoryEntity.TYPE_AUDIO }
+
     val filteredRecentHistory: List<PlaybackHistoryEntity>
         get() = when (historyFilter) {
             HistoryFilter.ALL -> recentHistory
-            HistoryFilter.VIDEOS -> recentHistory.filter {
-                it.mediaType == PlaybackHistoryEntity.TYPE_VIDEO && !it.isOnline
-            }
-            HistoryFilter.MUSIC -> recentHistory.filter {
-                it.mediaType == PlaybackHistoryEntity.TYPE_AUDIO
-            }
-            HistoryFilter.STREAMS -> recentHistory.filter {
-                it.mediaType == PlaybackHistoryEntity.TYPE_STREAM || it.isOnline
-            }
+            HistoryFilter.VIDEO -> videoHistory
+            HistoryFilter.AUDIO -> audioHistory
         }
 }
 
@@ -120,7 +131,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         appContext,
         db.playbackHistoryDao(),
         db.safFolderDao(),
-        db.savedStreamDao()
+        db.savedStreamDao(),
+        db.favouriteTrackDao()
     )
     private val prefsRepository = PreferencesRepository(appContext)
 
@@ -139,6 +151,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private val mediaStoreObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
+            if (!_uiState.value.preferences.autoScanLibrary) return
             mediaObserverDebounceJob?.cancel()
             mediaObserverDebounceJob = viewModelScope.launch {
                 delay(650L)
@@ -149,6 +162,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private val audioStoreObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
+            if (!_uiState.value.preferences.autoScanLibrary) return
             audioObserverDebounceJob?.cancel()
             audioObserverDebounceJob = viewModelScope.launch {
                 delay(650L)
@@ -200,8 +214,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 videoLibraryFlow,
                 rawAudioFlow,
                 repository.allHistory,
-                repository.savedStreams
-            ) { videoBundle, rawAudio, allHist, savedStreams ->
+                repository.savedStreams,
+                repository.favouriteUris
+            ) { videoBundle, rawAudio, allHist, savedStreams, favUris ->
                 val historyMap = allHist.associateBy { it.uri }
                 val enrichedAudio = rawAudio.map { track ->
                     val saved = historyMap[track.uri]
@@ -220,11 +235,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                     .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-                Triple(videoBundle, Pair(enrichedAudio, audioFolders), savedStreams)
-            }.collect { (videoBundle, audioPair, savedStreams) ->
+                Triple(videoBundle, Pair(enrichedAudio, audioFolders), Pair(savedStreams, favUris.toSet()))
+            }.collect { (videoBundle, audioPair, streamFavPair) ->
                 val (sortedFolders, flatVideos, extra) = videoBundle
                 val (recentHist, safList, prefs) = extra
                 val (enrichedAudio, audioFolders) = audioPair
+                val (savedStreams, favSet) = streamFavPair
                 _uiState.update { state ->
                     state.copy(
                         folders = sortedFolders,
@@ -234,6 +250,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         preferences = prefs,
                         audioTracks = enrichedAudio,
                         audioFolders = audioFolders,
+                        favouriteUris = favSet,
                         savedStreams = savedStreams
                     )
                 }
@@ -610,6 +627,107 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun setReducedMotion(enabled: Boolean) {
         viewModelScope.launch { prefsRepository.setReducedMotion(enabled) }
+    }
+
+    fun setAccentPreset(preset: AccentPalettePreset) {
+        viewModelScope.launch { prefsRepository.setAccentPreset(preset) }
+    }
+
+    fun setDynamicArtworkBackground(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setDynamicArtworkBackground(enabled) }
+    }
+
+    fun setMusicArtworkAnimation(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setMusicArtworkAnimation(enabled) }
+    }
+
+    fun setDefaultOrientation(mode: ScreenOrientationMode) {
+        viewModelScope.launch { prefsRepository.setDefaultOrientation(mode) }
+    }
+
+    fun setDefaultAspectRatio(mode: AspectRatioMode) {
+        viewModelScope.launch { prefsRepository.setDefaultAspectRatio(mode) }
+    }
+
+    fun setDefaultBackgroundPlayVideo(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setDefaultBackgroundPlayVideo(enabled) }
+    }
+
+    fun setDefaultBackgroundPlayMusic(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setDefaultBackgroundPlayMusic(enabled) }
+    }
+
+    fun setPipEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setPipEnabled(enabled) }
+    }
+
+    fun setRememberCustomZoom(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setRememberCustomZoom(enabled) }
+    }
+
+    fun setAutoScanLibrary(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setAutoScanLibrary(enabled) }
+    }
+
+    fun setNetworkBufferProfile(profile: NetworkBufferProfile) {
+        viewModelScope.launch { prefsRepository.setNetworkBufferProfile(profile) }
+    }
+
+    fun setIgnoreMp4EditLists(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setIgnoreMp4EditLists(enabled) }
+    }
+
+    fun setAllowNonIdrKeyframes(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setAllowNonIdrKeyframes(enabled) }
+    }
+
+    fun setHandleAudioFocus(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setHandleAudioFocus(enabled) }
+    }
+
+    fun setPlayerShortcuts(shortcuts: List<PlayerShortcutId>) {
+        viewModelScope.launch { prefsRepository.setPlayerShortcuts(shortcuts) }
+    }
+
+    fun updateGestureConfig(config: GestureSettingsConfig) {
+        viewModelScope.launch { prefsRepository.updateGestureConfig(config) }
+    }
+
+    fun updateDockConfig(config: DockCustomizationConfig) {
+        viewModelScope.launch { prefsRepository.updateDockConfig(config) }
+    }
+
+    fun setDockOrder(order: List<DockDestination>) {
+        viewModelScope.launch { prefsRepository.setDockOrder(order) }
+    }
+
+    fun resetDockCustomization() {
+        viewModelScope.launch { prefsRepository.updateDockConfig(DockCustomizationConfig()) }
+    }
+
+    fun updatePopupPlayerConfig(config: PopupPlayerConfig) {
+        viewModelScope.launch { prefsRepository.updatePopupPlayerConfig(config) }
+    }
+
+    fun updateLyricsConfig(config: LyricsConfig) {
+        viewModelScope.launch { prefsRepository.updateLyricsConfig(config) }
+    }
+
+    fun setSubtitleStyle(slot: SubtitleSlot, style: SubtitleStyleConfig) {
+        viewModelScope.launch { prefsRepository.setSubtitleStyle(slot, style) }
+    }
+
+    fun resetSubtitleStyle(slot: SubtitleSlot) {
+        val defaults = if (slot == SubtitleSlot.PRIMARY) {
+            SubtitleStyleConfig.DefaultPrimary
+        } else {
+            SubtitleStyleConfig.DefaultSecondary
+        }
+        viewModelScope.launch { prefsRepository.setSubtitleStyle(slot, defaults) }
+    }
+
+    fun toggleFavourite(uri: String) {
+        viewModelScope.launch { repository.toggleFavourite(uri) }
     }
 
     private fun sortVideos(

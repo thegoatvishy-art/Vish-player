@@ -1,0 +1,520 @@
+package com.example.update
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.UnknownHostException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+data class UpdateHttpResponse(
+    val statusCode: Int,
+    val body: String,
+    val headers: Map<String, String> = emptyMap()
+)
+
+interface UpdateHttpTransport {
+    suspend fun getJson(url: String): UpdateHttpResponse
+    suspend fun downloadToFile(
+        url: String,
+        destination: File,
+        expectedBytes: Long,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): Result<File>
+}
+
+class HttpUrlConnectionUpdateTransport(
+    private val connectTimeoutMs: Int = 15_000,
+    private val readTimeoutMs: Int = 25_000
+) : UpdateHttpTransport {
+
+    override suspend fun getJson(url: String): UpdateHttpResponse = withContext(Dispatchers.IO) {
+        val connection = openFollowingRedirects(url, acceptHeader = "application/vnd.github+json")
+        try {
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val headers = buildMap {
+                connection.headerFields.forEach { (k, v) ->
+                    if (!k.isNullOrBlank() && !v.isNullOrEmpty()) {
+                        put(k.lowercase(Locale.US), v.joinToString(","))
+                    }
+                }
+            }
+            UpdateHttpResponse(statusCode = code, body = body, headers = headers)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    override suspend fun downloadToFile(
+        url: String,
+        destination: File,
+        expectedBytes: Long,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): Result<File> = withContext(Dispatchers.IO) {
+        destination.parentFile?.mkdirs()
+        val tempFile = File(destination.parentFile, "${destination.name}.part")
+        if (tempFile.exists()) tempFile.delete()
+
+        var connection: HttpURLConnection? = null
+        try {
+            connection = openFollowingRedirects(url, acceptHeader = "application/octet-stream")
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                return@withContext Result.failure(IOException("Download failed with HTTP $code"))
+            }
+
+            val contentLength = connection.contentLengthLong.takeIf { it > 0L } ?: expectedBytes
+            var downloaded = 0L
+            var lastReportedBytes = -1L
+
+            connection.inputStream.use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        if (downloaded - lastReportedBytes >= 64 * 1024L || (contentLength > 0 && downloaded >= contentLength)) {
+                            lastReportedBytes = downloaded
+                            onProgress(downloaded, contentLength)
+                        }
+                    }
+                    output.flush()
+                }
+            }
+
+            if (downloaded <= 0L) {
+                tempFile.delete()
+                return@withContext Result.failure(IOException("Downloaded APK file was empty"))
+            }
+
+            onProgress(downloaded, if (contentLength > 0L) contentLength else downloaded)
+            if (destination.exists()) destination.delete()
+            if (!tempFile.renameTo(destination)) {
+                tempFile.copyTo(destination, overwrite = true)
+                tempFile.delete()
+            }
+            Result.success(destination)
+        } catch (t: Throwable) {
+            tempFile.delete()
+            Result.failure(t)
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun openFollowingRedirects(
+        initialUrl: String,
+        acceptHeader: String,
+        maxRedirects: Int = 5
+    ): HttpURLConnection {
+        var currentUrl = initialUrl
+        repeat(maxRedirects) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                setRequestProperty("Accept", acceptHeader)
+                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                setRequestProperty("User-Agent", "VishPlayer-Android-Updater/1.0")
+            }
+            val code = conn.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (location.isNullOrBlank()) {
+                    throw IOException("Redirect response missing Location header")
+                }
+                currentUrl = URL(URL(currentUrl), location).toString()
+            } else {
+                return conn
+            }
+        }
+        throw IOException("Too many HTTP redirects while contacting GitHub")
+    }
+}
+
+data class SemanticVersion(
+    val major: Int,
+    val minor: Int,
+    val patch: Int
+) : Comparable<SemanticVersion> {
+    override fun compareTo(other: SemanticVersion): Int {
+        if (major != other.major) return major.compareTo(other.major)
+        if (minor != other.minor) return minor.compareTo(other.minor)
+        return patch.compareTo(other.patch)
+    }
+
+    override fun toString(): String = "$major.$minor.$patch"
+}
+
+private data class ApkAssetCandidate(
+    val name: String,
+    val downloadUrl: String,
+    val sizeBytes: Long
+)
+
+sealed interface ParseReleaseOutcome {
+    data class Found(val release: GitHubReleaseInfo) : ParseReleaseOutcome
+    data object NoStableRelease : ParseReleaseOutcome
+    data class MissingApkAsset(val releaseTag: String) : ParseReleaseOutcome
+    data class InvalidPayload(val reason: String) : ParseReleaseOutcome
+}
+
+/**
+ * GitHub Releases update engine strictly bound to https://github.com/thegoatvishy-art/Vish-player.
+ * Filters out drafts, pre-releases, rolling non-semver tags, and source-code archives.
+ */
+class GitHubUpdateEngine(
+    private val transport: UpdateHttpTransport = HttpUrlConnectionUpdateTransport()
+) {
+
+    suspend fun checkForUpdate(
+        installedVersionCode: Long,
+        installedVersionName: String,
+        isOnline: Boolean
+    ): ReleaseCheckResult {
+        if (!isOnline) {
+            return ReleaseCheckResult.NetworkError(
+                message = "No internet connection",
+                isOffline = true
+            )
+        }
+
+        val response = try {
+            transport.getJson(RELEASES_API_URL)
+        } catch (_: UnknownHostException) {
+            return ReleaseCheckResult.NetworkError("No internet connection", isOffline = true)
+        } catch (_: SocketTimeoutException) {
+            return ReleaseCheckResult.NetworkError("Connection timed out while checking GitHub Releases")
+        } catch (e: IOException) {
+            return ReleaseCheckResult.NetworkError(e.message ?: "Unable to connect to GitHub")
+        } catch (e: Exception) {
+            return ReleaseCheckResult.NetworkError(e.message ?: "Unable to check for updates")
+        }
+
+        if (response.statusCode == 403 || response.statusCode == 429) {
+            val remaining = response.headers["x-ratelimit-remaining"]
+            if (response.statusCode == 429 || remaining == "0" || response.body.contains("rate limit", ignoreCase = true)) {
+                val resetEpoch = response.headers["x-ratelimit-reset"]?.toLongOrNull()
+                val resetFormatted = resetEpoch?.let { formatShortTime(it * 1000L) }
+                return ReleaseCheckResult.RateLimited(resetFormatted)
+            }
+            return ReleaseCheckResult.NetworkError("GitHub access denied (HTTP ${response.statusCode})")
+        }
+
+        if (response.statusCode == 404) {
+            return ReleaseCheckResult.NoStableReleaseFound
+        }
+
+        if (response.statusCode !in 200..299) {
+            return ReleaseCheckResult.NetworkError("GitHub returned HTTP ${response.statusCode}")
+        }
+
+        return when (val parsed = parseLatestStableRelease(response.body)) {
+            is ParseReleaseOutcome.NoStableRelease -> ReleaseCheckResult.NoStableReleaseFound
+            is ParseReleaseOutcome.MissingApkAsset -> ReleaseCheckResult.MissingApkAsset(parsed.releaseTag)
+            is ParseReleaseOutcome.InvalidPayload -> ReleaseCheckResult.InvalidMetadata(parsed.reason)
+            is ParseReleaseOutcome.Found -> {
+                val release = parsed.release
+                if (isNewerVersion(installedVersionCode, installedVersionName, release)) {
+                    ReleaseCheckResult.UpdateAvailable(release)
+                } else {
+                    ReleaseCheckResult.UpToDate(release)
+                }
+            }
+        }
+    }
+
+    suspend fun downloadReleaseApk(
+        release: GitHubReleaseInfo,
+        destinationFile: File,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): Result<File> {
+        if (!release.apkDownloadUrl.startsWith("https://")) {
+            return Result.failure(IllegalArgumentException("Release APK download URL must use HTTPS"))
+        }
+        return transport.downloadToFile(
+            url = release.apkDownloadUrl,
+            destination = destinationFile,
+            expectedBytes = release.apkSizeBytes,
+            onProgress = onProgress
+        )
+    }
+
+    fun parseLatestStableRelease(rawJson: String): ParseReleaseOutcome {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) {
+            return ParseReleaseOutcome.InvalidPayload("Empty response from GitHub Releases")
+        }
+
+        val releaseObjects: List<JSONObject> = try {
+            when {
+                trimmed.startsWith("[") -> {
+                    val array = JSONArray(trimmed)
+                    List(array.length()) { idx -> array.optJSONObject(idx) }.filterNotNull()
+                }
+                trimmed.startsWith("{") -> listOf(JSONObject(trimmed))
+                else -> return ParseReleaseOutcome.InvalidPayload("Unexpected response format from GitHub")
+            }
+        } catch (e: Exception) {
+            return ParseReleaseOutcome.InvalidPayload("Malformed release metadata: ${e.message}")
+        }
+
+        data class ScoredCandidate(
+            val semVer: SemanticVersion,
+            val versionCode: Long?,
+            val tagName: String,
+            val releaseName: String,
+            val publishedAtIso: String,
+            val htmlUrl: String,
+            val body: String,
+            val apkAsset: ApkAssetCandidate?
+        )
+
+        val stableCandidates = mutableListOf<ScoredCandidate>()
+
+        for (obj in releaseObjects) {
+            val isDraft = obj.optBoolean("draft", false)
+            val isPrerelease = obj.optBoolean("prerelease", false)
+            if (isDraft || isPrerelease) continue
+
+            val tagName = obj.optString("tag_name", "").trim()
+            val semVer = parseSemanticVersion(tagName) ?: continue
+
+            val releaseName = obj.optString("name", "").trim().ifBlank { tagName }
+            val body = obj.optString("body", "")
+            val publishedAtIso = obj.optString("published_at", "").ifBlank { obj.optString("created_at", "") }
+            val htmlUrl = obj.optString("html_url", "").ifBlank { "$RELEASES_WEB_URL/tag/$tagName" }
+            val versionCode = extractVersionCode(body, releaseName)
+            val assets = obj.optJSONArray("assets")
+            val apkAsset = if (assets != null) selectApkAsset(assets) else null
+
+            stableCandidates.add(
+                ScoredCandidate(
+                    semVer = semVer,
+                    versionCode = versionCode,
+                    tagName = tagName,
+                    releaseName = releaseName,
+                    publishedAtIso = publishedAtIso,
+                    htmlUrl = htmlUrl,
+                    body = body,
+                    apkAsset = apkAsset
+                )
+            )
+        }
+
+        if (stableCandidates.isEmpty()) {
+            return ParseReleaseOutcome.NoStableRelease
+        }
+
+        val best = stableCandidates.sortedWith(
+            compareByDescending<ScoredCandidate> { it.semVer }
+                .thenByDescending { it.versionCode ?: -1L }
+                .thenByDescending { it.publishedAtIso }
+        ).first()
+
+        val asset = best.apkAsset ?: return ParseReleaseOutcome.MissingApkAsset(best.tagName)
+        val normalizedVersionName = best.tagName.removePrefix("v").removePrefix("V")
+
+        return ParseReleaseOutcome.Found(
+            GitHubReleaseInfo(
+                tagName = best.tagName,
+                versionName = normalizedVersionName,
+                versionCode = best.versionCode,
+                releaseName = best.releaseName,
+                publishedAtIso = best.publishedAtIso,
+                publishedAtDisplay = formatIsoReleaseDate(best.publishedAtIso),
+                htmlUrl = best.htmlUrl,
+                changelogHighlights = extractChangelogHighlights(best.body, maxItems = 3),
+                fullNotes = best.body.trim(),
+                apkAssetName = asset.name,
+                apkDownloadUrl = asset.downloadUrl,
+                apkSizeBytes = asset.sizeBytes,
+                isDraft = false,
+                isPrerelease = false
+            )
+        )
+    }
+
+    fun isNewerVersion(
+        installedVersionCode: Long,
+        installedVersionName: String,
+        release: GitHubReleaseInfo
+    ): Boolean {
+        val releaseCode = release.versionCode
+        val releaseSemVer = parseSemanticVersion(release.versionName)
+        val installedSemVer = parseSemanticVersion(installedVersionName)
+
+        // Primary Android rule: never downgrade versionCode when release explicitly provides one.
+        if (releaseCode != null) {
+            if (releaseCode <= installedVersionCode) return false
+            // Also guard against mis-tagged older semver if both parse cleanly.
+            if (releaseSemVer != null && installedSemVer != null && releaseSemVer < installedSemVer) {
+                return false
+            }
+            return true
+        }
+
+        // Fallback when release body omits versionCode: require strictly greater semantic version.
+        if (releaseSemVer != null && installedSemVer != null) {
+            return releaseSemVer > installedSemVer
+        }
+
+        return false
+    }
+
+    private fun selectApkAsset(assets: JSONArray): ApkAssetCandidate? {
+        val apks = mutableListOf<ApkAssetCandidate>()
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            val name = asset.optString("name", "").trim()
+            val url = asset.optString("browser_download_url", "").trim()
+            val size = asset.optLong("size", 0L)
+            if (name.endsWith(".apk", ignoreCase = true) && url.startsWith("https://")) {
+                apks.add(ApkAssetCandidate(name = name, downloadUrl = url, sizeBytes = size))
+            }
+        }
+        if (apks.isEmpty()) return null
+
+        val productionApks = apks.filterNot { it.name.contains("debug", ignoreCase = true) }
+        if (productionApks.isEmpty()) return null
+
+        // Prefer explicitly labeled production release APK when multiple non-debug APKs are attached.
+        return productionApks.firstOrNull {
+            it.name.contains("release", ignoreCase = true)
+        } ?: productionApks.first()
+    }
+
+    companion object {
+        const val GITHUB_OWNER = "thegoatvishy-art"
+        const val GITHUB_REPO = "Vish-player"
+        const val REPOSITORY_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO"
+        const val RELEASES_WEB_URL = "$REPOSITORY_URL/releases"
+        const val RELEASES_API_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=20"
+        const val AUTO_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L // 12 hours
+
+        private val SEMVER_REGEX = Regex("^[vV]?(\\d+)\\.(\\d+)(?:\\.(\\d+))?$")
+        private val VERSION_CODE_PATTERNS = listOf(
+            Regex("""(?i)\bversion[_ ]?code\b\s*[:=\-]\s*(\d+)"""),
+            Regex("""(?i)\bbuild(?:\s+number|\s+code)?\b\s*[:=\-#]\s*(\d+)"""),
+            Regex("""(?i)\bvc\b\s*[:=]\s*(\d+)""")
+        )
+        private val METADATA_LINE_REGEX = Regex(
+            """(?i)^(version[_ ]?code|build(\s+number|\s+code)?|package(\s+id)?|sha-?256|checksum|min\s*sdk|download|apk)\s*[:=\-]"""
+        )
+
+        fun parseSemanticVersion(raw: String): SemanticVersion? {
+            val cleaned = raw.trim()
+            val match = SEMVER_REGEX.matchEntire(cleaned) ?: return null
+            val major = match.groupValues[1].toIntOrNull() ?: return null
+            val minor = match.groupValues[2].toIntOrNull() ?: return null
+            val patch = match.groupValues[3].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 0
+            return SemanticVersion(major, minor, patch)
+        }
+
+        fun extractVersionCode(releaseBody: String, releaseName: String = ""): Long? {
+            for (pattern in VERSION_CODE_PATTERNS) {
+                val fromBody = pattern.find(releaseBody)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                if (fromBody != null && fromBody > 0L) return fromBody
+                val fromName = pattern.find(releaseName)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                if (fromName != null && fromName > 0L) return fromName
+            }
+            return null
+        }
+
+        fun extractChangelogHighlights(body: String, maxItems: Int = 3): List<String> {
+            if (body.isBlank()) return emptyList()
+            val bullets = mutableListOf<String>()
+            val fallbackLines = mutableListOf<String>()
+
+            body.lineSequence().forEach { rawLine ->
+                val trimmed = rawLine.trim()
+                if (trimmed.isEmpty()) return@forEach
+                if (trimmed.startsWith("#") || trimmed.startsWith("---") || trimmed.startsWith("```")) return@forEach
+                if (METADATA_LINE_REGEX.containsMatchIn(trimmed)) return@forEach
+
+                val isBullet = trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ")
+                val cleaned = trimmed
+                    .removePrefix("- ")
+                    .removePrefix("* ")
+                    .removePrefix("• ")
+                    .replace(Regex("""\*\*(.*?)\*\*"""), "$1")
+                    .replace(Regex("""`(.*?)`"""), "$1")
+                    .replace(Regex("""\[(.*?)]\(.*?\)"""), "$1")
+                    .trim()
+
+                if (cleaned.length < 4) return@forEach
+                if (METADATA_LINE_REGEX.containsMatchIn(cleaned)) return@forEach
+
+                if (isBullet) {
+                    if (bullets.size < maxItems) bullets.add(cleaned)
+                } else if (fallbackLines.size < maxItems) {
+                    fallbackLines.add(cleaned)
+                }
+            }
+
+            return if (bullets.isNotEmpty()) bullets.take(maxItems) else fallbackLines.take(maxItems)
+        }
+
+        fun formatIsoReleaseDate(iso: String): String {
+            if (iso.isBlank()) return "Recent release"
+            val patterns = listOf(
+                "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd"
+            )
+            for (pattern in patterns) {
+                try {
+                    val parser = SimpleDateFormat(pattern, Locale.US).apply {
+                        timeZone = TimeZone.getTimeZone("UTC")
+                    }
+                    val date = parser.parse(iso) ?: continue
+                    val formatter = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+                    return formatter.format(date)
+                } catch (_: Exception) {
+                    // Try next pattern
+                }
+            }
+            return iso.take(10)
+        }
+
+        fun formatDateTime(timestampMs: Long): String {
+            if (timestampMs <= 0L) return "Never checked"
+            val formatter = SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault())
+            return formatter.format(Date(timestampMs))
+        }
+
+        fun formatBytes(bytes: Long): String {
+            if (bytes <= 0L) return "0 MB"
+            val mb = bytes / (1024.0 * 1024.0)
+            return if (mb >= 1.0) {
+                String.format(Locale.US, "%.1f MB", mb)
+            } else {
+                val kb = bytes / 1024.0
+                String.format(Locale.US, "%.0f KB", kb)
+            }
+        }
+
+        private fun formatShortTime(epochMs: Long): String {
+            val formatter = SimpleDateFormat("h:mm a", Locale.getDefault())
+            return formatter.format(Date(epochMs))
+        }
+    }
+}

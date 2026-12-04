@@ -69,6 +69,7 @@ import com.example.data.model.ActiveMediaInfo
 import com.example.data.model.AudioDecoderMode
 import com.example.data.model.AudioTrackInfo
 import com.example.data.model.DecoderCapabilities
+import com.example.data.model.PlayerShortcutId
 import com.example.data.model.SubtitleEdgeStyle
 import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleSource
@@ -99,10 +100,10 @@ private fun CompactPlayerDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
             shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             tonalElevation = 6.dp,
             modifier = Modifier
                 .padding(horizontal = 20.dp, vertical = 16.dp)
@@ -210,7 +211,7 @@ fun AudioTracksBottomSheet(
         ) {
             if (externalAudioName != null) {
                 Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -253,10 +254,10 @@ fun AudioTracksBottomSheet(
                 tracks.forEachIndexed { idx, track ->
                     val selected = track.isSelected && !isAudioDisabled
                     Surface(
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainer,
                         shape = RoundedCornerShape(12.dp),
-                        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)) else null,
+                        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
@@ -305,8 +306,8 @@ fun AudioTracksBottomSheet(
             }
 
             Surface(
-                color = if (isAudioDisabled) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                color = if (isAudioDisabled) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -665,7 +666,7 @@ private fun SubtitleSlotTrackCard(
     onClear: () -> Unit
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -732,7 +733,7 @@ private fun SubtitleSlotTrackCard(
             ) {
                 OutlinedButton(
                     onClick = onLoadExternal,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                     modifier = Modifier
                         .height(36.dp)
                         .testTag("load_external_${slot.name.lowercase()}_subtitle")
@@ -759,7 +760,7 @@ private fun SubtitleSyncCard(
 ) {
     val sign = if (delayMs > 0L) "+" else ""
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -952,7 +953,7 @@ fun DecoderSelectionBottomSheet(
             }
 
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -993,8 +994,8 @@ private fun CompactDecoderChip(
     Surface(
         color = when {
             selected -> MaterialTheme.colorScheme.primaryContainer
-            !available -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
-            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            !available -> MaterialTheme.colorScheme.surfaceContainerLowest
+            else -> MaterialTheme.colorScheme.surfaceContainer
         },
         shape = RoundedCornerShape(12.dp),
         border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
@@ -1097,19 +1098,25 @@ fun PlaybackSpeedBottomSheet(
 }
 
 @Composable
-fun MoreOptionsBottomSheet(
-    mediaInfo: ActiveMediaInfo,
-    onOpenAdvancedZoom: () -> Unit,
-    onToggleLock: () -> Unit,
-    onToggleRotation: () -> Unit,
+fun ShortcutCustomizationBottomSheet(
+    activeShortcuts: List<PlayerShortcutId>,
+    pipEnabled: Boolean,
+    onUpdateShortcuts: (List<PlayerShortcutId>) -> Unit,
+    onResetDefaults: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val normalizedActive = remember(activeShortcuts) { activeShortcuts.distinct() }
+    val hiddenShortcuts = remember(normalizedActive) {
+        PlayerShortcutId.entries.filterNot { it in normalizedActive }
+    }
+
     CompactPlayerDialog(
-        title = "Options",
+        title = stringResource(R.string.player_customize_shortcuts),
+        icon = VishIcons.Tune,
         onDismiss = onDismiss,
-        testTag = "compact_more_dialog",
-        maxWidth = 340.dp,
-        maxHeight = 380.dp
+        testTag = "player_shortcut_customization_dialog",
+        maxWidth = 400.dp,
+        maxHeight = 460.dp
     ) {
         Column(
             modifier = Modifier
@@ -1118,117 +1125,246 @@ fun MoreOptionsBottomSheet(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                MoreActionTile(
-                    icon = VishIcons.ZoomIn,
-                    label = "Zoom",
-                    onClick = {
-                        onDismiss()
-                        onOpenAdvancedZoom()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                MoreActionTile(
-                    icon = VishIcons.ScreenRotation,
-                    label = "Orientation",
-                    onClick = {
-                        onToggleRotation()
-                        onDismiss()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                MoreActionTile(
-                    icon = Icons.Rounded.Lock,
-                    label = "Lock",
-                    onClick = {
-                        onToggleLock()
-                        onDismiss()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            Text(
+                text = "Active Player Shortcuts",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
 
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(11.dp)
+            if (normalizedActive.isEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    val resText = if (mediaInfo.width > 0 && mediaInfo.height > 0) {
-                        "${mediaInfo.width}×${mediaInfo.height} (${FormatUtils.formatResolution(mediaInfo.width, mediaInfo.height)})"
-                    } else "—"
-                    val fpsText = if (mediaInfo.frameRate > 0f) String.format("%.2f fps", mediaInfo.frameRate) else "—"
-                    InfoRow("Source", mediaInfo.streamProtocol)
-                    InfoRow("Resolution", resText)
-                    InfoRow("FPS", fpsText)
-                    InfoRow("Video", mediaInfo.videoCodec)
-                    InfoRow("Audio", "${mediaInfo.audioCodec} • ${mediaInfo.audioChannels}")
-                    InfoRow("V-Decoder", mediaInfo.activeVideoDecoderName)
-                    InfoRow("A-Decoder", mediaInfo.activeAudioDecoderName)
+                    Text(
+                        text = "No shortcuts selected. Enable any control below to pin it to the bottom-left player bar.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    normalizedActive.forEachIndexed { index, shortcut ->
+                        val isPipDisabledHint = shortcut == PlayerShortcutId.PIP && !pipEnabled
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = playerShortcutIcon(shortcut),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = shortcut.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (isPipDisabledHint) {
+                                            "Disabled in Settings → Player"
+                                        } else {
+                                            shortcut.description
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isPipDisabledHint) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    IconButton(
+                                        enabled = index > 0,
+                                        onClick = {
+                                            if (index > 0) {
+                                                val mutable = normalizedActive.toMutableList()
+                                                val moved = mutable.removeAt(index)
+                                                mutable.add(index - 1, moved)
+                                                onUpdateShortcuts(mutable)
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("shortcut_up_${shortcut.name.lowercase()}")
+                                    ) {
+                                        Icon(
+                                            imageVector = VishIcons.ArrowUpward,
+                                            contentDescription = "Move ${shortcut.label} up",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+
+                                    IconButton(
+                                        enabled = index < normalizedActive.lastIndex,
+                                        onClick = {
+                                            if (index < normalizedActive.lastIndex) {
+                                                val mutable = normalizedActive.toMutableList()
+                                                val moved = mutable.removeAt(index)
+                                                mutable.add(index + 1, moved)
+                                                onUpdateShortcuts(mutable)
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("shortcut_down_${shortcut.name.lowercase()}")
+                                    ) {
+                                        Icon(
+                                            imageVector = VishIcons.ArrowDownward,
+                                            contentDescription = "Move ${shortcut.label} down",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+
+                                    Switch(
+                                        checked = true,
+                                        onCheckedChange = { enabled ->
+                                            if (!enabled) {
+                                                onUpdateShortcuts(normalizedActive.filterNot { it == shortcut })
+                                            }
+                                        },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                            checkedTrackColor = MaterialTheme.colorScheme.primary
+                                        ),
+                                        modifier = Modifier.testTag("shortcut_switch_${shortcut.name.lowercase()}")
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
+
+            if (hiddenShortcuts.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                Text(
+                    text = "Available Shortcuts",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    hiddenShortcuts.forEach { shortcut ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = playerShortcutIcon(shortcut),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = shortcut.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = shortcut.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Switch(
+                                    checked = false,
+                                    onCheckedChange = { enabled ->
+                                        if (enabled) {
+                                            onUpdateShortcuts(normalizedActive + shortcut)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("shortcut_switch_${shortcut.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onResetDefaults,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("shortcut_reset_defaults")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Reset Defaults",
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
         }
     }
 }
 
-@Composable
-private fun MoreActionTile(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(12.dp),
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
+private fun playerShortcutIcon(id: PlayerShortcutId): ImageVector = when (id) {
+    PlayerShortcutId.BACKGROUND_PLAY -> VishIcons.Headphones
+    PlayerShortcutId.LOCK -> Icons.Rounded.Lock
+    PlayerShortcutId.ZOOM -> VishIcons.ZoomIn
+    PlayerShortcutId.LONG_PRESS_SPEED -> VishIcons.TouchApp
+    PlayerShortcutId.PIP -> VishIcons.PictureInPictureAlt
+    PlayerShortcutId.ORIENTATION -> VishIcons.ScreenRotation
+    PlayerShortcutId.SPEED -> VishIcons.Speed
+    PlayerShortcutId.ASPECT_RATIO -> VishIcons.AspectRatio
+    PlayerShortcutId.AUDIO -> VishIcons.Audiotrack
+    PlayerShortcutId.SUBTITLES -> VishIcons.Subtitles
 }

@@ -1,21 +1,40 @@
 package com.example
 
 import com.example.data.model.AspectRatioMode
+import com.example.data.model.AudioItem
 import com.example.data.model.DockDestination
+import com.example.data.model.LyricLine
+import com.example.data.model.LyricsConfig
+import com.example.data.model.LyricsSource
+import com.example.data.model.LyricsStatus
 import com.example.data.model.MusicRepeatMode
 import com.example.data.model.OrientationMath
+import com.example.data.model.ParsedLyrics
+import com.example.data.model.ProviderAvailability
 import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SeekBarMath
 import com.example.data.model.StreamUrlValidator
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomMode
 import com.example.data.model.ZoomState
+import com.example.player.KrcDecoder
+import com.example.player.LyricsEngine
+import com.example.player.LyricsMatchScorer
+import com.example.player.LyricsQueryBuilder
+import com.example.player.OptionalLyricsSecrets
 import com.example.player.SubtitleParser
+import com.example.player.TtmlLyricsParser
+import com.example.player.YouTubeAndCatalogLyricsProviders
+import kotlinx.coroutines.runBlocking
 import com.example.util.FileManagementUtils
 import com.example.util.RenameValidationResult
+import java.io.ByteArrayOutputStream
+import java.util.Base64
+import java.util.zip.Deflater
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -418,18 +437,37 @@ class VishPlayerLogicTest {
     }
 
     // -------------------------------------------------------------------------
-    // 6. Unified 5-Option Dock, Music Repeat Mode & Online Stream Validator
+    // 6. Redesigned 4-Destination Dock, History Categories, Repeat Mode & Stream Validator
     // -------------------------------------------------------------------------
 
     @Test
-    fun `unified dock contains exactly 5 destinations in order with Search as 5th option`() {
+    fun `unified dock contains exactly 4 destinations and enforces fixed order`() {
         val entries = DockDestination.entries
-        assertEquals(5, entries.size)
+        assertEquals(4, entries.size)
         assertEquals(DockDestination.VIDEO_PLAYER, entries[0])
         assertEquals(DockDestination.MUSIC_PLAYER, entries[1])
         assertEquals(DockDestination.ONLINE_STREAMS, entries[2])
-        assertEquals(DockDestination.RECENTLY_PLAYED, entries[3])
-        assertEquals(DockDestination.SEARCH, entries[4])
+        assertEquals(DockDestination.HISTORY, entries[3])
+
+        val attemptedReorder = listOf(
+            DockDestination.HISTORY,
+            DockDestination.MUSIC_PLAYER,
+            DockDestination.HISTORY,
+            DockDestination.VIDEO_PLAYER
+        )
+        assertEquals(
+            DockDestination.DEFAULT_ORDER,
+            DockDestination.normalizeOrder(attemptedReorder)
+        )
+    }
+
+    @Test
+    fun `history filter separates all video history and audio history`() {
+        val filters = com.example.data.model.HistoryFilter.entries
+        assertEquals(3, filters.size)
+        assertEquals(com.example.data.model.HistoryFilter.ALL, filters[0])
+        assertEquals(com.example.data.model.HistoryFilter.VIDEO, filters[1])
+        assertEquals(com.example.data.model.HistoryFilter.AUDIO, filters[2])
     }
 
     @Test
@@ -456,4 +494,442 @@ class VishPlayerLogicTest {
             StreamUrlValidator.deriveStreamTitle("https://example.com/live/master.m3u8", "My Stream")
         )
     }
+
+    // -------------------------------------------------------------------------
+    // 7. LRC & Enhanced Word-Timed Lyrics Parsing + Strict Plain Fallback
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `lrc parser handles synced timestamps, multi-tag lines, offset, and word timing`() {
+        val raw = """
+            [ar:Test Artist]
+            [offset:500]
+            [00:02.50]First line
+            [00:05.00][00:10.00]<00:05.00>Hello <00:05.80>world
+        """.trimIndent()
+
+        val parsed = com.example.player.LrcParser.parse(raw, "track.lrc")
+        assertTrue(parsed.isSynchronized)
+        assertTrue(parsed.hasWordTiming)
+        assertEquals(3, parsed.lines.size)
+
+        // offset:500 subtracts 500ms -> 2500 - 500 = 2000ms
+        assertEquals(2000L, parsed.lines[0].timestampMs)
+        assertEquals("First line", parsed.lines[0].text)
+
+        assertEquals(4500L, parsed.lines[1].timestampMs)
+        assertEquals("Hello world", parsed.lines[1].text)
+        assertEquals(2, parsed.lines[1].words.size)
+
+        assertEquals(9500L, parsed.lines[2].timestampMs)
+
+        assertEquals(-1, com.example.player.LrcParser.findActiveLineIndex(parsed, 1000L))
+        assertEquals(0, com.example.player.LrcParser.findActiveLineIndex(parsed, 2200L))
+        assertEquals(1, com.example.player.LrcParser.findActiveLineIndex(parsed, 5000L))
+        assertEquals(0, com.example.player.LrcParser.findActiveWordIndex(parsed.lines[1], 4600L))
+        assertEquals(1, com.example.player.LrcParser.findActiveWordIndex(parsed.lines[1], 5500L))
+    }
+
+    @Test
+    fun `lrc parser preserves plain lyrics without fabricating timestamps`() {
+        val plain = """
+            Line one without timestamps
+            Line two stays unsynced
+        """.trimIndent()
+
+        val parsed = com.example.player.LrcParser.parse(plain, "plain.txt")
+        assertFalse(parsed.isSynchronized)
+        assertFalse(parsed.hasWordTiming)
+        assertEquals(2, parsed.lines.size)
+        assertNull(parsed.lines[0].timestampMs)
+        assertNull(parsed.lines[1].timestampMs)
+        assertEquals(-1, com.example.player.LrcParser.findActiveLineIndex(parsed, 5000L))
+    }
+
+    @Test
+    fun `player shortcuts and customization configs provide complete valid defaults`() {
+        assertEquals(10, com.example.data.model.PlayerShortcutId.entries.size)
+        assertEquals(6, com.example.data.model.PlayerShortcutDefaults.DEFAULT_ORDER.size)
+        val popup = com.example.data.model.PopupPlayerConfig()
+        assertTrue(popup.showPopupPlayer)
+        assertTrue(popup.showPlayPause)
+        val lyricsCfg = com.example.data.model.LyricsConfig()
+        assertTrue(lyricsCfg.autoScrollEnabled)
+        assertTrue(lyricsCfg.fontSizeSp in 18f..34f)
+        val dockCfg = com.example.data.model.DockCustomizationConfig()
+        assertTrue(dockCfg.showPlayResumeButton)
+        assertFalse(dockCfg.showLabels)
+        assertEquals(DockDestination.DEFAULT_ORDER, dockCfg.normalizedOrder)
+        assertTrue(dockCfg.dockSpacingDp > 0)
+    }
+
+    @Test
+    fun `dock globe rotation wraps seamlessly at 360 degrees without jump`() {
+        val deg0 = com.example.ui.components.dockGlobeRotationDegrees(0f)
+        val deg360 = com.example.ui.components.dockGlobeRotationDegrees(360f)
+        val deg720 = com.example.ui.components.dockGlobeRotationDegrees(720f)
+        assertEquals(deg0, deg360, 0.001f)
+        assertEquals(deg0, deg720, 0.001f)
+
+        val deg359 = com.example.ui.components.dockGlobeRotationDegrees(359f)
+        val deg361 = com.example.ui.components.dockGlobeRotationDegrees(361f)
+        assertEquals(1f, (deg0 - deg359 + 360f) % 360f, 0.001f)
+        assertEquals(1f, (deg361 - deg0 + 360f) % 360f, 0.001f)
+    }
+
+    @Test
+    fun `player container transform interpolates endpoints and alpha curves without overlap gap`() {
+        val miniEnd = com.example.ui.library.containerMiniAlpha(0.28f)
+        val fullStart = com.example.ui.library.containerFullAlpha(0.12f)
+        val fullSolid = com.example.ui.library.containerFullAlpha(0.50f)
+        val backdropAtHalf = com.example.ui.library.containerBackdropAlpha(0.50f)
+        val backdropAtEnd = com.example.ui.library.containerBackdropAlpha(1.0f)
+
+        assertEquals(1f, com.example.ui.library.containerMiniAlpha(0f), 0.001f)
+        assertEquals(0f, miniEnd, 0.001f)
+        assertEquals(0f, fullStart, 0.001f)
+        assertEquals(1f, fullSolid, 0.001f)
+        assertEquals(1f, backdropAtHalf, 0.001f)
+        assertEquals(0f, backdropAtEnd, 0.001f)
+
+        val collapsed = com.example.ui.library.playerContainerFrame(
+            progress = 0f,
+            windowWidth = 1080f,
+            windowHeight = 2400f,
+            collapsedHeight = 160f,
+            collapsedSideInset = 40f,
+            collapsedBottomInset = 220f,
+            collapsedCornerRadius = 80f
+        )
+        assertEquals(40f, collapsed.left, 0.001f)
+        assertEquals(1000f, collapsed.width, 0.001f)
+        assertEquals(160f, collapsed.height, 0.001f)
+        assertEquals(80f, collapsed.cornerRadius, 0.001f)
+
+        val expanded = com.example.ui.library.playerContainerFrame(
+            progress = 1.15f, // overshoot clamped cleanly
+            windowWidth = 1080f,
+            windowHeight = 2400f,
+            collapsedHeight = 160f,
+            collapsedSideInset = 40f,
+            collapsedBottomInset = 220f,
+            collapsedCornerRadius = 80f
+        )
+        assertEquals(0f, expanded.left, 0.001f)
+        assertEquals(0f, expanded.top, 0.001f)
+        assertEquals(1080f, expanded.width, 0.001f)
+        assertEquals(2400f, expanded.height, 0.001f)
+        assertEquals(0f, expanded.cornerRadius, 0.001f)
+    }
+
+    @Test
+    fun `mini skip displayed enforces 1-to-1 clamping with neighbour and asymptotic resistance without neighbour`() {
+        val width = 300f
+        val resist = 28f
+
+        // With next neighbour (rightIsNext = true): 1:1 follow clamped at width
+        assertEquals(120f, com.example.ui.library.MiniSkip.displayed(120f, width, hasNext = true, hasPrevious = true, resistPx = resist, rightIsNext = true), 0.001f)
+        assertEquals(300f, com.example.ui.library.MiniSkip.displayed(450f, width, hasNext = true, hasPrevious = true, resistPx = resist, rightIsNext = true), 0.001f)
+
+        // Without next neighbour: asymptotic resistance < resistPx
+        val edgePull = com.example.ui.library.MiniSkip.displayed(280f, width, hasNext = false, hasPrevious = true, resistPx = resist, rightIsNext = true)
+        assertTrue("Edge pull must stay positive and bounded below resistPx", edgePull in 0f..resist)
+        assertEquals(28f * 280f / (280f + 28f), edgePull, 0.001f)
+
+        // Without previous neighbour (pulling left when rightIsNext = true): negative asymptotic resistance
+        val prevEdgePull = com.example.ui.library.MiniSkip.displayed(-140f, width, hasNext = true, hasPrevious = false, resistPx = resist, rightIsNext = true)
+        assertEquals(-(28f * 140f / (140f + 28f)), prevEdgePull, 0.001f)
+
+        // rightIsNext = false reverses polarity cleanly
+        val standardNext = com.example.ui.library.MiniSkip.displayed(-150f, width, hasNext = true, hasPrevious = false, resistPx = resist, rightIsNext = false)
+        assertEquals(-150f, standardNext, 0.001f)
+        val standardBlockedPrev = com.example.ui.library.MiniSkip.displayed(140f, width, hasNext = true, hasPrevious = false, resistPx = resist, rightIsNext = false)
+        assertEquals(28f * 140f / (140f + 28f), standardBlockedPrev, 0.001f)
+    }
+
+    @Test
+    fun `mini skip decide respects distance threshold, same-sign fling, and rejects opposing-sign fling`() {
+        val threshold = 72f
+        val fling = 700f
+
+        // Below distance threshold and below fling -> no skip
+        assertNull(com.example.ui.library.MiniSkip.decide(40f, 300f, threshold, fling, hasNext = true, hasPrevious = true, rightIsNext = true))
+
+        // Past distance threshold -> commits in raw direction when allowed
+        assertEquals(
+            com.example.ui.library.MiniSkip.Direction.NEXT,
+            com.example.ui.library.MiniSkip.decide(80f, 0f, threshold, fling, hasNext = true, hasPrevious = true, rightIsNext = true)
+        )
+        assertEquals(
+            com.example.ui.library.MiniSkip.Direction.PREVIOUS,
+            com.example.ui.library.MiniSkip.decide(-80f, 0f, threshold, fling, hasNext = true, hasPrevious = true, rightIsNext = true)
+        )
+
+        // Short distance + strong same-sign fling -> commits
+        assertEquals(
+            com.example.ui.library.MiniSkip.Direction.NEXT,
+            com.example.ui.library.MiniSkip.decide(25f, 850f, threshold, fling, hasNext = true, hasPrevious = true, rightIsNext = true)
+        )
+
+        // Short distance + opposing-sign fling -> rejected (user reversed mid-swipe)
+        assertNull(
+            com.example.ui.library.MiniSkip.decide(25f, -900f, threshold, fling, hasNext = true, hasPrevious = true, rightIsNext = true)
+        )
+
+        // Missing neighbour blocks commit even far past threshold
+        assertNull(
+            com.example.ui.library.MiniSkip.decide(150f, 900f, threshold, fling, hasNext = false, hasPrevious = true, rightIsNext = true)
+        )
+    }
+
+    @Test
+    fun `scroll bubble hysteresis latch enforces collapse threshold, jitter immunity, expand threshold, and downRunStart recovery`() {
+        val latch = com.example.ui.library.ScrollBubbleHysteresisLatch(
+            collapseDistancePx = 56f,
+            expandDistancePx = 200f
+        )
+        assertFalse(latch.isDocked)
+
+        // Small downward scroll (< 56px) does not collapse
+        assertFalse(latch.onScrollDelta(-40f))
+        // Minor reversal up (+15 -> -25) then down (-25 -> -50) stays < 56px from turn (0)
+        assertFalse(latch.onScrollDelta(15f))
+        assertFalse(latch.onScrollDelta(-25f))
+        // Crosses 56px from turn (-50 + -10 = -60) -> collapses to docked circle (downRunStart = 0)
+        assertTrue(latch.onScrollDelta(-10f))
+
+        // Scroll deeper down list so upward jitter stays well below downRunStart (0)
+        assertTrue(latch.onScrollDelta(-240f)) // cumulativeOffset = -300, turn = -300
+
+        // Upward jitter (< 200px and still below downRunStart = 0) keeps it docked without twitching
+        assertTrue(latch.onScrollDelta(80f))  // -220 (80 above turn)
+        assertTrue(latch.onScrollDelta(-30f)) // -250
+        assertTrue(latch.onScrollDelta(90f))  // -160 (140 above turn = -300)
+
+        // Upward scroll reaching >= 200px from lowest turn (-300 + 200 = -100) expands back to Pill
+        assertFalse(latch.onScrollDelta(70f)) // -90 (210 above turn = -300)
+
+        // Collapse again deep down, then test returning all the way up past downRunStart
+        latch.reset()
+        assertFalse(latch.onScrollDelta(-30f)) // downRunStart stays 0 when docked at -60
+        assertTrue(latch.onScrollDelta(-30f))  // -60 -> docked, downRunStart = 0
+        // Scroll up past downRunStart (0) expands immediately even though +65 < expandDistancePx (200)
+        assertFalse(latch.onScrollDelta(65f))
+    }
+
+    @Test
+    fun `scrub return point deadzone hysteresis cancels seek only when returning to origin after leaving deadzone`() {
+        val point = com.example.ui.library.ScrubReturnPoint()
+        point.updateGeometry(trackWidthPx = 400, snapEnterPx = 8f, snapExitPx = 16f)
+
+        // Origin starts at 0.50 -> 50f out of 100f (200px on 400px track)
+        // Small movement (+10px = 52.5f) is inside 16px exit radius -> stays at value, not cancelled yet
+        val insideExit = point.follow(value = 52.5f, rangeEnd = 100f) { 0.50f }
+        assertEquals(52.5f, insideExit, 0.001f)
+        assertFalse(point.release())
+
+        // Leave deadzone (+30px = 57.5f, distPx = 30 > 16)
+        val outside = point.follow(value = 57.5f, rangeEnd = 100f) { 0.50f }
+        assertEquals(57.5f, outside, 0.001f)
+        assertFalse(point.snappedToOrigin)
+
+        // Return inside enter radius (+4px = 51f, distPx = 4 <= 8) -> snaps back cleanly to origin (50f)
+        val snappedBack = point.follow(value = 51f, rangeEnd = 100f) { 0.50f }
+        assertEquals(50f, snappedBack, 0.001f)
+        assertTrue(point.snappedToOrigin)
+        assertTrue("Releasing at origin after leaving deadzone cancels seek", point.release())
+        assertNull(point.markerOrigin)
+
+        // Releasing away from origin commits seek (release returns false)
+        point.follow(value = 75f, rangeEnd = 100f) { 0.25f }
+        assertFalse(point.release())
+    }
+
+    @Test
+    fun `cover seek direction and mini morph polygon radius stay bounded across all 5 shapes`() {
+        assertEquals(-1, com.example.ui.library.coverSeekDirection(x = 99f, width = 200))
+        assertEquals(1, com.example.ui.library.coverSeekDirection(x = 100f, width = 200))
+        assertEquals(1, com.example.ui.library.coverSeekDirection(x = 150f, width = 200))
+        assertEquals(1, com.example.ui.library.coverSeekDirection(x = 0f, width = 0))
+
+        for (shape in 0..4) {
+            for (deg in 0..360 step 5) {
+                val theta = Math.toRadians(deg.toDouble())
+                val factor = com.example.ui.library.evaluateMiniMorphRadiusFactor(shape, theta)
+                assertTrue("Shape $shape radius factor $factor must fit inside inscribed circle at $deg°", factor in 0.5f..1.0f)
+            }
+        }
+    }
+
+    @Test
+    fun `lyrics query builder cleans noisy titles, synthetic albums, and unknown artists`() {
+        val messyTrack = AudioItem(
+            uri = "content://audio/99",
+            title = "01_Imagine Dragons - Enemy (from the series Arcane League of Legends) [Official Video].mp3",
+            artist = "<unknown>",
+            album = "MeetTube",
+            durationMs = 173_000L
+        )
+        val query = LyricsQueryBuilder.build(messyTrack)
+        assertEquals("Imagine Dragons", query.cleanArtist)
+        assertEquals("Enemy", query.cleanTitle)
+        assertEquals("", query.cleanAlbum)
+        assertEquals(173L, query.durationSec)
+        assertTrue(query.alternateTitles.contains("Enemy"))
+    }
+
+    @Test
+    fun `lyrics match scorer rejects wrong duration or mismatched titles`() {
+        val query = LyricsQueryBuilder.build(
+            AudioItem(
+                uri = "content://audio/1",
+                title = "Enemy",
+                artist = "Imagine Dragons",
+                album = "Mercury",
+                durationMs = 173_000L
+            )
+        )
+        val exact = LyricsMatchScorer.scoreCandidate(query, "Enemy", "Imagine Dragons", 174L)
+        assertNotNull(exact)
+        assertTrue(exact!! > 0.8)
+
+        val wrongDuration = LyricsMatchScorer.scoreCandidate(query, "Enemy", "Imagine Dragons", 240L)
+        assertNull(wrongDuration)
+
+        val wrongSong = LyricsMatchScorer.scoreCandidate(query, "Completely Different Ballad", "Other Artist", 173L)
+        assertNull(wrongSong)
+    }
+
+    @Test
+    fun `ttml lyrics parser extracts word synced spans and skips translation spans`() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p begin="00:01.000" end="00:04.500">
+                  <span begin="1.000" end="1.800">Hello</span>
+                  <span begin="2.000" end="3.200">world</span>
+                  <span ttm:role="x-translation">Hola mundo</span>
+                </p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val parsed = TtmlLyricsParser.parse(ttml, sourceLabel = "BetterLyrics")
+        assertTrue(parsed.isSynchronized)
+        assertTrue(parsed.hasWordTiming)
+        assertEquals("BetterLyrics", parsed.sourceLabel)
+        assertEquals(1, parsed.lines.size)
+        assertEquals(2, parsed.lines.first().words.size)
+        assertEquals(1000L, parsed.lines.first().words[0].timestampMs)
+        assertEquals(2000L, parsed.lines.first().words[1].timestampMs)
+        assertFalse(parsed.lines.first().text.contains("Hola"))
+    }
+
+    @Test
+    fun `krc decoder decrypts krc1 xor zlib payload with word timing`() {
+        val krcText = "[1000,2500]<0,500,0>Sky<500,700,0>fall"
+        val deflater = Deflater()
+        deflater.setInput(krcText.toByteArray(Charsets.UTF_8))
+        deflater.finish()
+        val compressedOut = ByteArrayOutputStream()
+        val buf = ByteArray(256)
+        while (!deflater.finished()) {
+            val n = deflater.deflate(buf)
+            if (n <= 0) break
+            compressedOut.write(buf, 0, n)
+        }
+        deflater.end()
+        val compressed = compressedOut.toByteArray()
+        val xorKey = intArrayOf(
+            0x40, 0x47, 0x61, 0x77,
+            0x5e, 0x32, 0x74, 0x47,
+            0x51, 0x36, 0x31, 0x2d,
+            0xce, 0xd2, 0x6e, 0x69
+        )
+        val encrypted = ByteArray(compressed.size) { idx ->
+            (compressed[idx].toInt() xor xorKey[idx % xorKey.size]).toByte()
+        }
+        val payload = "krc1".toByteArray(Charsets.US_ASCII) + encrypted
+        val encoded = Base64.getEncoder().encodeToString(payload)
+
+        val parsed = KrcDecoder.decodeBase64Krc(encoded, "KuGou")
+        assertTrue(parsed.isSynchronized)
+        assertTrue(parsed.hasWordTiming)
+        assertEquals("KuGou", parsed.sourceLabel)
+        assertEquals(1, parsed.lines.size)
+        assertEquals(1000L, parsed.lines[0].timestampMs)
+        assertEquals("Skyfall", parsed.lines[0].text)
+        assertEquals(2, parsed.lines[0].words.size)
+        assertEquals(1500L, parsed.lines[0].words[1].timestampMs)
+    }
+
+    @Test
+    fun `lyrics source catalog exposes all 15 sources and sane LyricsConfig defaults`() {
+        assertEquals(15, LyricsSource.entries.size)
+        val defaults = LyricsConfig()
+        assertEquals(LyricsSource.AUTO, defaults.selectedSource)
+        assertEquals(0L, defaults.syncOffsetMs)
+        assertTrue(defaults.preferWordSynced)
+        assertTrue(defaults.autoFallbackLineSynced)
+    }
+
+    @Test
+    fun `optional lyrics secrets disable missing providers without blocking or using fake keys`() = runBlocking {
+        assertEquals("", OptionalLyricsSecrets.sanitizeKey(null))
+        assertEquals("", OptionalLyricsSecrets.sanitizeKey("  "))
+        assertEquals("", OptionalLyricsSecrets.sanitizeKey("UNCONFIGURED"))
+        assertEquals("", OptionalLyricsSecrets.sanitizeKey("MY_API_KEY"))
+        assertEquals("", OptionalLyricsSecrets.musixmatchApiKey { null })
+        assertEquals("", OptionalLyricsSecrets.geniusApiKey { null })
+        assertFalse(OptionalLyricsSecrets.isMusixmatchAvailable())
+        assertFalse(OptionalLyricsSecrets.isGeniusAvailable())
+        assertFalse(OptionalLyricsSecrets.isSourceAvailable(LyricsSource.MUSIXMATCH))
+        assertFalse(OptionalLyricsSecrets.isSourceAvailable(LyricsSource.GENIUS))
+        assertTrue(OptionalLyricsSecrets.isSourceAvailable(LyricsSource.LRCLIB))
+        assertTrue(OptionalLyricsSecrets.isSourceAvailable(LyricsSource.AUTO))
+
+        // Accepts real environment keys when provided via MUSIXMATCH_API or GENIUS_API_KEY
+        assertEquals(
+            "env-mxm-token",
+            OptionalLyricsSecrets.musixmatchApiKey { key -> if (key == "MUSIXMATCH_API") "env-mxm-token" else null }
+        )
+        assertEquals(
+            "env-genius-token",
+            OptionalLyricsSecrets.geniusApiKey { key -> if (key == "GENIUS_API_KEY") "env-genius-token" else null }
+        )
+
+        assertEquals(ProviderAvailability.API_KEY_REQUIRED, OptionalLyricsSecrets.availability(LyricsSource.MUSIXMATCH))
+        assertEquals(ProviderAvailability.API_KEY_REQUIRED, OptionalLyricsSecrets.availability(LyricsSource.GENIUS))
+        assertEquals(ProviderAvailability.AVAILABLE, OptionalLyricsSecrets.availability(LyricsSource.LRCLIB))
+
+        // Direct provider calls return API_KEY_REQUIRED (never dummy lyrics) when keys are missing
+        val track = AudioItem(uri = "content://audio/opt1", title = "Test Song", artist = "Test Artist", durationMs = 180_000L)
+        val query = LyricsQueryBuilder.build(track)
+        val mxmOutcome = YouTubeAndCatalogLyricsProviders.fetchMusixmatch(query)
+        assertNull(mxmOutcome.lyrics)
+        assertEquals(LyricsStatus.API_KEY_REQUIRED, mxmOutcome.status)
+        assertTrue(mxmOutcome.detailMessage?.contains("MUSIXMATCH_API", ignoreCase = true) == true)
+
+        val genOutcome = YouTubeAndCatalogLyricsProviders.fetchGenius(query)
+        assertNull(genOutcome.lyrics)
+        assertEquals(LyricsStatus.API_KEY_REQUIRED, genOutcome.status)
+        assertTrue(genOutcome.detailMessage?.contains("GENIUS_API_KEY", ignoreCase = true) == true)
+
+        // Strict manual mode: selecting an unconfigured provider returns API_KEY_REQUIRED without silently substituting another source
+        val localWordLyrics = ParsedLyrics(
+            lines = listOf(LyricLine(timestampMs = 1000L, text = "Real local line")),
+            isSynchronized = true,
+            sourceLabel = "Embedded"
+        )
+        val result = LyricsEngine.fetchLyrics(
+            track = track,
+            query = query,
+            localCandidate = localWordLyrics,
+            config = LyricsConfig(selectedSource = LyricsSource.MUSIXMATCH, preferWordSynced = false)
+        )
+        assertNull(result.lyrics)
+        assertEquals(LyricsStatus.API_KEY_REQUIRED, result.status)
+        assertEquals(LyricsSource.MUSIXMATCH, result.activeSource)
+        assertTrue(result.errorMessage?.contains("MUSIXMATCH_API", ignoreCase = true) == true)
+    }
 }
+

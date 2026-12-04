@@ -32,6 +32,9 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor
+import androidx.media3.extractor.mp4.Mp4Extractor
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.example.data.local.PlayerPreferences
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.VishDatabase
@@ -41,6 +44,8 @@ import com.example.data.model.AudioDecoderMode
 import com.example.data.model.AudioTrackInfo
 import com.example.data.model.DecoderCapabilities
 import com.example.data.model.ParsedSubtitleCue
+import com.example.data.model.PlayerShortcutDefaults
+import com.example.data.model.PlayerShortcutId
 import com.example.data.model.PlaylistEntry
 import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SeekBarMath
@@ -165,6 +170,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var positionTickerJob: Job? = null
     private var noticeJob: Job? = null
     private var loadVideoJob: Job? = null
+    private var zoomPersistJob: Job? = null
 
     private var activeVideoDecoderOnPlayer: VideoDecoderMode? = null
     private var activeAudioDecoderOnPlayer: AudioDecoderMode? = null
@@ -189,12 +195,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             prefsRepository.preferencesFlow.collect { prefs ->
+                val prevPrefs = _uiState.value.preferences
                 _uiState.update {
                     it.copy(
                         preferences = prefs,
                         primarySubtitleStyle = prefs.primarySubtitleStyle,
                         secondarySubtitleStyle = prefs.secondarySubtitleStyle
                     )
+                }
+                if (prevPrefs.handleAudioFocus != prefs.handleAudioFocus) {
+                    _exoPlayer?.let { player ->
+                        val attrs = AudioAttributes.Builder()
+                            .setUsage(C.USAGE_MEDIA)
+                            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                            .build()
+                        player.setAudioAttributes(attrs, prefs.handleAudioFocus)
+                    }
                 }
             }
         }
@@ -251,6 +267,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             savedAudioLanguageToRestore = savedHistory?.selectedAudioLanguage
             savedAudioIdToRestore = savedHistory?.selectedAudioId
 
+            val initialOrientation = prefs.defaultOrientationMode
+            val initialAspect = prefs.defaultAspectRatio
+            val initialBgPlay = prefs.defaultBackgroundPlayVideo
+            val initialZoom = if (prefs.rememberCustomZoom) prefs.savedZoomState else ZoomState()
+            VishPlaybackSessionHolder.isBackgroundPlayEnabled = initialBgPlay
+
             _uiState.update {
                 it.copy(
                     title = title,
@@ -270,8 +292,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     preferences = prefs,
                     primarySubtitleStyle = prefs.primarySubtitleStyle,
                     secondarySubtitleStyle = prefs.secondarySubtitleStyle,
-                    zoomState = ZoomState(),
-                    aspectRatioMode = AspectRatioMode.FIT,
+                    orientationMode = initialOrientation,
+                    zoomState = initialZoom,
+                    aspectRatioMode = initialAspect,
+                    isBackgroundPlayEnabled = initialBgPlay,
                     externalAudioUri = null,
                     externalAudioName = null,
                     audioSyncOffsetMs = 0L,
@@ -323,7 +347,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         loadVideoEntry(next.uri, next.title, next.isOnline)
     }
 
-    private fun createMediaSourceFactory(): DefaultMediaSourceFactory {
+    private fun createMediaSourceFactory(
+        prefs: PlayerPreferences = _uiState.value.preferences
+    ): DefaultMediaSourceFactory {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("VishPlayer/1.2 (Android; Media3 ExoPlayer)")
             .setAllowCrossProtocolRedirects(true)
@@ -333,6 +359,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setConstantBitrateSeekingAlwaysEnabled(true)
+            .apply {
+                if (prefs.ignoreMp4EditLists) {
+                    setMp4ExtractorFlags(Mp4Extractor.FLAG_WORKAROUND_IGNORE_EDIT_LISTS)
+                    setFragmentedMp4ExtractorFlags(FragmentedMp4Extractor.FLAG_WORKAROUND_IGNORE_EDIT_LISTS)
+                }
+                if (prefs.allowNonIdrKeyframes) {
+                    setTsExtractorFlags(
+                        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                            DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+                    )
+                }
+            }
         return DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
     }
 
@@ -409,14 +447,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         )
 
-        val mediaSourceFactory = createMediaSourceFactory()
+        val mediaSourceFactory = createMediaSourceFactory(state.preferences)
+        val bufferProfile = state.preferences.networkBufferProfile
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 12_000,
-                /* maxBufferMs = */ 40_000,
-                /* bufferForPlaybackMs = */ 1_200,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_500
+                /* minBufferMs = */ bufferProfile.minBufferMs,
+                /* maxBufferMs = */ bufferProfile.maxBufferMs,
+                /* bufferForPlaybackMs = */ bufferProfile.bufferForPlaybackMs,
+                /* bufferForPlaybackAfterRebufferMs = */ bufferProfile.bufferForRebufferMs
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -430,7 +469,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             .setTrackSelector(selector)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
-            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ state.preferences.handleAudioFocus)
             .setWakeMode(if (state.isOnline) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -509,6 +548,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun readTimelineMetrics(player: ExoPlayer): Triple<Long, Boolean, Boolean> {
         val timeline = player.currentTimeline
+        val isLocal = !_uiState.value.isOnline
         if (!timeline.isEmpty) {
             val windowIndex = player.currentMediaItemIndex
             if (windowIndex in 0 until timeline.windowCount) {
@@ -517,14 +557,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     .takeIf { it != C.TIME_UNSET && it > 0L }
                     ?: player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
                     ?: _uiState.value.durationMs
-                val isSeekable = reusableTimelineWindow.isSeekable && windowDur > 0L
                 val isLive = reusableTimelineWindow.isLive()
+                val isSeekable = (reusableTimelineWindow.isSeekable || (isLocal && !isLive)) && windowDur > 0L
                 return Triple(windowDur, isSeekable, isLive)
             }
         }
         val fallbackDur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: _uiState.value.durationMs
-        val fallbackSeekable = player.isCurrentMediaItemSeekable && fallbackDur > 0L
         val fallbackLive = player.isCurrentMediaItemLive
+        val fallbackSeekable = (player.isCurrentMediaItemSeekable || (isLocal && !fallbackLive)) && fallbackDur > 0L
         return Triple(fallbackDur, fallbackSeekable, fallbackLive)
     }
 
@@ -588,8 +628,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
                 val settled = newPosition.positionMs.coerceAtLeast(0L)
                 val pending = pendingSeekTargetMs
-                if (pending != null && abs(settled - pending) < 2500L) {
-                    pendingSeekTargetMs = null
+                if (pending != null) {
+                    if (abs(settled - pending) < 1500L && boundPlayer.playbackState == Player.STATE_READY) {
+                        pendingSeekTargetMs = null
+                    } else if (reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT && settled == 0L && pending > 3000L) {
+                        // Retry with CLOSEST_SYNC if an unindexed container snapped EXACT seek back to 0
+                        boundPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                        boundPlayer.seekTo(boundPlayer.currentMediaItemIndex.coerceAtLeast(0), pending)
+                    }
                 }
             }
         }
@@ -722,11 +768,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun resolveDisplayedPosition(rawPos: Long, playbackState: Int): Long {
         val pending = pendingSeekTargetMs ?: return rawPos
         val now = SystemClock.elapsedRealtime()
-        val reached = abs(rawPos - pending) < 1500L
+        val reached = abs(rawPos - pending) < 1500L && (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED)
         val expired = now >= pendingSeekDeadlineElapsedMs && playbackState == Player.STATE_READY
         if (reached || expired) {
             pendingSeekTargetMs = null
-            return rawPos
+            return if (rawPos == 0L && pending > 3000L && expired) pending else rawPos
         }
         return pending
     }
@@ -1040,16 +1086,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val windowIndex = player.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
 
         pendingSeekTargetMs = clamped
-        pendingSeekDeadlineElapsedMs = SystemClock.elapsedRealtime() + 1400L
+        pendingSeekDeadlineElapsedMs = SystemClock.elapsedRealtime() + 1800L
 
         player.seekTo(windowIndex, clamped)
         syncCompanionPositions(clamped)
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            val immediatePrimary = if (state.primarySubtitleEnabled && state.primarySubtitleSource is SubtitleSource.External) {
+                SubtitleParser.getActiveTextAt(primaryExternalCues, clamped, state.primarySubtitleDelayMs)
+            } else {
+                state.primarySubtitleText
+            }
+            val immediateSecondary = if (state.secondarySubtitleEnabled && state.secondarySubtitleSource is SubtitleSource.External) {
+                SubtitleParser.getActiveTextAt(secondaryExternalCues, clamped, state.secondarySubtitleDelayMs)
+            } else {
+                state.secondarySubtitleText
+            }
+            state.copy(
                 currentPositionMs = clamped,
                 durationMs = effectiveDuration,
                 isSeekable = isSeekable,
-                isLiveStream = isLive
+                isLiveStream = isLive,
+                primarySubtitleText = immediatePrimary,
+                secondarySubtitleText = immediateSecondary
             )
         }
     }
@@ -1609,6 +1667,37 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     // --- Aspect Ratio & Fixed Composable Zoom System (0%–100% <-> 0.25x–4.00x) ---
 
+    private fun persistZoomIfEnabled(zoomState: ZoomState) {
+        if (!_uiState.value.preferences.rememberCustomZoom) return
+        zoomPersistJob?.cancel()
+        zoomPersistJob = viewModelScope.launch {
+            delay(220L)
+            prefsRepository.saveZoomState(zoomState)
+        }
+    }
+
+    private fun clampZoomOffsets(
+        zoomState: ZoomState,
+        containerW: Float = 0f,
+        containerH: Float = 0f
+    ): Pair<Float, Float> {
+        val sx = zoomState.effectiveScaleX
+        val sy = zoomState.effectiveScaleY
+        if (sx <= 1.005f && sy <= 1.005f) return 0f to 0f
+        if (containerW <= 1f || containerH <= 1f) {
+            return (if (sx <= 1.005f) 0f else zoomState.offsetX) to
+                (if (sy <= 1.005f) 0f else zoomState.offsetY)
+        }
+        val state = _uiState.value
+        val naturalRatio = if (state.videoWidth > 0 && state.videoHeight > 0) {
+            (state.videoWidth.toFloat() * state.pixelWidthHeightRatio.coerceAtLeast(0.1f)) / state.videoHeight.toFloat()
+        } else 16f / 9f
+        val (baseW, baseH) = ZoomMath.computeBaseSize(containerW, containerH, naturalRatio, state.aspectRatioMode)
+        val maxOx = ((baseW * sx - containerW) / 2f).coerceAtLeast(0f)
+        val maxOy = ((baseH * sy - containerH) / 2f).coerceAtLeast(0f)
+        return zoomState.offsetX.coerceIn(-maxOx, maxOx) to zoomState.offsetY.coerceIn(-maxOy, maxOy)
+    }
+
     fun setAspectRatioMode(mode: AspectRatioMode) {
         _uiState.update { state ->
             state.copy(
@@ -1624,28 +1713,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
      * BOTH uniformScale and splitScaleX/Y without resetting any active transformation.
      */
     fun setZoomMode(mode: ZoomMode) {
+        var updatedZoom = _uiState.value.zoomState
         _uiState.update { state ->
-            state.copy(
-                zoomState = state.zoomState.copy(
-                    mode = mode,
-                    offsetX = 0f,
-                    offsetY = 0f
-                )
-            )
+            updatedZoom = state.zoomState.copy(mode = mode)
+            state.copy(zoomState = updatedZoom)
         }
+        persistZoomIfEnabled(updatedZoom)
     }
 
     fun setUniformZoomPercent(percent: Float) {
         val scale = ZoomMath.percentToScale(percent)
+        var updatedZoom = _uiState.value.zoomState
         _uiState.update { state ->
-            state.copy(
-                zoomState = state.zoomState.copy(
-                    uniformScale = scale,
-                    offsetX = 0f,
-                    offsetY = 0f
-                )
-            )
+            val candidate = state.zoomState.copy(uniformScale = scale)
+            val (cx, cy) = clampZoomOffsets(candidate)
+            updatedZoom = candidate.copy(offsetX = cx, offsetY = cy)
+            state.copy(zoomState = updatedZoom)
         }
+        persistZoomIfEnabled(updatedZoom)
     }
 
     fun stepUniformZoomPercent(deltaPercent: Float) {
@@ -1654,16 +1739,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setHorizontalZoomPercent(percent: Float) {
         val sx = ZoomMath.percentToScale(percent)
+        var updatedZoom = _uiState.value.zoomState
         _uiState.update { state ->
-            state.copy(
-                zoomState = state.zoomState.copy(
-                    mode = ZoomMode.INDEPENDENT,
-                    splitScaleX = sx,
-                    offsetX = 0f,
-                    offsetY = 0f
-                )
+            val candidate = state.zoomState.copy(
+                mode = ZoomMode.INDEPENDENT,
+                splitScaleX = sx
             )
+            val (cx, cy) = clampZoomOffsets(candidate)
+            updatedZoom = candidate.copy(offsetX = cx, offsetY = cy)
+            state.copy(zoomState = updatedZoom)
         }
+        persistZoomIfEnabled(updatedZoom)
     }
 
     fun stepHorizontalZoomPercent(deltaPercent: Float) {
@@ -1672,16 +1758,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setVerticalZoomPercent(percent: Float) {
         val sy = ZoomMath.percentToScale(percent)
+        var updatedZoom = _uiState.value.zoomState
         _uiState.update { state ->
-            state.copy(
-                zoomState = state.zoomState.copy(
-                    mode = ZoomMode.INDEPENDENT,
-                    splitScaleY = sy,
-                    offsetX = 0f,
-                    offsetY = 0f
-                )
+            val candidate = state.zoomState.copy(
+                mode = ZoomMode.INDEPENDENT,
+                splitScaleY = sy
             )
+            val (cx, cy) = clampZoomOffsets(candidate)
+            updatedZoom = candidate.copy(offsetX = cx, offsetY = cy)
+            state.copy(zoomState = updatedZoom)
         }
+        persistZoomIfEnabled(updatedZoom)
     }
 
     fun stepVerticalZoomPercent(deltaPercent: Float) {
@@ -1689,40 +1776,96 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * Genuine Stable Uniform Pinch-to-Zoom:
-     * - Scales uniformly using a single consistent factor (uniformScale).
-     * - Preserves any custom H/V Split scaling (splitScaleX / splitScaleY) and selected zoom mode
-     *   without ever resetting custom zoom to normal aspect ratio!
-     * - Keeps video rock-solid centered (offsetX = 0, offsetY = 0) with zero unwanted translation or drift.
+     * Stable Uniform Pinch-to-Zoom + Focal Pan:
+     * - Scales uniformly using uniformScale while preserving any H/V split scaling.
+     * - Smoothly pans offsetX/offsetY within bounds when zoomed past container dimensions.
      */
-    fun applyPinchZoom(zoomFactor: Float) {
+    fun applyPinchAndPan(
+        zoomFactor: Float,
+        panDx: Float,
+        panDy: Float,
+        focalX: Float,
+        focalY: Float,
+        containerW: Float,
+        containerH: Float
+    ) {
         if (!zoomFactor.isFinite() || zoomFactor <= 0f) return
         val clampedDelta = zoomFactor.coerceIn(0.85f, 1.18f)
+        var updatedZoom = _uiState.value.zoomState
         _uiState.update { state ->
             val z = state.zoomState
-            val newScale = (z.uniformScale * clampedDelta).coerceIn(ZoomMath.MIN_SCALE, ZoomMath.MAX_SCALE)
-            state.copy(
-                zoomState = z.copy(
-                    uniformScale = newScale,
-                    offsetX = 0f,
-                    offsetY = 0f
-                )
+            val oldEffX = z.effectiveScaleX
+            val oldEffY = z.effectiveScaleY
+            val newUniform = (z.uniformScale * clampedDelta).coerceIn(ZoomMath.MIN_SCALE, ZoomMath.MAX_SCALE)
+            val candidate = z.copy(uniformScale = newUniform)
+            val newEffX = candidate.effectiveScaleX
+            val newEffY = candidate.effectiveScaleY
+
+            val naturalRatio = if (state.videoWidth > 0 && state.videoHeight > 0) {
+                (state.videoWidth.toFloat() * state.pixelWidthHeightRatio.coerceAtLeast(0.1f)) / state.videoHeight.toFloat()
+            } else 16f / 9f
+            val (baseW, baseH) = ZoomMath.computeBaseSize(containerW, containerH, naturalRatio, state.aspectRatioMode)
+
+            val (nextOx, _) = ZoomMath.computeFocalPinchOffsets(
+                oldScale = oldEffX,
+                newScale = newEffX,
+                oldOffsetX = z.offsetX,
+                oldOffsetY = z.offsetY,
+                focalX = focalX,
+                focalY = focalY,
+                panDx = panDx,
+                panDy = 0f,
+                containerW = containerW,
+                containerH = containerH,
+                baseW = baseW,
+                baseH = baseH
             )
+            val (_, nextOy) = ZoomMath.computeFocalPinchOffsets(
+                oldScale = oldEffY,
+                newScale = newEffY,
+                oldOffsetX = z.offsetX,
+                oldOffsetY = z.offsetY,
+                focalX = focalX,
+                focalY = focalY,
+                panDx = 0f,
+                panDy = panDy,
+                containerW = containerW,
+                containerH = containerH,
+                baseW = baseW,
+                baseH = baseH
+            )
+
+            updatedZoom = candidate.copy(offsetX = nextOx, offsetY = nextOy)
+            state.copy(zoomState = updatedZoom)
         }
+        persistZoomIfEnabled(updatedZoom)
+    }
+
+    fun applyPinchZoom(zoomFactor: Float) {
+        applyPinchAndPan(
+            zoomFactor = zoomFactor,
+            panDx = 0f,
+            panDy = 0f,
+            focalX = 500f,
+            focalY = 500f,
+            containerW = 1000f,
+            containerH = 1000f
+        )
     }
 
     fun toggleQuickZoom() {
         val z = _uiState.value.zoomState
         if (abs(z.uniformScale - 1f) < 0.02f) {
+            var updatedZoom = z
             _uiState.update { state ->
-                state.copy(
-                    zoomState = state.zoomState.copy(
-                        uniformScale = 1.50f,
-                        offsetX = 0f,
-                        offsetY = 0f
-                    )
+                updatedZoom = state.zoomState.copy(
+                    uniformScale = 1.50f,
+                    offsetX = 0f,
+                    offsetY = 0f
                 )
+                state.copy(zoomState = updatedZoom)
             }
+            persistZoomIfEnabled(updatedZoom)
             showStatusNotice("Zoom: 1.50x")
         } else {
             resetZoom()
@@ -1730,12 +1873,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun resetZoom() {
+        val reset = ZoomState(mode = _uiState.value.zoomState.mode)
         _uiState.update {
             it.copy(
-                zoomState = ZoomState(mode = it.zoomState.mode),
+                zoomState = reset,
                 aspectRatioMode = AspectRatioMode.FIT
             )
         }
+        persistZoomIfEnabled(reset)
         showStatusNotice("Zoom reset (50% • 1.00x)")
     }
 
@@ -1753,6 +1898,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun setOrientationMode(mode: ScreenOrientationMode) {
         _uiState.update { it.copy(orientationMode = mode) }
         showStatusNotice("Orientation: ${mode.label}")
+    }
+
+    fun toggleLongPressSpeedEnabled() {
+        val current = _uiState.value.preferences.gestureConfig
+        val nextEnabled = !current.longPressSpeedEnabled
+        viewModelScope.launch {
+            prefsRepository.updateGestureConfig(current.copy(longPressSpeedEnabled = nextEnabled))
+        }
+        showStatusNotice(if (nextEnabled) "Hold-to-speed enabled" else "Hold-to-speed disabled")
+    }
+
+    fun cycleAspectRatioMode() {
+        val entries = AspectRatioMode.entries
+        val nextIndex = (entries.indexOf(_uiState.value.aspectRatioMode) + 1) % entries.size
+        setAspectRatioMode(entries[nextIndex])
+    }
+
+    fun setPlayerShortcuts(shortcuts: List<PlayerShortcutId>) {
+        viewModelScope.launch {
+            prefsRepository.setPlayerShortcuts(shortcuts)
+        }
+    }
+
+    fun resetPlayerShortcuts() {
+        setPlayerShortcuts(PlayerShortcutDefaults.DEFAULT_ORDER)
+        showStatusNotice("Shortcuts reset to defaults")
     }
 
     private fun showStatusNotice(message: String) {
