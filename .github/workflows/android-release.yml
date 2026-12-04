@@ -76,7 +76,7 @@ jobs:
             "platforms;android-36.1" \
             "build-tools;36.1.0"
 
-      - name: Increment app version and commit it
+      - name: Calculate next app version (do not commit yet)
         id: bump_version
         env:
           RELEASE_TYPE: ${{ inputs.release_type }}
@@ -90,7 +90,7 @@ jobs:
           path = Path("app/build.gradle.kts")
           content = path.read_text()
           code_match = re.search(r'versionCode\s*=\s*(\d+)', content)
-          name_match = re.search(r'versionName\s*=\s*"?(\d+)\.(\d+)(?:\.(\d+))?"?', content)
+          name_match = re.search(r'versionName\s*=\s*"(\d+)\.(\d+)(?:\.(\d+))?"', content)
           if not code_match or not name_match:
               raise SystemExit("Could not parse numeric versionCode/versionName in app/build.gradle.kts")
 
@@ -119,12 +119,6 @@ jobs:
               output.write(f"version_code={code}\n")
           PY
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app/build.gradle.kts
-          git commit -m "chore(release): bump app version"
-          git push origin HEAD:main
-
       - name: Restore and verify production keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -147,12 +141,33 @@ jobs:
           }
           echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
-      - name: Build signed production APK
+      - name: Build signed production APK (retry Maven Central rate limits)
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/vish-player-production-release.jks
           STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: gradle :app:assembleRelease --no-daemon
+        shell: bash
+        run: |
+          set -uo pipefail
+          LOG_FILE="$RUNNER_TEMP/production-build.log"
+          for attempt in 1 2 3; do
+            echo "Production build attempt $attempt of 3"
+            set +e
+            gradle :app:assembleRelease --no-daemon --no-configuration-cache 2>&1 | tee "$LOG_FILE"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eqi 'HTTP 429|status code 429|Too Many Requests' "$LOG_FILE"; then
+              delay=$((attempt * 30))
+              echo "Maven Central rate limit detected. Retrying in $delay seconds..."
+              sleep "$delay"
+            else
+              exit "$status"
+            fi
+          done
+          exit 1
 
       - name: Verify APK and prepare release metadata
         id: release_meta
@@ -179,6 +194,15 @@ jobs:
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Commit version only after APK build and signature verification
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/build.gradle.kts
+          git commit -m "chore(release): bump app version"
+          git push origin HEAD:main
 
       - name: Upload production APK artifact
         uses: actions/upload-artifact@v4
