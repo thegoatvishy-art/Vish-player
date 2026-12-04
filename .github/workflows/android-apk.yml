@@ -1,5 +1,4 @@
-
-name: Build VISH Player APK
+name: Build VISH Player Debug APK
 
 on:
   push:
@@ -8,16 +7,15 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: vish-player-build
-  cancel-in-progress: true
+  group: vish-player-debug
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -45,7 +43,7 @@ jobs:
             "platforms;android-36.1" \
             "build-tools;36.1.0"
 
-      - name: Generate debug signing key
+      - name: Generate temporary debug signing key
         run: |
           keytool -genkeypair -v \
             -keystore debug.keystore \
@@ -57,26 +55,13 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Build VISH Player APK
+      - name: Build VISH Player Debug APK
         run: gradle :app:exportVishDebugApk --no-daemon
 
-      - name: Upload APK artifact
+      - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VISH-PLAYER-APK
+          name: VISH-PLAYER-debug-${{ github.run_number }}
           path: src/VISH-PLAYER-debug.apk
           if-no-files-found: error
-
-      - name: Publish GitHub Release
-        if: github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: Latest VISH Player Build
-          target_commitish: ${{ github.sha }}
-          body: |
-            Automatically generated VISH Player APK.
-            Built from the latest main branch source code.
-          files: src/VISH-PLAYER-debug.apk
-          overwrite_files: true
-          make_latest: true
+          retention-days: 30
