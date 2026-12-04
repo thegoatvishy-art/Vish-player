@@ -27,8 +27,11 @@ jobs:
 
       - name: Validate release tag format
         id: tag_check
+        env:
+          REQUESTED_TAG: ${{ inputs.tag_name }}
+          REF_TAG: ${{ github.ref_name }}
         run: |
-          TAG_NAME="${{ inputs.tag_name || github.ref_name }}"
+          TAG_NAME="${REQUESTED_TAG:-$REF_TAG}"
           if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
             echo "::error::Invalid semantic release tag '$TAG_NAME'. Expected format: vX.Y.Z (e.g. v1.1.0)."
             exit 1
@@ -110,6 +113,18 @@ jobs:
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "Gradle metadata -> package=$APP_ID, versionName=$VERSION_NAME, versionCode=$VERSION_CODE"
 
+      - name: Verify release tag matches app version
+        env:
+          RELEASE_TAG: ${{ steps.tag_check.outputs.tag_name }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          EXPECTED_TAG="v$APP_VERSION_NAME"
+          if [ "$RELEASE_TAG" != "$EXPECTED_TAG" ]; then
+            echo "::error::Release tag '$RELEASE_TAG' does not match app versionName '$APP_VERSION_NAME'. Expected '$EXPECTED_TAG'. Bump app/build.gradle.kts before publishing."
+            exit 1
+          fi
+          echo "Release tag matches app versionName: $RELEASE_TAG"
+
       - name: Build signed Release APK
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/vish-release-keystore.jks
@@ -139,7 +154,7 @@ jobs:
           echo "$SIGNER_OUTPUT"
 
           # 2. Verify APK signing cert SHA-256 matches the production upload keystore cert
-          APK_SHA256=$(echo "$SIGNER_OUTPUT" | grep -i "Signer #1 certificate SHA-256 digest:" | head -n1 | awk '{print tolower($NF)}')
+          APK_SHA256=$(echo "$SIGNER_OUTPUT" | grep -i "Signer #1 certificate SHA-256 digest:" | head -n1 | awk '{print tolower($NF)}' | tr -d ':')
           KEYSTORE_SHA256=$(keytool -list -v -keystore "${{ runner.temp }}/vish-release-keystore.jks" \
             -storepass:env RELEASE_STORE_PASSWORD \
             -alias "$RELEASE_KEY_ALIAS" \
