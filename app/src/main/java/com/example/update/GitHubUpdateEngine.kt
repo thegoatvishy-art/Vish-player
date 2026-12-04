@@ -331,7 +331,7 @@ class GitHubUpdateEngine(
         ).first()
 
         val asset = best.apkAsset ?: return ParseReleaseOutcome.MissingApkAsset(best.tagName)
-        val normalizedVersionName = best.tagName.removePrefix("v").removePrefix("V")
+        val normalizedVersionName = best.semVer.toString()
 
         return ParseReleaseOutcome.Found(
             GitHubReleaseInfo(
@@ -410,7 +410,7 @@ class GitHubUpdateEngine(
         const val RELEASES_API_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=20"
         const val AUTO_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L // 12 hours
 
-        private val SEMVER_REGEX = Regex("^[vV]?(\\d+)\\.(\\d+)(?:\\.(\\d+))?$")
+        private val SEMVER_REGEX = Regex("^[vV]?(\\d+)\\.(\\d+)(?:\\.(\\d+))?(?:-build\\.(\\d+))?$")
         private val VERSION_CODE_PATTERNS = listOf(
             Regex("""(?i)\bversion[_ ]?code\b\s*[:=\-]\s*(\d+)"""),
             Regex("""(?i)\bbuild(?:\s+number|\s+code)?\b\s*[:=\-#]\s*(\d+)"""),
