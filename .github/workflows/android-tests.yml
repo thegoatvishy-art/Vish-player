@@ -42,8 +42,8 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
-          sdkmanager --install \\
-            "platforms;android-36.1" \\
+          sdkmanager --install \
+            "platforms;android-36.1" \
             "build-tools;36.1.0"
 
       - name: Run Android unit and Robolectric tests
