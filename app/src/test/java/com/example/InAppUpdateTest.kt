@@ -204,6 +204,48 @@ class InAppUpdateTest {
     }
 
     @Test
+    fun parseLatestStableRelease_acceptsAndroidReleaseWorkflowBuildTagsAndNormalizesVersion() {
+        val json = """
+            [
+              {
+                "tag_name": "v1.3.0-build.12",
+                "name": "VISH Player 1.3.0 (Build 12)",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-05T10:00:00Z",
+                "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.3.0-build.12",
+                "body": "Version code: 7",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.3.0-build.12/VISH-PLAYER-production.apk",
+                    "size": 17000000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val engine = GitHubUpdateEngine(FakeUpdateTransport())
+        val parsed = engine.parseLatestStableRelease(json)
+
+        assertTrue(parsed is ParseReleaseOutcome.Found)
+        val release = (parsed as ParseReleaseOutcome.Found).release
+        assertEquals("v1.3.0-build.12", release.tagName)
+        assertEquals("1.3.0", release.versionName)
+        assertEquals(7L, release.versionCode)
+        assertTrue(engine.isNewerVersion(6L, "1.2.9", release))
+    }
+
+    @Test
+    fun parseSemanticVersion_acceptsOnlyNumericBuildSuffix() {
+        assertEquals(com.example.update.SemanticVersion(1, 3, 0), GitHubUpdateEngine.parseSemanticVersion("v1.3.0-build.12"))
+        assertEquals(com.example.update.SemanticVersion(1, 3, 0), GitHubUpdateEngine.parseSemanticVersion("1.3-build.12"))
+        assertEquals(null, GitHubUpdateEngine.parseSemanticVersion("v1.3.0-build.latest"))
+        assertEquals(null, GitHubUpdateEngine.parseSemanticVersion("v1.3.0-beta.1"))
+    }
+
+    @Test
     fun parseLatestStableRelease_returnsMissingApkAsset_whenOnlyZipExists() {
         val json = """
             [
