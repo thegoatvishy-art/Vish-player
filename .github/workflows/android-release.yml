@@ -134,7 +134,15 @@ jobs:
             -keystore "$KEYSTORE_PATH" \
             -storepass "$RELEASE_STORE_PASSWORD" \
             -alias "$RELEASE_KEY_ALIAS" > "$RUNNER_TEMP/keystore-check.txt"
-          EXPECTED_FINGERPRINT="E8:0B:11:B3:90:2A:C1:AF:92:A2:17:90:0E:E1:6E:41:4C:F4:78:B9:68:DD:3E:8F:42:E0:43:D0:A1:EA:07:F6"
+          # Validate the private-key password here, before Gradle reaches packageRelease.
+          keytool -certreq \
+            -keystore "$KEYSTORE_PATH" \
+            -storepass "$RELEASE_STORE_PASSWORD" \
+            -keypass "$RELEASE_KEY_PASSWORD" \
+            -alias "$RELEASE_KEY_ALIAS" \
+            -file "$RUNNER_TEMP/vish-key-password-check.csr" >/dev/null
+          rm -f "$RUNNER_TEMP/vish-key-password-check.csr"
+          EXPECTED_FINGERPRINT="78:8C:78:47:0B:9C:73:6E:61:BC:64:4F:83:4A:BC:0B:5D:1A:24:A4:50:78:F5:37:5E:C3:68:BB:33:69:6C:9A"
           grep -Fq "$EXPECTED_FINGERPRINT" "$RUNNER_TEMP/keystore-check.txt" || {
             echo "::error::The configured keystore certificate does not match the approved VISH Player production key."
             exit 1
@@ -180,7 +188,7 @@ jobs:
           "$BUILD_TOOLS/apksigner" verify --verbose "$APK_PATH"
           "$BUILD_TOOLS/apksigner" verify --print-certs "$APK_PATH" > "$RUNNER_TEMP/apk-certificate.txt"
           APK_FINGERPRINT=$(sed -n 's/.*SHA-256 digest: //p' "$RUNNER_TEMP/apk-certificate.txt" | head -1 | tr -d ":" | tr "[:upper:]" "[:lower:]")
-          EXPECTED_APK_FINGERPRINT="e80b11b3902ac1af92a217900ee16e414cf478b968dd3e8f42e043d0a1ea07f6"
+          EXPECTED_APK_FINGERPRINT="788c78470b9c736e61bc644f834abc0b5d1a24a45078f5375ec368bb33696c9a"
           if [ "$APK_FINGERPRINT" != "$EXPECTED_APK_FINGERPRINT" ]; then
             echo "::error::The APK was signed with an unexpected certificate."
             exit 1
