@@ -89,8 +89,8 @@ jobs:
 
           path = Path("app/build.gradle.kts")
           content = path.read_text()
-          code_match = re.search(r'versionCode\\s*=\\s*(\\d+)', content)
-          name_match = re.search(r'versionName\\s*=\\s*"?(\\d+)\\.(\\d+)(?:\\.(\\d+))?"?', content)
+          code_match = re.search(r'versionCode\s*=\s*(\d+)', content)
+          name_match = re.search(r'versionName\s*=\s*"?(\d+)\.(\d+)(?:\.(\d+))?"?', content)
           if not code_match or not name_match:
               raise SystemExit("Could not parse numeric versionCode/versionName in app/build.gradle.kts")
 
@@ -111,12 +111,12 @@ jobs:
               raise SystemExit("Invalid release type")
 
           new_name = f"{major}.{minor}.{patch}"
-          content = re.sub(r'versionCode\\s*=\\s*\\d+', f'versionCode = {code}', content, count=1)
-          content = re.sub(r'versionName\\s*=\\s*"[^"]+"', f'versionName = "{new_name}"', content, count=1)
+          content = re.sub(r'versionCode\s*=\s*\d+', f'versionCode = {code}', content, count=1)
+          content = re.sub(r'versionName\s*=\s*"[^"]+"', f'versionName = "{new_name}"', content, count=1)
           path.write_text(content)
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write(f"version_name={new_name}\\n")
-              output.write(f"version_code={code}\\n")
+              output.write(f"version_name={new_name}\n")
+              output.write(f"version_code={code}\n")
           PY
 
           git config user.name "github-actions[bot]"
