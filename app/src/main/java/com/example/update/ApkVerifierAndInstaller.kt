@@ -2,6 +2,7 @@ package com.example.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
@@ -10,6 +11,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
+import com.example.BuildConfig
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
@@ -31,7 +33,8 @@ interface ApkVerifier {
  * 1. Valid ZIP/APK binary archive
  * 2. Exact applicationId match
  * 3. Strictly higher Android versionCode (no downgrades)
- * 4. Matching signing certificate SHA-256 digest (prevents debug/release key mismatches)
+ * 4. Matching signing certificate SHA-256 digest (and pinned production SHA-256 on release builds)
+ * 5. Non-debuggable APK when installing over a production release
  */
 object AndroidApkVerifierAndInstaller : ApkVerifier {
 
@@ -43,6 +46,20 @@ object AndroidApkVerifierAndInstaller : ApkVerifier {
         apkFile: File,
         expectedPackageName: String,
         installedVersionCode: Long
+    ): ApkVerificationResult = verifyApk(
+        context = context,
+        apkFile = apkFile,
+        expectedPackageName = expectedPackageName,
+        installedVersionCode = installedVersionCode,
+        requiredProductionCertSha256 = defaultRequiredCertSha256(expectedPackageName)
+    )
+
+    fun verifyApk(
+        context: Context,
+        apkFile: File,
+        expectedPackageName: String,
+        installedVersionCode: Long,
+        requiredProductionCertSha256: String?
     ): ApkVerificationResult {
         if (!apkFile.exists() || !apkFile.isFile) {
             return ApkVerificationResult.InvalidArchive("Downloaded APK file could not be found.")
@@ -63,6 +80,15 @@ object AndroidApkVerifierAndInstaller : ApkVerifier {
             )
         }
 
+        if (!BuildConfig.DEBUG) {
+            val flags = archiveInfo.applicationInfo?.flags ?: 0
+            if ((flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                return ApkVerificationResult.InvalidArchive(
+                    "Refusing to install a debuggable APK over a Production build."
+                )
+            }
+        }
+
         val apkVersionCode = PackageInfoCompat.getLongVersionCode(archiveInfo)
         if (apkVersionCode <= installedVersionCode) {
             return ApkVerificationResult.DowngradeBlocked(
@@ -75,6 +101,39 @@ object AndroidApkVerifierAndInstaller : ApkVerifier {
         val installedDigests = installedInfo?.let(::extractSigningDigests).orEmpty()
         val archiveDigests = extractSigningDigests(archiveInfo)
 
+        val signatureFailure = validateSigningDigests(
+            installedDigests = installedDigests,
+            archiveDigests = archiveDigests,
+            requiredProductionCertSha256 = requiredProductionCertSha256
+        )
+        if (signatureFailure != null) {
+            return signatureFailure
+        }
+
+        return ApkVerificationResult.Valid(
+            packageName = actualPackage,
+            versionCode = apkVersionCode,
+            versionName = archiveInfo.versionName.orEmpty()
+        )
+    }
+
+    internal fun defaultRequiredCertSha256(expectedPackageName: String): String? {
+        return if (!BuildConfig.DEBUG && expectedPackageName == ProductionIdentity.APPLICATION_ID) {
+            ProductionIdentity.SIGNING_CERT_SHA256_HEX
+        } else {
+            null
+        }
+    }
+
+    fun normalizeSha256Fingerprint(fingerprint: String): String {
+        return fingerprint.replace(":", "").trim().lowercase()
+    }
+
+    fun validateSigningDigests(
+        installedDigests: Set<String>,
+        archiveDigests: Set<String>,
+        requiredProductionCertSha256: String? = null
+    ): ApkVerificationResult.SignatureMismatch? {
         if (archiveDigests.isEmpty()) {
             return ApkVerificationResult.SignatureMismatch(
                 "The downloaded APK has no readable signing certificate and cannot be installed safely."
@@ -90,12 +149,16 @@ object AndroidApkVerifierAndInstaller : ApkVerifier {
                 "Signing key mismatch: this release APK is signed with a different certificate than your installed build (for example, Debug vs Release)."
             )
         }
-
-        return ApkVerificationResult.Valid(
-            packageName = actualPackage,
-            versionCode = apkVersionCode,
-            versionName = archiveInfo.versionName.orEmpty()
-        )
+        if (!requiredProductionCertSha256.isNullOrBlank()) {
+            val normalizedPinned = normalizeSha256Fingerprint(requiredProductionCertSha256)
+            val normalizedArchive = archiveDigests.map(::normalizeSha256Fingerprint).toSet()
+            if (normalizedPinned !in normalizedArchive) {
+                return ApkVerificationResult.SignatureMismatch(
+                    "Production signing certificate mismatch: APK does not match the approved VISH PLAYER release key."
+                )
+            }
+        }
+        return null
     }
 
     fun canRequestPackageInstalls(context: Context): Boolean {

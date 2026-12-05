@@ -85,16 +85,29 @@ jobs:
           python3 <<'PY'
           import os
           import re
+          import subprocess
           from pathlib import Path
 
           path = Path("app/build.gradle.kts")
           content = path.read_text()
+
+          app_id_match = re.search(r'applicationId\s*=\s*"([^"]+)"', content)
+          namespace_match = re.search(r'namespace\s*=\s*"([^"]+)"', content)
+          if not app_id_match or app_id_match.group(1) != "com.aistudio.vishplayer.kxvmqr":
+              raise SystemExit(f"Immutable applicationId check failed: found {app_id_match.group(1) if app_id_match else 'missing'}")
+          if not namespace_match or namespace_match.group(1) != "com.example":
+              raise SystemExit(f"Immutable namespace check failed: found {namespace_match.group(1) if namespace_match else 'missing'}")
+
           code_match = re.search(r'versionCode\s*=\s*(\d+)', content)
           name_match = re.search(r'versionName\s*=\s*"(\d+)\.(\d+)(?:\.(\d+))?"', content)
           if not code_match or not name_match:
               raise SystemExit("Could not parse numeric versionCode/versionName in app/build.gradle.kts")
 
-          code = int(code_match.group(1)) + 1
+          prev_code = int(code_match.group(1))
+          if prev_code < 3:
+              raise SystemExit(f"Refusing to build from versionCode {prev_code} below production baseline 3")
+
+          code = prev_code + 1
           major, minor = map(int, name_match.groups()[:2])
           patch = int(name_match.group(3) or 0)
           release_type = os.environ["RELEASE_TYPE"]
@@ -111,12 +124,17 @@ jobs:
               raise SystemExit("Invalid release type")
 
           new_name = f"{major}.{minor}.{patch}"
+          existing_tags = subprocess.check_output(["git", "tag", "--list", f"v{new_name}*"], text=True).strip()
+          if existing_tags:
+              print(f"Warning: matching version tag prefix already exists: {existing_tags}")
+
           content = re.sub(r'versionCode\s*=\s*\d+', f'versionCode = {code}', content, count=1)
           content = re.sub(r'versionName\s*=\s*"[^"]+"', f'versionName = "{new_name}"', content, count=1)
           path.write_text(content)
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               output.write(f"version_name={new_name}\n")
               output.write(f"version_code={code}\n")
+              output.write(f"prev_version_code={prev_code}\n")
           PY
 
       - name: Restore and verify production keystore
@@ -128,17 +146,17 @@ jobs:
         run: |
           set -euo pipefail
           KEYSTORE_PATH="$RUNNER_TEMP/vish-player-production-release.jks"
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
           chmod 600 "$KEYSTORE_PATH"
           keytool -list -v \
             -keystore "$KEYSTORE_PATH" \
-            -storepass "$RELEASE_STORE_PASSWORD" \
+            -storepass:env RELEASE_STORE_PASSWORD \
             -alias "$RELEASE_KEY_ALIAS" > "$RUNNER_TEMP/keystore-check.txt"
           # Validate the private-key password here, before Gradle reaches packageRelease.
           keytool -certreq \
             -keystore "$KEYSTORE_PATH" \
-            -storepass "$RELEASE_STORE_PASSWORD" \
-            -keypass "$RELEASE_KEY_PASSWORD" \
+            -storepass:env RELEASE_STORE_PASSWORD \
+            -keypass:env RELEASE_KEY_PASSWORD \
             -alias "$RELEASE_KEY_ALIAS" \
             -file "$RUNNER_TEMP/vish-key-password-check.csr" >/dev/null
           rm -f "$RUNNER_TEMP/vish-key-password-check.csr"
@@ -183,8 +201,38 @@ jobs:
           set -euo pipefail
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK_PATH"
-          BUILD_TOOLS="$ANDROID_HOME/build-tools/36.1.0"
-          "$BUILD_TOOLS/aapt" dump badging "$APK_PATH" | grep -F "package: name='com.aistudio.vishplayer.kxvmqr'"
+          BUILD_TOOLS="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/36.1.0"
+          AAPT_BIN="$BUILD_TOOLS/aapt2"
+          if [ ! -x "$AAPT_BIN" ]; then
+            AAPT_BIN="$BUILD_TOOLS/aapt"
+          fi
+
+          BADGING=$("$AAPT_BIN" dump badging "$APK_PATH")
+          APK_PKG=$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          APK_VC=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+          APK_VN=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+
+          VERSION_NAME="${{ steps.bump_version.outputs.version_name }}"
+          VERSION_CODE="${{ steps.bump_version.outputs.version_code }}"
+          PREV_CODE="${{ steps.bump_version.outputs.prev_version_code }}"
+
+          if [ "$APK_PKG" != "com.aistudio.vishplayer.kxvmqr" ]; then
+            echo "::error::APK package ID '$APK_PKG' does not match immutable com.aistudio.vishplayer.kxvmqr."
+            exit 1
+          fi
+          if [ "$APK_VC" != "$VERSION_CODE" ] || [ "$APK_VC" -le "$PREV_CODE" ]; then
+            echo "::error::APK versionCode '$APK_VC' must equal '$VERSION_CODE' and exceed '$PREV_CODE'."
+            exit 1
+          fi
+          if [ "$APK_VN" != "$VERSION_NAME" ]; then
+            echo "::error::APK versionName '$APK_VN' does not match '$VERSION_NAME'."
+            exit 1
+          fi
+          if echo "$BADGING" | grep -q "application-debuggable"; then
+            echo "::error::Refusing to publish a debuggable APK as a Production release."
+            exit 1
+          fi
+
           "$BUILD_TOOLS/apksigner" verify --verbose "$APK_PATH"
           "$BUILD_TOOLS/apksigner" verify --print-certs "$APK_PATH" > "$RUNNER_TEMP/apk-certificate.txt"
           APK_FINGERPRINT=$(sed -n 's/.*SHA-256 digest: //p' "$RUNNER_TEMP/apk-certificate.txt" | head -1 | tr -d ":" | tr "[:upper:]" "[:lower:]")
@@ -193,8 +241,6 @@ jobs:
             echo "::error::The APK was signed with an unexpected certificate."
             exit 1
           fi
-          VERSION_NAME="${{ steps.bump_version.outputs.version_name }}"
-          VERSION_CODE="${{ steps.bump_version.outputs.version_code }}"
           cp "$APK_PATH" VISH-PLAYER-production.apk
           SHA256=$(sha256sum VISH-PLAYER-production.apk | awk '{print $1}')
           TAG="v${VERSION_NAME}-build.${GITHUB_RUN_NUMBER}"
@@ -202,6 +248,20 @@ jobs:
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Securely clean up temporary signing files
+        if: always()
+        run: |
+          for file_path in \
+            "$RUNNER_TEMP/vish-player-production-release.jks" \
+            "$RUNNER_TEMP/keystore-check.txt" \
+            "$RUNNER_TEMP/apk-certificate.txt" \
+            "$RUNNER_TEMP/vish-key-password-check.csr"; do
+            if [ -f "$file_path" ]; then
+              shred -u "$file_path" 2>/dev/null || rm -f "$file_path"
+            fi
+          done
+          rm -f app/my-upload-key.jks my-upload-key.jks
 
       - name: Commit version only after APK build and signature verification
         run: |
@@ -226,6 +286,8 @@ jobs:
           tag_name: ${{ steps.release_meta.outputs.tag }}
           name: VISH Player ${{ steps.release_meta.outputs.version_name }} (Build ${{ github.run_number }})
           target_commitish: main
+          draft: false
+          prerelease: false
           generate_release_notes: true
           body: |
             Production-signed VISH Player APK.

@@ -125,7 +125,13 @@ class HttpUrlConnectionUpdateTransport(
     ): HttpURLConnection {
         var currentUrl = initialUrl
         repeat(maxRedirects) {
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+            val parsedUrl = URL(currentUrl)
+            if (!parsedUrl.protocol.equals("https", ignoreCase = true) ||
+                !GitHubUpdateEngine.isAllowedGitHubDownloadHost(parsedUrl.host)
+            ) {
+                throw IOException("Blocked untrusted or non-HTTPS update URL host: ${parsedUrl.host}")
+            }
+            val conn = (parsedUrl.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 requestMethod = "GET"
                 connectTimeout = connectTimeoutMs
@@ -141,7 +147,7 @@ class HttpUrlConnectionUpdateTransport(
                 if (location.isNullOrBlank()) {
                     throw IOException("Redirect response missing Location header")
                 }
-                currentUrl = URL(URL(currentUrl), location).toString()
+                currentUrl = URL(parsedUrl, location).toString()
             } else {
                 return conn
             }
@@ -247,8 +253,10 @@ class GitHubUpdateEngine(
         destinationFile: File,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Result<File> {
-        if (!release.apkDownloadUrl.startsWith("https://")) {
-            return Result.failure(IllegalArgumentException("Release APK download URL must use HTTPS"))
+        if (!isOfficialReleaseAssetUrl(release.apkDownloadUrl)) {
+            return Result.failure(
+                IllegalArgumentException("Release APK download URL must use HTTPS on $REPOSITORY_URL")
+            )
         }
         return transport.downloadToFile(
             url = release.apkDownloadUrl,
@@ -279,6 +287,7 @@ class GitHubUpdateEngine(
 
         data class ScoredCandidate(
             val semVer: SemanticVersion,
+            val tagBuildNumber: Long,
             val versionCode: Long?,
             val tagName: String,
             val releaseName: String,
@@ -297,6 +306,7 @@ class GitHubUpdateEngine(
 
             val tagName = obj.optString("tag_name", "").trim()
             val semVer = parseSemanticVersion(tagName) ?: continue
+            val tagBuildNumber = parseTagBuildNumber(tagName)
 
             val releaseName = obj.optString("name", "").trim().ifBlank { tagName }
             val body = obj.optString("body", "")
@@ -309,6 +319,7 @@ class GitHubUpdateEngine(
             stableCandidates.add(
                 ScoredCandidate(
                     semVer = semVer,
+                    tagBuildNumber = tagBuildNumber,
                     versionCode = versionCode,
                     tagName = tagName,
                     releaseName = releaseName,
@@ -327,6 +338,7 @@ class GitHubUpdateEngine(
         val best = stableCandidates.sortedWith(
             compareByDescending<ScoredCandidate> { it.semVer }
                 .thenByDescending { it.versionCode ?: -1L }
+                .thenByDescending { it.tagBuildNumber }
                 .thenByDescending { it.publishedAtIso }
         ).first()
 
@@ -387,18 +399,22 @@ class GitHubUpdateEngine(
             val name = asset.optString("name", "").trim()
             val url = asset.optString("browser_download_url", "").trim()
             val size = asset.optLong("size", 0L)
-            if (name.endsWith(".apk", ignoreCase = true) && url.startsWith("https://")) {
+            if (name.endsWith(".apk", ignoreCase = true) && isOfficialReleaseAssetUrl(url)) {
                 apks.add(ApkAssetCandidate(name = name, downloadUrl = url, sizeBytes = size))
             }
         }
         if (apks.isEmpty()) return null
 
-        val productionApks = apks.filterNot { it.name.contains("debug", ignoreCase = true) }
+        val productionApks = apks.filterNot {
+            it.name.contains("debug", ignoreCase = true) ||
+                it.name.contains("unsigned", ignoreCase = true)
+        }
         if (productionApks.isEmpty()) return null
 
-        // Prefer explicitly labeled production release APK when multiple non-debug APKs are attached.
+        // Prefer explicitly labeled production/release APK when multiple valid APKs are attached.
         return productionApks.firstOrNull {
-            it.name.contains("release", ignoreCase = true)
+            it.name.contains("production", ignoreCase = true) ||
+                it.name.contains("release", ignoreCase = true)
         } ?: productionApks.first()
     }
 
@@ -407,6 +423,7 @@ class GitHubUpdateEngine(
         const val GITHUB_REPO = "Vish-player"
         const val REPOSITORY_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO"
         const val RELEASES_WEB_URL = "$REPOSITORY_URL/releases"
+        const val RELEASES_DOWNLOAD_PREFIX = "$REPOSITORY_URL/releases/download/"
         const val RELEASES_API_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=20"
         const val AUTO_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L // 12 hours
 
@@ -417,8 +434,20 @@ class GitHubUpdateEngine(
             Regex("""(?i)\bvc\b\s*[:=]\s*(\d+)""")
         )
         private val METADATA_LINE_REGEX = Regex(
-            """(?i)^(version[_ ]?code|build(\s+number|\s+code)?|package(\s+id)?|sha-?256|checksum|min\s*sdk|download|apk)\s*[:=\-]"""
+            """(?i)^(application\s*id|version(\s*code)?|build(\s+number|\s+code)?|package(\s+id)?|sha-?256|checksum|min\s*sdk|download|apk)\s*[:=\-]"""
         )
+
+        fun isOfficialReleaseAssetUrl(url: String): Boolean {
+            return url.trim().startsWith(RELEASES_DOWNLOAD_PREFIX, ignoreCase = false)
+        }
+
+        fun isAllowedGitHubDownloadHost(host: String?): Boolean {
+            val normalized = host?.trim()?.lowercase(Locale.US) ?: return false
+            return normalized == "github.com" ||
+                normalized == "api.github.com" ||
+                normalized.endsWith(".github.com") ||
+                normalized.endsWith(".githubusercontent.com")
+        }
 
         fun parseSemanticVersion(raw: String): SemanticVersion? {
             val cleaned = raw.trim()
@@ -427,6 +456,11 @@ class GitHubUpdateEngine(
             val minor = match.groupValues[2].toIntOrNull() ?: return null
             val patch = match.groupValues[3].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 0
             return SemanticVersion(major, minor, patch)
+        }
+
+        fun parseTagBuildNumber(raw: String): Long {
+            val match = SEMVER_REGEX.matchEntire(raw.trim()) ?: return 0L
+            return match.groupValues[4].takeIf { it.isNotEmpty() }?.toLongOrNull() ?: 0L
         }
 
         fun extractVersionCode(releaseBody: String, releaseName: String = ""): Long? {

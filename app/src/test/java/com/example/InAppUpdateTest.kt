@@ -24,6 +24,7 @@ import com.example.update.ApkVerifier
 import com.example.update.GitHubReleaseInfo
 import com.example.update.GitHubUpdateEngine
 import com.example.update.ParseReleaseOutcome
+import com.example.update.ProductionIdentity
 import com.example.update.ReleaseCheckResult
 import com.example.update.UpdateCheckStatus
 import com.example.update.UpdateHttpResponse
@@ -533,6 +534,188 @@ class InAppUpdateTest {
         composeRule.onNodeWithTag("ready_to_install_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("install_now_button").performClick()
         assertTrue(installNowClicked)
+    }
+
+    @Test
+    fun productionIdentity_preservesImmutablePackageNamespaceAndBaselineVersion() {
+        assertEquals("com.aistudio.vishplayer.kxvmqr", BuildConfig.APPLICATION_ID)
+        assertEquals(ProductionIdentity.APPLICATION_ID, BuildConfig.APPLICATION_ID)
+        assertEquals("com.example", ProductionIdentity.NAMESPACE)
+        assertEquals("upload", ProductionIdentity.KEY_ALIAS)
+        assertEquals("1.0.2", BuildConfig.VERSION_NAME)
+        assertEquals(3, BuildConfig.VERSION_CODE)
+        assertTrue(BuildConfig.VERSION_CODE.toLong() >= ProductionIdentity.BASELINE_VERSION_CODE)
+        assertNotNull(GitHubUpdateEngine.parseSemanticVersion(BuildConfig.VERSION_NAME))
+    }
+
+    @Test
+    fun productionSigningFingerprint_validatesApprovedSha256AndBlocksUntrustedCerts() {
+        val approvedFormatted = ProductionIdentity.SIGNING_CERT_SHA256_FORMATTED
+        val approvedHex = ProductionIdentity.SIGNING_CERT_SHA256_HEX
+        assertEquals(
+            "788c78470b9c736e61bc644f834abc0b5d1a24a45078f5375ec368bb33696c9a",
+            AndroidApkVerifierAndInstaller.normalizeSha256Fingerprint(approvedFormatted)
+        )
+
+        val validResult = AndroidApkVerifierAndInstaller.validateSigningDigests(
+            installedDigests = setOf(approvedHex),
+            archiveDigests = setOf(approvedHex),
+            requiredProductionCertSha256 = approvedFormatted
+        )
+        assertEquals(null, validResult)
+
+        val forgedDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        val forgedResult = AndroidApkVerifierAndInstaller.validateSigningDigests(
+            installedDigests = setOf(forgedDigest),
+            archiveDigests = setOf(forgedDigest),
+            requiredProductionCertSha256 = approvedHex
+        )
+        assertTrue(forgedResult is ApkVerificationResult.SignatureMismatch)
+        assertTrue(forgedResult?.reason?.contains("Production signing certificate mismatch") == true)
+
+        val debugVsReleaseMismatch = AndroidApkVerifierAndInstaller.validateSigningDigests(
+            installedDigests = setOf(approvedHex),
+            archiveDigests = setOf(forgedDigest),
+            requiredProductionCertSha256 = approvedHex
+        )
+        assertTrue(debugVsReleaseMismatch is ApkVerificationResult.SignatureMismatch)
+    }
+
+    @Test
+    fun androidReleaseWorkflowBody_filtersMetadataLinesFromChangelogHighlightsAndParsesVersionCode() {
+        val json = """
+            [
+              {
+                "tag_name": "v1.0.3-build.14",
+                "name": "VISH Player 1.0.3 (Build 14)",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-06T10:00:00Z",
+                "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.0.3-build.14",
+                "body": "Production-signed VISH Player APK.\n\n- Application ID: com.aistudio.vishplayer.kxvmqr\n- Version: 1.0.3\n- Version code: 4\n- SHA-256: 0123456789abcdef\n- Improved lossless audio gapless playback\n- Faster subtitle synchronization",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.0.3-build.14/VISH-PLAYER-production.apk",
+                    "size": 16000000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val engine = GitHubUpdateEngine(FakeUpdateTransport())
+        val parsed = engine.parseLatestStableRelease(json)
+        assertTrue(parsed is ParseReleaseOutcome.Found)
+        val release = (parsed as ParseReleaseOutcome.Found).release
+
+        assertEquals(4L, release.versionCode)
+        assertEquals("1.0.3", release.versionName)
+        assertTrue(engine.isNewerVersion(3L, "1.0.2", release))
+        assertFalse(release.changelogHighlights.any { it.contains("Application ID", ignoreCase = true) })
+        assertFalse(release.changelogHighlights.any { it.contains("SHA-256", ignoreCase = true) })
+        assertFalse(release.changelogHighlights.any { it.startsWith("Version:", ignoreCase = true) })
+        assertTrue(release.changelogHighlights.contains("Improved lossless audio gapless playback"))
+        assertTrue(release.changelogHighlights.contains("Faster subtitle synchronization"))
+    }
+
+    @Test
+    fun officialRepositoryUrlAndHostChecks_rejectExternalAndNonHttpsAssets() = runBlocking {
+        val engine = GitHubUpdateEngine(FakeUpdateTransport())
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val dest = File(AndroidApkVerifierAndInstaller.getUpdatesCacheDir(context), "test-update.apk")
+
+        assertTrue(
+            GitHubUpdateEngine.isOfficialReleaseAssetUrl(
+                "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.0.3-build.4/VISH-PLAYER-production.apk"
+            )
+        )
+        assertFalse(
+            GitHubUpdateEngine.isOfficialReleaseAssetUrl(
+                "https://github.com/other-owner/Vish-player/releases/download/v1.0.3/VISH-PLAYER-production.apk"
+            )
+        )
+        assertFalse(
+            GitHubUpdateEngine.isOfficialReleaseAssetUrl(
+                "http://github.com/thegoatvishy-art/Vish-player/releases/download/v1.0.3/VISH-PLAYER-production.apk"
+            )
+        )
+        assertTrue(GitHubUpdateEngine.isAllowedGitHubDownloadHost("objects.githubusercontent.com"))
+        assertFalse(GitHubUpdateEngine.isAllowedGitHubDownloadHost("evil.example.com"))
+
+        val untrustedRelease = sampleRelease().copy(
+            apkDownloadUrl = "https://evil.example.com/VISH-PLAYER-production.apk"
+        )
+        val downloadAttempt = engine.downloadReleaseApk(untrustedRelease, dest) { _, _ -> }
+        assertTrue(downloadAttempt.isFailure)
+
+        val externalAssetJson = """
+            [
+              {
+                "tag_name": "v1.0.4",
+                "name": "External Spoof",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-06T12:00:00Z",
+                "body": "Version code: 5",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-production.apk",
+                    "browser_download_url": "https://evil.example.com/VISH-PLAYER-production.apk",
+                    "size": 16000000
+                  },
+                  {
+                    "name": "VISH-PLAYER-unsigned.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.0.4/VISH-PLAYER-unsigned.apk",
+                    "size": 16000000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val parsed = engine.parseLatestStableRelease(externalAssetJson)
+        assertTrue(parsed is ParseReleaseOutcome.MissingApkAsset)
+    }
+
+    @Test
+    fun parseLatestStableRelease_prefersHigherBuildNumberWhenSemVerMatches() {
+        val json = """
+            [
+              {
+                "tag_name": "v1.0.3-build.5",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-05T10:00:00Z",
+                "body": "",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.0.3-build.5/VISH-PLAYER-production.apk",
+                    "size": 15000000
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.0.3-build.12",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-05T09:00:00Z",
+                "body": "",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.0.3-build.12/VISH-PLAYER-production.apk",
+                    "size": 15100000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val engine = GitHubUpdateEngine(FakeUpdateTransport())
+        val parsed = engine.parseLatestStableRelease(json)
+        assertTrue(parsed is ParseReleaseOutcome.Found)
+        assertEquals("v1.0.3-build.12", (parsed as ParseReleaseOutcome.Found).release.tagName)
     }
 
     private suspend fun waitUntil(timeoutMs: Long = 3_000L, condition: () -> Boolean) {

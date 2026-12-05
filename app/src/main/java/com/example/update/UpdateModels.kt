@@ -1,6 +1,22 @@
 package com.example.update
 
 /**
+ * Immutable permanent production identity and signing certificate baseline for VISH PLAYER.
+ * Published production baseline: v1.0.2 (versionCode = 3).
+ */
+object ProductionIdentity {
+    const val APPLICATION_ID = "com.aistudio.vishplayer.kxvmqr"
+    const val NAMESPACE = "com.example"
+    const val KEY_ALIAS = "upload"
+    const val SIGNING_CERT_SHA256_FORMATTED =
+        "78:8C:78:47:0B:9C:73:6E:61:BC:64:4F:83:4A:BC:0B:5D:1A:24:A4:50:78:F5:37:5E:C3:68:BB:33:69:6C:9A"
+    const val SIGNING_CERT_SHA256_HEX =
+        "788c78470b9c736e61bc644f834abc0b5d1a24a45078f5375ec368bb33696c9a"
+    const val BASELINE_VERSION_NAME = "1.0.2"
+    const val BASELINE_VERSION_CODE = 3L
+}
+
+/**
  * Metadata for a published, stable GitHub Release containing an installable Android APK.
  */
 data class GitHubReleaseInfo(
