@@ -50,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.VideoItem
 import com.example.data.model.VideoPropertiesInfo
 import com.example.ui.icons.VishIcons
+import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.util.FileManagementUtils
 import com.example.util.FormatUtils
 import com.example.util.RenameValidationResult
@@ -65,11 +67,13 @@ fun VideoContextMenuSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isAmoledBlack = LocalIsAmoledBlack.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface
+        containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = if (isAmoledBlack) 0.dp else 1.dp
     ) {
         Column(
             modifier = Modifier
@@ -206,9 +210,11 @@ fun RenameVideoDialog(
         }
     }
 
+    val isAmoledBlack = LocalIsAmoledBlack.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surface,
+        tonalElevation = if (isAmoledBlack) 0.dp else 6.dp,
         titleContentColor = MaterialTheme.colorScheme.onSurface,
         textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         title = {
@@ -285,9 +291,11 @@ fun DeleteVideoConfirmDialog(
     onConfirmDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val isAmoledBlack = LocalIsAmoledBlack.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surface,
+        tonalElevation = if (isAmoledBlack) 0.dp else 6.dp,
         titleContentColor = MaterialTheme.colorScheme.onSurface,
         textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         title = {
@@ -337,11 +345,13 @@ fun VideoPropertiesBottomSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isAmoledBlack = LocalIsAmoledBlack.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface
+        containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = if (isAmoledBlack) 0.dp else 1.dp
     ) {
         Column(
             modifier = Modifier

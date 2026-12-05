@@ -111,6 +111,8 @@ import com.example.data.model.DockIndicatorStyle
 import com.example.data.model.DockPillStyle
 import com.example.data.model.DockSearchButtonStyle
 import com.example.ui.icons.VishIcons
+import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.LocalIsAmoledBlack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -249,19 +251,22 @@ fun VishFloatingBottomDock(
         label = "dock_pill_edge_nudge"
     )
 
+    val isAmoledBlack = LocalIsAmoledBlack.current
     val pillHeight = dockPillHeightDp(dockConfig)
     val pillCorner = when (dockConfig.pillStyle) {
         DockPillStyle.SOFT_CAPSULE -> 24.dp
         else -> 34.dp
     }
-    val pillColor = when (dockConfig.pillStyle) {
-        DockPillStyle.SOFT_CAPSULE -> MaterialTheme.colorScheme.surfaceContainerHighest
+    val pillColor = when {
+        isAmoledBlack -> AmoledBlack
+        dockConfig.pillStyle == DockPillStyle.SOFT_CAPSULE -> MaterialTheme.colorScheme.surfaceContainerHighest
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
-    val pillElevation = when (dockConfig.pillStyle) {
-        DockPillStyle.COMPACT_PILL -> 6.dp
-        DockPillStyle.FLOATING_PILL -> 10.dp
-        DockPillStyle.SOFT_CAPSULE -> 14.dp
+    val pillElevation = when {
+        isAmoledBlack -> 0.dp
+        dockConfig.pillStyle == DockPillStyle.COMPACT_PILL -> 6.dp
+        dockConfig.pillStyle == DockPillStyle.FLOATING_PILL -> 10.dp
+        else -> 14.dp
     }
 
     Box(
@@ -284,7 +289,7 @@ fun VishFloatingBottomDock(
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 shape = RoundedCornerShape(pillCorner),
                 shadowElevation = pillElevation,
-                tonalElevation = 4.dp,
+                tonalElevation = if (isAmoledBlack) 0.dp else 4.dp,
                 border = BorderStroke(
                     width = 1.dp,
                     color = if (isGestureNavigating) {

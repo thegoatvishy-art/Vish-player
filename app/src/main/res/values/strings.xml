@@ -157,6 +157,10 @@
     <string name="settings_hold_tip">Touch and hold any setting to learn what it does</string>
     <string name="settings_appearance_section">Appearance</string>
     <string name="settings_theme_mode">App Theme</string>
+    <string name="settings_theme_light_desc">Crisp bright surfaces</string>
+    <string name="settings_theme_dark_desc">Tonal dark surfaces</string>
+    <string name="settings_theme_system_desc">Follow device setting</string>
+    <string name="settings_theme_amoled_desc">True #000000 black OLED</string>
     <string name="settings_dynamic_color">Material You Dynamic Color</string>
     <string name="settings_dynamic_color_desc">Adapt accent &amp; dock colors to your wallpaper</string>
     <string name="settings_reduced_motion">Reduced Motion</string>

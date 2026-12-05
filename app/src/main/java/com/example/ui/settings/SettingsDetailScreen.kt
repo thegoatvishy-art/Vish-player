@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -45,9 +47,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,6 +82,7 @@ import com.example.ui.components.MetadataChip
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryUiState
 import com.example.ui.library.LibraryViewModel
+import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.util.FormatUtils
 import kotlin.math.roundToInt
 
@@ -177,18 +185,32 @@ private fun AppearanceDetailSection(
             text = stringResource(R.string.settings_theme_mode),
             style = MaterialTheme.typography.titleSmall
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ThemeMode.entries.forEach { mode ->
-                FilterChip(
-                    selected = prefs.themeMode == mode,
-                    onClick = { viewModel.setThemeMode(mode) },
-                    label = { Text(mode.label) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    ),
-                    modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}")
-                )
+        val orderedModes = listOf(
+            ThemeMode.LIGHT,
+            ThemeMode.DARK,
+            ThemeMode.SYSTEM,
+            ThemeMode.AMOLED_BLACK
+        )
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("appearance_theme_mode_group")
+        ) {
+            orderedModes.chunked(2).forEach { rowModes ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    rowModes.forEach { mode ->
+                        ThemeModeOptionCard(
+                            mode = mode,
+                            isSelected = prefs.themeMode == mode,
+                            onClick = { viewModel.setThemeMode(mode) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
 
@@ -890,12 +912,159 @@ private fun AboutActionCard(
 }
 
 @Composable
+private fun ThemeModeOptionCard(
+    mode: ThemeMode,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val subtitle = when (mode) {
+        ThemeMode.LIGHT -> stringResource(R.string.settings_theme_light_desc)
+        ThemeMode.DARK -> stringResource(R.string.settings_theme_dark_desc)
+        ThemeMode.SYSTEM -> stringResource(R.string.settings_theme_system_desc)
+        ThemeMode.AMOLED_BLACK -> stringResource(R.string.settings_theme_amoled_desc)
+    }
+    val containerColor = if (isSelected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val titleColor = if (isSelected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val subtitleColor = if (isSelected) {
+        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val border = if (isSelected) {
+        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+    }
+
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(16.dp),
+        border = border,
+        onClick = onClick,
+        modifier = modifier
+            .heightIn(min = 66.dp)
+            .semantics {
+                role = Role.RadioButton
+                selected = isSelected
+            }
+            .testTag("theme_mode_${mode.name.lowercase()}")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            ThemeModeSwatch(
+                mode = mode,
+                accentColor = MaterialTheme.colorScheme.primary,
+                outlineColor = MaterialTheme.colorScheme.outline
+            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = mode.label,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                    ),
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeModeSwatch(
+    mode: ThemeMode,
+    accentColor: Color,
+    outlineColor: Color
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(26.dp)
+            .clip(CircleShape)
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            when (mode) {
+                ThemeMode.LIGHT -> {
+                    drawCircle(color = Color(0xFFF7FBF6))
+                }
+                ThemeMode.DARK -> {
+                    drawCircle(color = Color(0xFF191C19))
+                }
+                ThemeMode.SYSTEM -> {
+                    drawArc(
+                        color = Color(0xFFF7FBF6),
+                        startAngle = 90f,
+                        sweepAngle = 180f,
+                        useCenter = true
+                    )
+                    drawArc(
+                        color = Color(0xFF191C19),
+                        startAngle = -90f,
+                        sweepAngle = 180f,
+                        useCenter = true
+                    )
+                }
+                ThemeMode.AMOLED_BLACK -> {
+                    drawCircle(color = Color.Black)
+                }
+            }
+            drawCircle(
+                color = accentColor,
+                radius = size.minDimension * 0.22f,
+                center = Offset(size.width * 0.5f, size.height * 0.5f)
+            )
+            drawCircle(
+                color = outlineColor,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx())
+            )
+        }
+    }
+}
+
+@Composable
 internal fun DetailGroupCard(
     content: @Composable () -> Unit
 ) {
+    val isAmoledBlack = LocalIsAmoledBlack.current
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(22.dp),
+        border = if (isAmoledBlack) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        } else null,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(

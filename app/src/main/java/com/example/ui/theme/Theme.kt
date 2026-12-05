@@ -11,10 +11,14 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AccentPalettePreset
+
+val LocalIsAmoledBlack = staticCompositionLocalOf { false }
 
 private fun expressiveDarkScheme(preset: AccentPalettePreset): ColorScheme = when (preset) {
     AccentPalettePreset.EXPRESSIVE_SAGE -> darkColorScheme(
@@ -287,6 +291,28 @@ fun ColorScheme.withAmoledBlackBackground(): ColorScheme = copy(
     surfaceContainerLowest = AmoledBlack
 )
 
+/**
+ * Produces a genuine pure-black (#000000) AMOLED ColorScheme across primary chrome,
+ * top/bottom bars, dialogs, and sheets while keeping near-black container tokens
+ * and sharp high-contrast text/outlines alongside the active accent palette.
+ */
+fun ColorScheme.toAmoledBlackScheme(): ColorScheme = copy(
+    background = AmoledBlack,
+    onBackground = AmoledTextPrimary,
+    surface = AmoledBlack,
+    onSurface = AmoledTextPrimary,
+    surfaceVariant = AmoledSurfaceVariant,
+    onSurfaceVariant = AmoledTextSecondary,
+    surfaceContainerLowest = AmoledBlack,
+    surfaceContainerLow = AmoledBlack,
+    surfaceContainer = AmoledSurfaceContainer,
+    surfaceContainerHigh = AmoledSurfaceHigh,
+    surfaceContainerHighest = AmoledSurfaceHighest,
+    outline = AmoledOutline,
+    outlineVariant = AmoledOutlineVariant,
+    scrim = AmoledBlack
+)
+
 val VishShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(14.dp),
@@ -300,25 +326,30 @@ fun VishPlayerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
     accentPreset: AccentPalettePreset = AccentPalettePreset.EXPRESSIVE_SAGE,
+    amoledBlack: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
+    val effectiveDark = darkTheme || amoledBlack
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) {
-                dynamicDarkColorScheme(context).withAmoledBlackBackground()
-            } else {
-                dynamicLightColorScheme(context)
+            when {
+                amoledBlack -> dynamicDarkColorScheme(context).toAmoledBlackScheme()
+                effectiveDark -> dynamicDarkColorScheme(context).withAmoledBlackBackground()
+                else -> dynamicLightColorScheme(context)
             }
         }
-        darkTheme -> expressiveDarkScheme(accentPreset)
+        amoledBlack -> expressiveDarkScheme(accentPreset).toAmoledBlackScheme()
+        effectiveDark -> expressiveDarkScheme(accentPreset)
         else -> expressiveLightScheme(accentPreset)
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = VishTypography,
-        shapes = VishShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalIsAmoledBlack provides amoledBlack) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = VishTypography,
+            shapes = VishShapes,
+            content = content
+        )
+    }
 }

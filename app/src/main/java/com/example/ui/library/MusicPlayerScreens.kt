@@ -118,6 +118,8 @@ import com.example.ui.components.WavyArtworkRing
 import com.example.ui.components.WavySeekBar
 import com.example.ui.components.vishPressScale
 import com.example.ui.icons.VishIcons
+import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.util.FormatUtils
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -207,12 +209,14 @@ fun MusicMiniPlayerBar(
         dynamicArtworkBackground &&
         palette.dominantArgb != null
 
+    val isAmoledBlack = LocalIsAmoledBlack.current
     val targetRemainingColor = when {
         popupConfig.backgroundStyle == PopupBackgroundStyle.HIGH_CONTRAST -> MaterialTheme.colorScheme.inverseSurface
         hasArtPalette -> ArtworkColorExtractor.darken(
             palette.darkSurfaceColor(MaterialTheme.colorScheme.surfaceContainerHigh),
             factor = 0.16f
         )
+        isAmoledBlack -> AmoledBlack
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val targetElapsedColor = when {
@@ -906,8 +910,11 @@ fun MusicNowPlayingSheet(
     } else {
         ArtworkColorExtractor.darken(MaterialTheme.colorScheme.primaryContainer, 0.58f)
     }
+    val isAmoledBlack = LocalIsAmoledBlack.current
     val backdropMain = if (dynamicArtworkBackground && palette.dominantArgb != null) {
         ArtworkColorExtractor.darken(palette.dominantColor(MaterialTheme.colorScheme.primaryContainer), 0.76f)
+    } else if (isAmoledBlack) {
+        AmoledBlack
     } else {
         Color(0xFF1A161F)
     }
@@ -1496,11 +1503,13 @@ fun MusicNowPlayingSheet(
 
     if (showQueueSheet) {
         val queueSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val isAmoledBlackSheet = LocalIsAmoledBlack.current
         ModalBottomSheet(
             onDismissRequest = { showQueueSheet = false },
             sheetState = queueSheetState,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            contentColor = MaterialTheme.colorScheme.onSurface
+            containerColor = if (isAmoledBlackSheet) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = if (isAmoledBlackSheet) 0.dp else 1.dp
         ) {
             Column(
                 modifier = Modifier

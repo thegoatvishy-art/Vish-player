@@ -55,6 +55,7 @@ import com.example.ui.components.ExpressiveSectionHeader
 import com.example.ui.components.MetadataChip
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryViewModel
+import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.update.ApkDownloadState
 import com.example.update.GitHubUpdateEngine
 import com.example.update.UpdateCheckStatus
@@ -521,6 +522,9 @@ fun CreatorProfileScreen(
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         shape = RoundedCornerShape(28.dp),
+                        border = if (LocalIsAmoledBlack.current) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                        } else null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -635,6 +639,9 @@ fun BuyMeACoffeeScreen(
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         shape = RoundedCornerShape(28.dp),
+                        border = if (LocalIsAmoledBlack.current) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                        } else null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -718,6 +725,9 @@ private fun ExpressiveNavTile(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(22.dp),
+        border = if (LocalIsAmoledBlack.current) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        } else null,
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
@@ -763,6 +773,9 @@ private fun ExternalSocialCard(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(22.dp),
+        border = if (LocalIsAmoledBlack.current) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        } else null,
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()

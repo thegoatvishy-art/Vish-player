@@ -71,6 +71,8 @@ import com.example.R
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.ui.icons.VishIcons
+import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.util.FormatUtils
 
 object VishImageLoaderProvider {
@@ -242,11 +244,13 @@ fun SortBottomSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isAmoledBlack = LocalIsAmoledBlack.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface
+        containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = if (isAmoledBlack) 0.dp else 1.dp
     ) {
         Column(
             modifier = Modifier
@@ -384,9 +388,11 @@ fun OpenLinkDialog(
         onPlayUrl(trimmed, title)
     }
 
+    val isAmoledBlack = LocalIsAmoledBlack.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surface,
+        tonalElevation = if (isAmoledBlack) 0.dp else 6.dp,
         titleContentColor = MaterialTheme.colorScheme.onSurface,
         textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         title = {

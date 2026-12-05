@@ -9,12 +9,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.RequiresApi
@@ -24,16 +26,20 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -105,11 +111,46 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
+                ThemeMode.AMOLED_BLACK -> true
             }
+            val isAmoledBlack = uiState.preferences.themeMode == ThemeMode.AMOLED_BLACK
+
+            SideEffect {
+                val transparentArgb = android.graphics.Color.TRANSPARENT
+                enableEdgeToEdge(
+                    statusBarStyle = if (useDarkTheme) {
+                        SystemBarStyle.dark(transparentArgb)
+                    } else {
+                        SystemBarStyle.light(transparentArgb, transparentArgb)
+                    },
+                    navigationBarStyle = if (useDarkTheme) {
+                        SystemBarStyle.dark(transparentArgb)
+                    } else {
+                        SystemBarStyle.light(transparentArgb, transparentArgb)
+                    }
+                )
+                val windowBgArgb = when {
+                    isAmoledBlack -> android.graphics.Color.BLACK
+                    useDarkTheme -> 0xFF0A0C0A.toInt()
+                    else -> 0xFFF7FBF6.toInt()
+                }
+                window?.setBackgroundDrawable(ColorDrawable(windowBgArgb))
+                val decorView = window?.decorView
+                if (window != null && decorView != null) {
+                    val controller = WindowCompat.getInsetsController(window, decorView)
+                    controller.isAppearanceLightStatusBars = !useDarkTheme
+                    controller.isAppearanceLightNavigationBars = !useDarkTheme
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        window.isNavigationBarContrastEnforced = false
+                    }
+                }
+            }
+
             VishPlayerTheme(
                 darkTheme = useDarkTheme,
                 dynamicColor = uiState.preferences.dynamicColor,
-                accentPreset = uiState.preferences.accentPreset
+                accentPreset = uiState.preferences.accentPreset,
+                amoledBlack = isAmoledBlack
             ) {
                 VishPlayerNavRoot(
                     libraryViewModel = libraryViewModel,
@@ -265,7 +306,11 @@ private fun VishPlayerNavRoot(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         NavHost(
         navController = navController,
         startDestination = LibraryRoute,

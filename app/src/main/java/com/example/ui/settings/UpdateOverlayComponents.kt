@@ -70,6 +70,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ui.icons.VishIcons
+import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.update.AndroidApkVerifierAndInstaller
 import com.example.update.ApkDownloadState
 import com.example.update.GitHubReleaseInfo
@@ -186,15 +188,19 @@ fun NewUpdateAvailableDialog(
     onSkipVersion: () -> Unit,
     onViewReleaseNotes: () -> Unit
 ) {
+    val isAmoledBlack = LocalIsAmoledBlack.current
     Dialog(
         onDismissRequest = onLater,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = RoundedCornerShape(28.dp),
-            tonalElevation = 6.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            tonalElevation = if (isAmoledBlack) 0.dp else 6.dp,
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isAmoledBlack) 0.85f else 0.45f)
+            ),
             modifier = Modifier
                 .padding(horizontal = 20.dp)
                 .widthIn(max = 390.dp)
@@ -465,12 +471,16 @@ fun FloatingUpdateDownloadPill(
                     GitHubUpdateEngine.formatBytes(downloadState.downloadedBytes)
                 }
 
+                val isAmoledBlack = LocalIsAmoledBlack.current
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    color = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerHighest,
                     shape = RoundedCornerShape(26.dp),
-                    tonalElevation = 8.dp,
-                    shadowElevation = 6.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    tonalElevation = if (isAmoledBlack) 0.dp else 8.dp,
+                    shadowElevation = if (isAmoledBlack) 0.dp else 6.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isAmoledBlack) 0.85f else 0.55f)
+                    ),
                     modifier = Modifier
                         .widthIn(max = 420.dp)
                         .fillMaxWidth()
@@ -558,12 +568,16 @@ fun FloatingUpdateDownloadPill(
             }
 
             is ApkDownloadState.Verifying -> {
+                val isAmoledBlack = LocalIsAmoledBlack.current
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    color = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerHighest,
                     shape = RoundedCornerShape(26.dp),
-                    tonalElevation = 8.dp,
-                    shadowElevation = 6.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    tonalElevation = if (isAmoledBlack) 0.dp else 8.dp,
+                    shadowElevation = if (isAmoledBlack) 0.dp else 6.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isAmoledBlack) 0.85f else 0.55f)
+                    ),
                     modifier = Modifier
                         .widthIn(max = 420.dp)
                         .fillMaxWidth()
@@ -714,15 +728,19 @@ fun ReadyToInstallDialog(
     onInstallNow: () -> Unit,
     onLater: () -> Unit
 ) {
+    val isAmoledBlack = LocalIsAmoledBlack.current
     Dialog(
         onDismissRequest = onLater,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = RoundedCornerShape(28.dp),
-            tonalElevation = 6.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            tonalElevation = if (isAmoledBlack) 0.dp else 6.dp,
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isAmoledBlack) 0.85f else 0.45f)
+            ),
             modifier = Modifier
                 .padding(horizontal = 20.dp)
                 .widthIn(max = 380.dp)

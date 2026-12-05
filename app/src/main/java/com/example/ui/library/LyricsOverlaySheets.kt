@@ -48,6 +48,8 @@ import com.example.data.model.LyricsSyncType
 import com.example.data.model.ProviderAvailability
 import com.example.data.model.ProviderLyricsOutcome
 import com.example.player.OptionalLyricsSecrets
+import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.LocalIsAmoledBlack
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,11 +62,13 @@ internal fun LyricsSourceSelectionSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isAmoledBlack = LocalIsAmoledBlack.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface
+        containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = if (isAmoledBlack) 0.dp else 1.dp
     ) {
         Column(
             modifier = Modifier
@@ -249,11 +253,13 @@ internal fun LyricsSyncSheet(
         append(" ms")
     }
 
+    val isAmoledBlack = LocalIsAmoledBlack.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface
+        containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = if (isAmoledBlack) 0.dp else 1.dp
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),

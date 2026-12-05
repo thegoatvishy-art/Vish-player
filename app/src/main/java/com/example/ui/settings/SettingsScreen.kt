@@ -59,6 +59,8 @@ import com.example.ui.components.ExpressiveSectionHeader
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryUiState
 import com.example.ui.library.LibraryViewModel
+import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.update.UpdateCheckStatus
 import com.example.update.UpdateUiState
 
@@ -312,6 +314,9 @@ fun SettingsScreen(
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = RoundedCornerShape(22.dp),
+                        border = if (LocalIsAmoledBlack.current) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                        } else null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 6.dp)
@@ -326,9 +331,11 @@ fun SettingsScreen(
     }
 
     longPressHelpCategory?.let { category ->
+        val isAmoledBlack = LocalIsAmoledBlack.current
         AlertDialog(
             onDismissRequest = { longPressHelpCategory = null },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = if (isAmoledBlack) 0.dp else 6.dp,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             title = {
@@ -418,6 +425,9 @@ private fun SettingsHubCategoryRow(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(22.dp),
+        border = if (LocalIsAmoledBlack.current) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        } else null,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
@@ -483,6 +493,9 @@ private fun SettingsQuickLinkRow(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(20.dp),
+        border = if (LocalIsAmoledBlack.current) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        } else null,
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()

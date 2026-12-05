@@ -547,7 +547,8 @@ enum class DockDestination(
 enum class ThemeMode(val label: String) {
     SYSTEM("System Default"),
     LIGHT("Light"),
-    DARK("Dark")
+    DARK("Dark"),
+    AMOLED_BLACK("AMOLED Black")
 }
 
 enum class AccentPalettePreset(val label: String, val previewHex: Long) {

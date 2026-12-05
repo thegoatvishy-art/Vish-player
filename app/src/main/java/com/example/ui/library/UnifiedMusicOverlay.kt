@@ -63,6 +63,8 @@ import com.example.ui.components.ArtworkThemePalette
 import com.example.ui.components.EqualizerBarsIndicator
 import com.example.ui.components.VishMotion
 import com.example.ui.components.dockPillHeightDp
+import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.LocalIsAmoledBlack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -524,6 +526,7 @@ fun UnifiedMusicOverlayHost(
         }
     }
 
+    val isAmoledBlack = LocalIsAmoledBlack.current
     val hasArtPalette = preferences.popupPlayerConfig.backgroundStyle == PopupBackgroundStyle.ARTWORK_TINT &&
         preferences.dynamicArtworkBackground &&
         palette.dominantArgb != null
@@ -535,6 +538,7 @@ fun UnifiedMusicOverlayHost(
             palette.darkSurfaceColor(MaterialTheme.colorScheme.surfaceContainerHigh),
             factor = 0.16f
         )
+        isAmoledBlack -> AmoledBlack
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val miniContentColor = when {
@@ -554,6 +558,8 @@ fun UnifiedMusicOverlayHost(
             palette.dominantColor(MaterialTheme.colorScheme.primaryContainer),
             0.76f
         )
+    } else if (isAmoledBlack) {
+        AmoledBlack
     } else {
         Color(0xFF1A161F)
     }
