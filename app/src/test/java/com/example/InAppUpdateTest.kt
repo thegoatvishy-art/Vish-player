@@ -541,11 +541,25 @@ class InAppUpdateTest {
         assertEquals("com.aistudio.vishplayer.kxvmqr", BuildConfig.APPLICATION_ID)
         assertEquals(ProductionIdentity.APPLICATION_ID, BuildConfig.APPLICATION_ID)
         assertEquals("com.example", ProductionIdentity.NAMESPACE)
+        assertEquals("com.example.BuildConfig", BuildConfig::class.java.name)
         assertEquals("upload", ProductionIdentity.KEY_ALIAS)
-        assertEquals("1.0.2", BuildConfig.VERSION_NAME)
-        assertEquals(3, BuildConfig.VERSION_CODE)
+        assertEquals(
+            "78:8C:78:47:0B:9C:73:6E:61:BC:64:4F:83:4A:BC:0B:5D:1A:24:A4:50:78:F5:37:5E:C3:68:BB:33:69:6C:9A",
+            ProductionIdentity.SIGNING_CERT_SHA256_FORMATTED
+        )
+        assertEquals(
+            "788c78470b9c736e61bc644f834abc0b5d1a24a45078f5375ec368bb33696c9a",
+            ProductionIdentity.SIGNING_CERT_SHA256_HEX
+        )
+        assertEquals("1.0.2", ProductionIdentity.BASELINE_VERSION_NAME)
+        assertEquals(3L, ProductionIdentity.BASELINE_VERSION_CODE)
+
         assertTrue(BuildConfig.VERSION_CODE.toLong() >= ProductionIdentity.BASELINE_VERSION_CODE)
-        assertNotNull(GitHubUpdateEngine.parseSemanticVersion(BuildConfig.VERSION_NAME))
+        val currentSemVer = GitHubUpdateEngine.parseSemanticVersion(BuildConfig.VERSION_NAME)
+        val baselineSemVer = GitHubUpdateEngine.parseSemanticVersion(ProductionIdentity.BASELINE_VERSION_NAME)
+        assertNotNull(currentSemVer)
+        assertNotNull(baselineSemVer)
+        assertTrue(currentSemVer!! >= baselineSemVer!!)
     }
 
     @Test
