@@ -90,7 +90,7 @@ class Phase1PlaybackAndDockGestureTest {
         val prefsRepo = PreferencesRepository(app)
         runBlocking { prefsRepo.setDefaultBackgroundPlayVideo(false) }
 
-        val playerVm = PlayerViewModel(app)
+        val playerVm = PlayerViewModel(app) { ctx -> FakeVideoPlaybackController(ctx) }
         var showVideoScreen by mutableStateOf(true)
         var backNavigations = 0
         val testUri = "content://media/external/video/media/901"
@@ -113,16 +113,16 @@ class Phase1PlaybackAndDockGestureTest {
                 }
             }
 
-            waitUntil { playerVm.exoPlayer != null }
-            val initialPlayer = playerVm.exoPlayer
-            assertNotNull(initialPlayer)
+            waitUntil { playerVm.videoController != null }
+            val initialController = playerVm.videoController
+            assertNotNull(initialController)
 
             // Enable Background Playback inside the player
             playerVm.toggleBackgroundPlay()
             composeRule.waitForIdle()
             assertTrue(playerVm.uiState.value.isBackgroundPlayEnabled)
             assertTrue(VishPlaybackSessionHolder.isBackgroundPlayEnabled)
-            assertSame(initialPlayer, VishPlaybackSessionHolder.activePlayer)
+            assertSame(playerVm.sessionPlayer, VishPlaybackSessionHolder.activePlayer)
 
             // Drain any earlier started service intents, then press the top-bar back arrow
             val shadowApp = Shadows.shadowOf(app)
@@ -134,10 +134,10 @@ class Phase1PlaybackAndDockGestureTest {
             // Screen navigated back cleanly while playback & service stay active
             assertEquals(1, backNavigations)
             assertFalse(showVideoScreen)
-            assertSame("ExoPlayer must NOT be released when Background Play is enabled", initialPlayer, playerVm.exoPlayer)
+            assertSame("LibVLC controller must NOT be released when Background Play is enabled", initialController, playerVm.videoController)
             assertTrue(playerVm.hasActiveBackgroundVideo)
-            assertTrue(initialPlayer!!.playWhenReady)
-            assertSame(initialPlayer, VishPlaybackSessionHolder.activePlayer)
+            assertTrue(initialController!!.playWhenReady)
+            assertSame(playerVm.sessionPlayer, VishPlaybackSessionHolder.activePlayer)
             assertTrue(VishPlaybackSessionHolder.isBackgroundPlayEnabled)
 
             val startedService = shadowApp.nextStartedService
@@ -145,10 +145,10 @@ class Phase1PlaybackAndDockGestureTest {
             assertEquals(VishPlaybackService::class.java.name, startedService.component?.className)
             assertEquals(VishPlaybackService.ACTION_START_BACKGROUND, startedService.action)
 
-            // Returning to the player screen must reuse the same live ExoPlayer & restore state
+            // Returning to the player screen must reuse the same live controller & restore state
             showVideoScreen = true
             composeRule.waitForIdle()
-            assertSame(initialPlayer, playerVm.exoPlayer)
+            assertSame(initialController, playerVm.videoController)
             assertTrue(playerVm.uiState.value.isBackgroundPlayEnabled)
             assertEquals("Background Test Clip.mp4", playerVm.uiState.value.title)
         } finally {
@@ -164,7 +164,7 @@ class Phase1PlaybackAndDockGestureTest {
         val prefsRepo = PreferencesRepository(app)
         runBlocking { prefsRepo.setDefaultBackgroundPlayVideo(false) }
 
-        val playerVm = PlayerViewModel(app)
+        val playerVm = PlayerViewModel(app) { ctx -> FakeVideoPlaybackController(ctx) }
         var showVideoScreen by mutableStateOf(true)
         var backNavigations = 0
         val testUri = "content://media/external/video/media/902"
@@ -187,20 +187,22 @@ class Phase1PlaybackAndDockGestureTest {
                 }
             }
 
-            waitUntil { playerVm.exoPlayer != null }
+            waitUntil { playerVm.videoController != null }
+            val controller = playerVm.videoController!!
             assertFalse(playerVm.uiState.value.isBackgroundPlayEnabled)
 
             // Lifecycle stop while in foreground-only mode pauses playback
             playerVm.onActivityStopped(isInPipMode = false)
-            assertFalse(playerVm.exoPlayer!!.playWhenReady)
+            assertFalse(controller.playWhenReady)
 
-            // Exiting video screen via back arrow must release ExoPlayer and detach session
+            // Exiting video screen via back arrow must release LibVLC controller and detach session
             composeRule.onNodeWithTag("player_back_button").performClick()
             composeRule.waitForIdle()
 
             assertEquals(1, backNavigations)
             assertFalse(showVideoScreen)
-            assertNull("ExoPlayer must be released when Background Play is disabled", playerVm.exoPlayer)
+            assertNull("LibVLC controller must be cleared when Background Play is disabled", playerVm.videoController)
+            assertTrue(controller.isReleased)
             assertFalse(playerVm.hasActiveBackgroundVideo)
             assertNull(VishPlaybackSessionHolder.activePlayer)
             assertFalse(VishPlaybackSessionHolder.isBackgroundPlayEnabled)

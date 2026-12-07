@@ -7,20 +7,20 @@ import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Shared holder linking the active ExoPlayer instance to VishPlaybackService so enabling
- * Background Playback or switching decoders never restarts playback or spawns duplicate players.
+ * Shared holder linking the active [Player] instance (Music ExoPlayer or Video LibVLC session adapter)
+ * to [VishPlaybackService] so enabling Background Playback or switching decoders never restarts
+ * playback or spawns duplicate players.
  */
 object VishPlaybackSessionHolder {
 
     @Volatile
-    var activePlayer: ExoPlayer? = null
+    var activePlayer: Player? = null
         private set
 
     @Volatile
@@ -36,7 +36,7 @@ object VishPlaybackSessionHolder {
         serviceInstance = service
     }
 
-    fun attachPlayer(player: ExoPlayer?, onExternalTakeover: (() -> Unit)? = null) {
+    fun attachPlayer(player: Player?, onExternalTakeover: (() -> Unit)? = null) {
         val previous = activePlayer
         val previousTakeover = onTakeoverByOther
         if (player != null && previous != null && previous !== player) {

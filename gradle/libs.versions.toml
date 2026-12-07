@@ -43,6 +43,7 @@ googleid = "1.1.1"
 media3 = "1.11.1"
 documentfile = "1.0.1"
 kotlinxSerializationJson = "1.8.0"
+libvlcAll = "3.7.8"
 
 
 [libraries]
@@ -81,6 +82,7 @@ androidx-media3-exoplayer-smoothstreaming = { group = "androidx.media3", name = 
 androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }
 androidx-media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
 androidx-media3-session = { group = "androidx.media3", name = "media3-session", version.ref = "media3" }
+libvlc-all = { group = "org.videolan.android", name = "libvlc-all", version.ref = "libvlcAll" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
 retrofit = { group = "com.squareup.retrofit2", name = "retrofit", version.ref = "retrofit" }
 converter-moshi = { group = "com.squareup.retrofit2", name = "converter-moshi", version.ref = "converterMoshi" }

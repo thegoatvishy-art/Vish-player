@@ -97,8 +97,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import com.example.R
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.OrientationMath
@@ -202,7 +200,6 @@ private enum class PlayerSheetType {
     MORE
 }
 
-@OptIn(UnstableApi::class)
 @Composable
 fun VideoPlayerScreen(
     videoUri: String,
@@ -526,7 +523,9 @@ fun VideoPlayerScreen(
             VideoTextureViewport(
                 playerRevision = uiState.playerRevision,
                 attachGeneration = surfaceAttachGeneration,
-                getPlayer = { playerViewModel.exoPlayer },
+                onAttachTextureView = { tv -> playerViewModel.attachVideoTextureView(tv) },
+                onUpdateTextureSize = { tv, w, h -> playerViewModel.updateVideoTextureSize(tv, w, h) },
+                onDetachTextureView = { tv -> playerViewModel.detachVideoTextureView(tv) },
                 videoWidth = uiState.videoWidth,
                 videoHeight = uiState.videoHeight,
                 pixelRatio = uiState.pixelWidthHeightRatio,
@@ -1538,7 +1537,7 @@ fun VideoPlayerScreen(
 }
 
 private class TextureTransformHolder(
-    var attachedPlayer: ExoPlayer? = null,
+    var lastAttachRevision: Int = -1,
     var lastAttachGen: Int = -1,
     var naturalRatio: Float = 16f / 9f,
     var aspectRatioMode: AspectRatioMode = AspectRatioMode.FIT,
@@ -1577,7 +1576,7 @@ private class TextureTransformHolder(
 
 /**
  * Hardware-accelerated GPU TextureView viewport with zero-freeze surface binding:
- * - Binds ExoPlayer.setVideoTextureView ONLY when the player instance changes (or on foreground return),
+ * - Binds LibVLC TextureView ONLY when playerRevision changes or on foreground return,
  *   NEVER on zoom/matrix updates, completely eliminating SurfaceTexture freezes & frame drops!
  * - Applies direct centered 3x3 Matrix scaling + pan offset using actual laid-out TextureView dimensions.
  */
@@ -1585,7 +1584,9 @@ private class TextureTransformHolder(
 private fun VideoTextureViewport(
     playerRevision: Int,
     attachGeneration: Int,
-    getPlayer: () -> ExoPlayer?,
+    onAttachTextureView: (TextureView) -> Unit,
+    onUpdateTextureSize: (TextureView, Int, Int) -> Unit,
+    onDetachTextureView: (TextureView) -> Unit,
     videoWidth: Int,
     videoHeight: Int,
     pixelRatio: Float,
@@ -1627,24 +1628,24 @@ private fun VideoTextureViewport(
                         holder.offsetY = zoomState.offsetY
 
                         addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-                            holder.applyTransform(v as TextureView, containerW, containerH)
+                            val tv = v as TextureView
+                            if (tv.width > 0 && tv.height > 0) {
+                                onUpdateTextureSize(tv, tv.width, tv.height)
+                            }
+                            holder.applyTransform(tv, containerW, containerH)
                         }
 
-                        val player = getPlayer()
-                        if (player != null) {
-                            player.setVideoTextureView(this)
-                            holder.attachedPlayer = player
-                            holder.lastAttachGen = attachGeneration
-                        }
+                        onAttachTextureView(this)
+                        holder.lastAttachRevision = playerRevision
+                        holder.lastAttachGen = attachGeneration
                     }
                 },
                 update = { textureView ->
-                    val player = getPlayer()
-                    // CRITICAL FIX: Never re-call setVideoTextureView on zoom updates!
-                    // Only bind when player instance changes or returning from background.
-                    if (player != null && (holder.attachedPlayer !== player || holder.lastAttachGen != attachGeneration)) {
-                        player.setVideoTextureView(textureView)
-                        holder.attachedPlayer = player
+                    // Never re-attach LibVLC vout on zoom/pan updates!
+                    // Only attach when playerRevision changes or returning from background.
+                    if (holder.lastAttachRevision != playerRevision || holder.lastAttachGen != attachGeneration) {
+                        onAttachTextureView(textureView)
+                        holder.lastAttachRevision = playerRevision
                         holder.lastAttachGen = attachGeneration
                     }
 
@@ -1669,8 +1670,8 @@ private fun VideoTextureViewport(
                     }
                 },
                 onRelease = { textureView ->
-                    holder.attachedPlayer?.clearVideoTextureView(textureView)
-                    holder.attachedPlayer = null
+                    onDetachTextureView(textureView)
+                    holder.lastAttachRevision = -1
                 },
                 modifier = Modifier
                     .fillMaxSize()

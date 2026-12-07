@@ -963,7 +963,13 @@ class TargetedFixDSeekRepairTest {
             )
         )
 
-        val vm = PlayerViewModel(app)
+        val fakeController = FakeVideoPlaybackController(
+            context = app,
+            simulatedDurationMs = 40_000L,
+            simulatedSeekable = false,
+            autoReadyOnPrepare = false
+        )
+        val vm = PlayerViewModel(app) { fakeController }
         try {
             vm.initializeMedia(
                 uri = Uri.fromFile(mkvFile).toString(),
@@ -971,17 +977,13 @@ class TargetedFixDSeekRepairTest {
                 isOnline = false
             )
             idleLooperUntil {
-                val p = vm.exoPlayer
-                p != null && (p.playbackState != Player.STATE_IDLE || vm.uiState.value.errorMessage != null)
+                vm.videoController != null && fakeController.lastPreparedRequest != null
             }
 
-            // Even while player timeline hasn't populated Cues/codec on bare Robolectric MediaCodec,
-            // seeking on unseekable state must record Category D/B instead of silently succeeding
-            val p = vm.exoPlayer
-            assertNotNull(p)
-            // Attach to playback session like VideoPlayerScreen/Service does
-            VishPlaybackSessionHolder.attachPlayer(p)
+            assertNotNull(vm.sessionPlayer)
+            VishPlaybackSessionHolder.attachPlayer(vm.sessionPlayer)
 
+            // Seeking while container is unseekable must record Category D/B instead of silently succeeding
             vm.seekBy(10_000L, SeekTriggerSource.DOUBLE_TAP_FORWARD)
             idleLooperUntil { vm.getLatestSeekDiagnostic() != null }
             val latestNonSeekable = vm.getLatestSeekDiagnostic()!!
@@ -993,17 +995,14 @@ class TargetedFixDSeekRepairTest {
                     latestNonSeekable.failureCategory == SeekFailureCategory.D_CONTAINER_STREAM_UNSEEKABLE
             )
 
-            // Verify scrubbing audio-suppression guard: parseTracks must NEVER falsify isAudioDisabled when scrubbingModeEnabled
-            p!!.setScrubbingModeEnabled(true)
-            idleLooperUntil { p.isScrubbingModeEnabled }
-            assertFalse("Scrubbing mode must not flip user isAudioDisabled state", vm.uiState.value.isAudioDisabled)
-
-            // Invoking seekFromUser clears any lingering scrubbing mode cleanly BEFORE seek attempt
+            // Once container/stream becomes ready & seekable, seekFromUser must dispatch exact LibVLC seekTo(fast = false)
+            fakeController.simulateBecomingReady(durMs = 40_000L, seekable = true)
             vm.seekFromUser(20_000L, SeekTriggerSource.SEEK_BAR_DRAG)
-            assertFalse("Authoritative seek must disable lingering scrubbingModeEnabled", p.isScrubbingModeEnabled)
             val dragRecord = vm.getLatestSeekDiagnostic()!!
             assertEquals(SeekTriggerSource.SEEK_BAR_DRAG, dragRecord.trigger)
-            assertTrue("Diagnostic must observe scrubbingModeWasEnabled=true", dragRecord.scrubbingModeWasEnabled)
+            assertTrue("Seekable LibVLC controller must dispatch seek command", dragRecord.dispatchedToExoPlayer)
+            assertEquals("LIBVLC_EXACT", dragRecord.seekParametersUsed)
+            assertTrue(fakeController.seekCalls.contains(20_000L to false))
         } finally {
             vm.onPlayerScreenExited()
             VishPlaybackSessionHolder.attachPlayer(null)

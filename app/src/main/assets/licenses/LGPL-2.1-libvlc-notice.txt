@@ -1,0 +1,19 @@
+VISH PLAYER — Third-Party Open Source Notice (LibVLC)
+
+This application incorporates the official VideoLAN LibVLC Android SDK
+(org.videolan.android:libvlc-all:3.7.8), which is licensed under the
+GNU Lesser General Public License, version 2.1 (LGPL-2.1).
+
+Upstream Project & Source Code:
+- VideoLAN / libvlc-android: https://code.videolan.org/videolan/libvlc-android
+- VLC media player: https://www.videolan.org/vlc/
+
+GNU Lesser General Public License v2.1 Summary:
+You have the right under LGPL-2.1 to obtain the corresponding source code for
+LibVLC, modify the LGPL-2.1 library components, and relink/replace the shared
+native libraries bundled in the application APK (arm64-v8a, armeabi-v7a, x86,
+x86_64) in accordance with Section 6 of the GNU Lesser General Public License,
+version 2.1.
+
+Full license text:
+https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt

@@ -458,7 +458,7 @@ class Phase7PerformanceOptimizationTest {
             isOnline = false
         )
         playerVm.onPlayerScreenExited()
-        assertEquals(null, playerVm.exoPlayer)
+        assertEquals(null, playerVm.videoController)
         assertFalse(playerVm.uiState.value.isPlaying)
     }
 

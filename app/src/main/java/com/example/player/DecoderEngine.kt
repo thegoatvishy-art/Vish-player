@@ -47,6 +47,82 @@ data class FormatCodecCapabilityReport(
     val fallbackReason: String? = null
 )
 
+object LibVlcCodecCatalog {
+    val bundledVideoCodecs: List<String> = listOf(
+        "H.264 / AVC",
+        "HEVC / H.265 (8/10-bit)",
+        "VP8",
+        "VP9 (8/10-bit)",
+        "AV1 (dav1d)",
+        "MPEG-4 / H.263",
+        "MPEG-2",
+        "VC-1 / WMV",
+        "Dolby Vision (HEVC BL / dovi)"
+    )
+
+    val bundledAudioCodecs: List<String> = listOf(
+        "AAC",
+        "MP3",
+        "AC-3",
+        "E-AC-3",
+        "DTS",
+        "TrueHD",
+        "Opus",
+        "Vorbis",
+        "FLAC",
+        "ALAC",
+        "PCM / WAV",
+        "WMA"
+    )
+
+    val bundledContainers: List<String> = listOf(
+        "MKV",
+        "WebM",
+        "MP4",
+        "MOV",
+        "MPEG-TS",
+        "AVI",
+        "FLV",
+        "ASF / WMV",
+        "OGG",
+        "HLS",
+        "DASH",
+        "RTSP"
+    )
+
+    val bundledSubtitleCodecs: List<String> = listOf(
+        "SRT",
+        "WebVTT",
+        "ASS / SSA (libass)",
+        "PGS",
+        "VobSub",
+        "DVB",
+        "Teletext"
+    )
+
+    fun videoDecoderLabel(mode: VideoDecoderMode, codecHint: String? = null): String {
+        val hint = codecHint?.trim().orEmpty()
+        return when (mode) {
+            VideoDecoderMode.HW -> if (hint.isNotEmpty()) "LibVLC MediaCodec NDK ($hint)" else "LibVLC MediaCodec NDK (HW)"
+            VideoDecoderMode.HW_PLUS -> if (hint.isNotEmpty()) "LibVLC MediaCodec Direct ($hint)" else "LibVLC MediaCodec Direct (HW+)"
+            VideoDecoderMode.SW -> when {
+                hint.contains("av1", ignoreCase = true) -> "LibVLC dav1d (SW)"
+                hint.contains("vp", ignoreCase = true) -> "LibVLC libvpx / FFmpeg (SW)"
+                hint.isNotEmpty() -> "LibVLC FFmpeg avcodec ($hint SW)"
+                else -> "LibVLC FFmpeg avcodec / dav1d (SW)"
+            }
+        }
+    }
+
+    fun audioDecoderLabel(mode: AudioDecoderMode, codecHint: String? = null): String {
+        val hint = codecHint?.trim().orEmpty()
+        return when (mode) {
+            AudioDecoderMode.HW -> if (hint.isNotEmpty()) "LibVLC MediaCodec Audio ($hint)" else "LibVLC MediaCodec Audio (HW)"
+            AudioDecoderMode.SW -> if (hint.isNotEmpty()) "LibVLC FFmpeg / a52 / dca ($hint SW)" else "LibVLC FFmpeg Audio (SW)"
+        }
+    }
+}
+
 object DeviceDecoderInspector {
 
     @Volatile
@@ -60,10 +136,13 @@ object DeviceDecoderInspector {
         } catch (_: Exception) {
             emptyArray()
         }
-        return inspectCodecInfos(codecInfos).also { cached = it }
+        return inspectCodecInfos(codecInfos, includeLibVlcBundled = true).also { cached = it }
     }
 
-    internal fun inspectCodecInfos(codecInfos: Array<PlatformCodecInfo>): DecoderCapabilities {
+    internal fun inspectCodecInfos(
+        codecInfos: Array<PlatformCodecInfo>,
+        includeLibVlcBundled: Boolean = false
+    ): DecoderCapabilities {
         val videoHwNames = mutableSetOf<String>()
         val videoSwNames = mutableSetOf<String>()
         val audioHwNames = mutableSetOf<String>()
@@ -90,12 +169,20 @@ object DeviceDecoderInspector {
             }
         }
 
+        if (includeLibVlcBundled) {
+            videoMimes.addAll(LibVlcCodecCatalog.bundledVideoCodecs)
+            audioMimes.addAll(LibVlcCodecCatalog.bundledAudioCodecs)
+        }
+
         val videoHwAvail = videoHwNames.isNotEmpty()
-        // HW+ requires genuine hardware video codecs AND either async MediaCodec queueing (API 23+) or multiple HW decoders
+        // HW+ uses LibVLC MediaCodec zero-copy direct rendering on Android API 23+ when HW codecs exist
         val videoHwPlusAvail = videoHwAvail && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
-        val videoSwAvail = videoSwNames.isNotEmpty()
+        val videoSwAvail = includeLibVlcBundled || videoSwNames.isNotEmpty()
         val audioHwAvail = audioHwNames.isNotEmpty()
-        val audioSwAvail = true // ExoPlayer always provides PCM/WAV software path
+        val audioSwAvail = true // LibVLC bundles FFmpeg/a52/dca/opus/vorbis/flac/mpg123 SW decoders + Music ExoPlayer PCM
+
+        val swVideoCount = videoSwNames.size + if (includeLibVlcBundled) LibVlcCodecCatalog.bundledVideoCodecs.size else 0
+        val swAudioCount = audioSwNames.size + if (includeLibVlcBundled) LibVlcCodecCatalog.bundledAudioCodecs.size else 0
 
         return DecoderCapabilities(
             videoHwAvailable = videoHwAvail,
@@ -104,9 +191,9 @@ object DeviceDecoderInspector {
             audioHwAvailable = audioHwAvail,
             audioSwAvailable = audioSwAvail,
             videoHwDecoderCount = videoHwNames.size,
-            videoSwDecoderCount = videoSwNames.size,
+            videoSwDecoderCount = swVideoCount,
             audioHwDecoderCount = audioHwNames.size,
-            audioSwDecoderCount = audioSwNames.size,
+            audioSwDecoderCount = swAudioCount,
             supportedVideoCodecs = videoMimes.sorted(),
             supportedAudioCodecs = audioMimes.sorted()
         )
