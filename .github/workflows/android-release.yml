@@ -104,10 +104,12 @@ jobs:
               raise SystemExit("Could not parse numeric versionCode/versionName in app/build.gradle.kts")
 
           prev_code = int(code_match.group(1))
-          if prev_code < 3:
-              raise SystemExit(f"Refusing to build from versionCode {prev_code} below production baseline 3")
+          if prev_code < 4:
+              raise SystemExit(f"Refusing to build from versionCode {prev_code} below published production baseline 4")
 
           code = prev_code + 1
+          if code <= 4:
+              raise SystemExit(f"Next production versionCode {code} must be greater than published production versionCode 4")
           major, minor = map(int, name_match.groups()[:2])
           patch = int(name_match.group(3) or 0)
           release_type = os.environ["RELEASE_TYPE"]
@@ -192,7 +194,7 @@ jobs:
           }
           echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
-      - name: Build signed production APK (retry Maven Central rate limits)
+      - name: Build signed production APKs for all four ABIs (retry Maven Central rate limits)
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/vish-player-production-release.jks
           STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
@@ -202,9 +204,9 @@ jobs:
           set -uo pipefail
           LOG_FILE="$RUNNER_TEMP/production-build.log"
           for attempt in 1 2 3; do
-            echo "Production build attempt $attempt of 3"
+            echo "Production 4-ABI build attempt $attempt of 3"
             set +e
-            gradle :app:assembleRelease --no-daemon --no-configuration-cache 2>&1 | tee "$LOG_FILE"
+            gradle :app:exportVishProductionApks --no-daemon --no-configuration-cache 2>&1 | tee "$LOG_FILE"
             status=${PIPESTATUS[0]}
             set -e
             if [ "$status" -eq 0 ]; then
@@ -220,59 +222,116 @@ jobs:
           done
           exit 1
 
-      - name: Verify APK and prepare release metadata
+      - name: Verify all four ABI Production APKs and prepare release metadata
         id: release_meta
         run: |
           set -euo pipefail
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          test -s "$APK_PATH"
           BUILD_TOOLS="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/36.1.0"
           AAPT_BIN="$BUILD_TOOLS/aapt2"
           if [ ! -x "$AAPT_BIN" ]; then
             AAPT_BIN="$BUILD_TOOLS/aapt"
           fi
 
-          BADGING=$("$AAPT_BIN" dump badging "$APK_PATH")
-          APK_PKG=$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          APK_VC=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
-          APK_VN=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
-
           VERSION_NAME="${{ steps.bump_version.outputs.version_name }}"
           VERSION_CODE="${{ steps.bump_version.outputs.version_code }}"
           PREV_CODE="${{ steps.bump_version.outputs.prev_version_code }}"
-
-          if [ "$APK_PKG" != "com.aistudio.vishplayer.kxvmqr" ]; then
-            echo "::error::APK package ID '$APK_PKG' does not match immutable com.aistudio.vishplayer.kxvmqr."
-            exit 1
-          fi
-          if [ "$APK_VC" != "$VERSION_CODE" ] || [ "$APK_VC" -le "$PREV_CODE" ]; then
-            echo "::error::APK versionCode '$APK_VC' must equal '$VERSION_CODE' and exceed '$PREV_CODE'."
-            exit 1
-          fi
-          if [ "$APK_VN" != "$VERSION_NAME" ]; then
-            echo "::error::APK versionName '$APK_VN' does not match '$VERSION_NAME'."
-            exit 1
-          fi
-          if echo "$BADGING" | grep -q "application-debuggable"; then
-            echo "::error::Refusing to publish a debuggable APK as a Production release."
-            exit 1
-          fi
-
-          "$BUILD_TOOLS/apksigner" verify --verbose "$APK_PATH"
-          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK_PATH" > "$RUNNER_TEMP/apk-certificate.txt"
-          APK_FINGERPRINT=$(sed -n 's/.*SHA-256 digest: //p' "$RUNNER_TEMP/apk-certificate.txt" | head -1 | tr -d ":" | tr "[:upper:]" "[:lower:]")
           EXPECTED_APK_FINGERPRINT="788c78470b9c736e61bc644f834abc0b5d1a24a45078f5375ec368bb33696c9a"
-          if [ "$APK_FINGERPRINT" != "$EXPECTED_APK_FINGERPRINT" ]; then
-            echo "::error::The APK was signed with an unexpected certificate."
+
+          if [ "$VERSION_CODE" -le 4 ] || [ "$VERSION_CODE" -le "$PREV_CODE" ]; then
+            echo "::error::Production versionCode '$VERSION_CODE' must exceed both previous '$PREV_CODE' and published baseline 4."
             exit 1
           fi
-          cp "$APK_PATH" VISH-PLAYER-production.apk
-          SHA256=$(sha256sum VISH-PLAYER-production.apk | awk '{print $1}')
+
+          # Ensure no universal APK replaced the four architecture-specific APKs.
+          if [ -f "app/build/outputs/apk/release/app-universal-release.apk" ]; then
+            echo "::error::Unexpected universal release APK generated; only the 4 ABI-specific Production APKs are permitted."
+            exit 1
+          fi
+
+          for ABI in arm64-v8a armeabi-v7a x86 x86_64; do
+            APK_PATH="app/build/outputs/vish-production/VISH-PLAYER-${ABI}-production.apk"
+            RAW_APK_PATH="app/build/outputs/apk/release/app-${ABI}-release.apk"
+            test -s "$RAW_APK_PATH"
+            test -s "$APK_PATH"
+
+            BADGING=$("$AAPT_BIN" dump badging "$APK_PATH")
+            APK_PKG=$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+            APK_VC=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+            APK_VN=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+
+            if [ "$APK_PKG" != "com.aistudio.vishplayer.kxvmqr" ]; then
+              echo "::error::APK ($ABI) package ID '$APK_PKG' does not match immutable com.aistudio.vishplayer.kxvmqr."
+              exit 1
+            fi
+            if [ "$APK_VC" != "$VERSION_CODE" ] || [ "$APK_VC" -le "$PREV_CODE" ] || [ "$APK_VC" -le 4 ]; then
+              echo "::error::APK ($ABI) versionCode '$APK_VC' must equal '$VERSION_CODE' and exceed '$PREV_CODE' and 4."
+              exit 1
+            fi
+            if [ "$APK_VN" != "$VERSION_NAME" ]; then
+              echo "::error::APK ($ABI) versionName '$APK_VN' does not match '$VERSION_NAME'."
+              exit 1
+            fi
+            if echo "$BADGING" | grep -q "application-debuggable"; then
+              echo "::error::Refusing to publish debuggable APK ($ABI) as a Production release."
+              exit 1
+            fi
+
+            python3 - "$APK_PATH" "$ABI" "$BADGING" <<'PY'
+          import re, sys, zipfile
+
+          apk_path, expected_abi, badging = sys.argv[1], sys.argv[2], sys.argv[3]
+          required = {
+              f"lib/{expected_abi}/libvlc.so",
+              f"lib/{expected_abi}/libvlcjni.so",
+              f"lib/{expected_abi}/libc++_shared.so",
+              f"lib/{expected_abi}/libdatastore_shared_counter.so",
+              f"lib/{expected_abi}/libandroidx.graphics.path.so",
+          }
+          with zipfile.ZipFile(apk_path, "r") as zf:
+              infos = {info.filename: info.file_size for info in zf.infolist()}
+
+          names = set(infos.keys())
+          missing = sorted(r for r in required if r not in names or infos[r] == 0)
+          if missing:
+              raise SystemExit(f"{apk_path}: missing or empty required native libraries: {missing}")
+
+          lib_entries = sorted(n for n in names if n.startswith("lib/") and not n.endswith("/"))
+          unexpected = [n for n in lib_entries if not n.startswith(f"lib/{expected_abi}/")]
+          if unexpected:
+              raise SystemExit(f"{apk_path}: found native libraries for unrelated ABI(s): {unexpected}")
+
+          if "classes.dex" not in names or "resources.arsc" not in names:
+              raise SystemExit(f"{apk_path}: missing classes.dex or resources.arsc")
+
+          native_code_match = re.search(r"^native-code:\s*(.+)$", badging, re.MULTILINE)
+          if not native_code_match:
+              raise SystemExit(f"{apk_path}: missing native-code entry in aapt2 badging")
+          declared_abis = re.findall(r"'([^']+)'", native_code_match.group(1))
+          if declared_abis != [expected_abi]:
+              raise SystemExit(f"{apk_path}: expected native-code ['{expected_abi}'], found {declared_abis}")
+
+          print(f"Verified {apk_path}: ABI={expected_abi}, native_libs={len(lib_entries)}")
+          PY
+
+            "$BUILD_TOOLS/apksigner" verify --verbose "$APK_PATH"
+            "$BUILD_TOOLS/apksigner" verify --print-certs "$APK_PATH" > "$RUNNER_TEMP/apk-certificate-${ABI}.txt"
+            APK_FINGERPRINT=$(sed -n 's/.*SHA-256 digest: //p' "$RUNNER_TEMP/apk-certificate-${ABI}.txt" | head -1 | tr -d ":" | tr "[:upper:]" "[:lower:]")
+            if [ "$APK_FINGERPRINT" != "$EXPECTED_APK_FINGERPRINT" ]; then
+              echo "::error::APK ($ABI) was signed with an unexpected certificate ($APK_FINGERPRINT)."
+              exit 1
+            fi
+
+            DEST_APK="VISH-PLAYER-${ABI}-production.apk"
+            cp "$APK_PATH" "$DEST_APK"
+            SHA256=$(sha256sum "$DEST_APK" | awk '{print $1}')
+            KEY=$(echo "$ABI" | tr '-' '_')
+            echo "sha256_${KEY}=${SHA256}" >> "$GITHUB_OUTPUT"
+          done
+
           TAG="v${VERSION_NAME}-build.${GITHUB_RUN_NUMBER}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
-          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
 
       - name: Securely clean up temporary signing files
         if: always()
@@ -280,7 +339,10 @@ jobs:
           for file_path in \
             "$RUNNER_TEMP/vish-player-production-release.jks" \
             "$RUNNER_TEMP/keystore-check.txt" \
-            "$RUNNER_TEMP/apk-certificate.txt" \
+            "$RUNNER_TEMP/apk-certificate-arm64-v8a.txt" \
+            "$RUNNER_TEMP/apk-certificate-armeabi-v7a.txt" \
+            "$RUNNER_TEMP/apk-certificate-x86.txt" \
+            "$RUNNER_TEMP/apk-certificate-x86_64.txt" \
             "$RUNNER_TEMP/vish-key-password-check.csr"; do
             if [ -f "$file_path" ]; then
               shred -u "$file_path" 2>/dev/null || rm -f "$file_path"
@@ -288,7 +350,7 @@ jobs:
           done
           rm -f app/my-upload-key.jks my-upload-key.jks
 
-      - name: Commit version only after APK build and signature verification
+      - name: Commit version only after all four APKs build and verify
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -297,11 +359,35 @@ jobs:
           git commit -m "chore(release): bump app version"
           git push origin HEAD:main
 
-      - name: Upload production APK artifact
+      - name: Upload production APK artifact (arm64-v8a)
         uses: actions/upload-artifact@v4
         with:
-          name: VISH-PLAYER-production-${{ steps.release_meta.outputs.tag }}
-          path: VISH-PLAYER-production.apk
+          name: VISH-PLAYER-arm64-v8a-production-${{ steps.release_meta.outputs.tag }}
+          path: VISH-PLAYER-arm64-v8a-production.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload production APK artifact (armeabi-v7a)
+        uses: actions/upload-artifact@v4
+        with:
+          name: VISH-PLAYER-armeabi-v7a-production-${{ steps.release_meta.outputs.tag }}
+          path: VISH-PLAYER-armeabi-v7a-production.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload production APK artifact (x86)
+        uses: actions/upload-artifact@v4
+        with:
+          name: VISH-PLAYER-x86-production-${{ steps.release_meta.outputs.tag }}
+          path: VISH-PLAYER-x86-production.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload production APK artifact (x86_64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: VISH-PLAYER-x86_64-production-${{ steps.release_meta.outputs.tag }}
+          path: VISH-PLAYER-x86_64-production.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -315,14 +401,26 @@ jobs:
           prerelease: false
           generate_release_notes: true
           body: |
-            Production-signed VISH Player APK.
+            Production-signed VISH Player architecture-specific APKs.
 
-            - Application ID: com.aistudio.vishplayer.kxvmqr
-            - Version: ${{ steps.release_meta.outputs.version_name }}
-            - Version code: ${{ steps.release_meta.outputs.version_code }}
-            - SHA-256: ${{ steps.release_meta.outputs.sha256 }}
+            - Application ID: `com.aistudio.vishplayer.kxvmqr`
+            - Version: `${{ steps.release_meta.outputs.version_name }}`
+            - Version code: `${{ steps.release_meta.outputs.version_code }}`
 
-            Install this APK only if you understand that it uses the permanent VISH Player production signing certificate.
-          files: VISH-PLAYER-production.apk
+            ### Architecture-Specific APKs & SHA-256 Checksums
+
+            | APK File | Supported ABI | SHA-256 Checksum |
+            | --- | --- | --- |
+            | `VISH-PLAYER-arm64-v8a-production.apk` | `arm64-v8a` (64-bit ARM — most modern Android phones/tablets) | `${{ steps.release_meta.outputs.sha256_arm64_v8a }}` |
+            | `VISH-PLAYER-armeabi-v7a-production.apk` | `armeabi-v7a` (32-bit ARM — older Android devices) | `${{ steps.release_meta.outputs.sha256_armeabi_v7a }}` |
+            | `VISH-PLAYER-x86-production.apk` | `x86` (32-bit x86 emulators/devices) | `${{ steps.release_meta.outputs.sha256_x86 }}` |
+            | `VISH-PLAYER-x86_64-production.apk` | `x86_64` (64-bit x86 emulators/ChromeOS/tablets) | `${{ steps.release_meta.outputs.sha256_x86_64 }}` |
+
+            Install the APK matching your device ABI. All four APKs share the permanent VISH Player production signing certificate and package identity for seamless updates.
+          files: |
+            VISH-PLAYER-arm64-v8a-production.apk
+            VISH-PLAYER-armeabi-v7a-production.apk
+            VISH-PLAYER-x86-production.apk
+            VISH-PLAYER-x86_64-production.apk
           fail_on_unmatched_files: true
           make_latest: true

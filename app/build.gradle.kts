@@ -92,6 +92,14 @@ android {
   androidResources {
     localeFilters += listOf("en")
   }
+  splits {
+    abi {
+      isEnable = true
+      reset()
+      include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+      isUniversalApk = false
+    }
+  }
   packaging {
     resources {
       excludes += listOf(
@@ -210,18 +218,112 @@ dependencies {
   // "ksp"(libs.moshi.kotlin.codegen)
 }
 
-val vishApkOutputDir = rootProject.layout.projectDirectory.dir("src").asFile
+val vishSupportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+val vishDebugExportDir = rootProject.layout.projectDirectory.dir("src")
+val vishProductionStageDir = layout.buildDirectory.dir("outputs/vish-production")
 
 tasks.register<Copy>("exportVishDebugApk") {
   dependsOn("assembleDebug")
-  val outDir = vishApkOutputDir
-  doFirst {
-    outDir.mkdirs()
-    outDir.listFiles()?.filter { it.isFile && it.extension.equals("apk", ignoreCase = true) }?.forEach {
-      it.delete()
+  val abis = vishSupportedAbis
+  val debugApkDir = layout.buildDirectory.dir("outputs/apk/debug")
+  val targetDir = vishDebugExportDir
+
+  from(debugApkDir) {
+    abis.forEach { abi ->
+      include("app-$abi-debug.apk")
     }
   }
-  from(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
-  into(outDir)
-  rename { "VISH-PLAYER-debug.apk" }
+  into(targetDir)
+  rename { fileName ->
+    val matchedAbi = abis.firstOrNull { fileName == "app-$it-debug.apk" }
+    if (matchedAbi != null) "VISH-PLAYER-$matchedAbi-debug.apk" else fileName
+  }
+
+  doFirst {
+    val srcDir = debugApkDir.get().asFile
+    val missingBuilt = abis.filter { abi ->
+      val apk = File(srcDir, "app-$abi-debug.apk")
+      !apk.isFile || apk.length() == 0L
+    }
+    if (missingBuilt.isNotEmpty()) {
+      throw GradleException(
+        "Missing or empty ABI Debug APK(s) in ${srcDir.absolutePath}: ${missingBuilt.joinToString(", ")}"
+      )
+    }
+    val outDir = targetDir.asFile
+    outDir.mkdirs()
+    // Remove only obsolete universal Debug APK and prior ABI Debug APKs; never delete unrelated files or Production APKs.
+    val staleDebugApks = listOf("VISH-PLAYER-debug.apk") + abis.map { "VISH-PLAYER-$it-debug.apk" }
+    staleDebugApks.forEach { name ->
+      val existing = File(outDir, name)
+      if (existing.isFile) {
+        existing.delete()
+      }
+    }
+  }
+
+  doLast {
+    val outDir = targetDir.asFile
+    val missingExported = abis.filter { abi ->
+      val apk = File(outDir, "VISH-PLAYER-$abi-debug.apk")
+      !apk.isFile || apk.length() == 0L
+    }
+    if (missingExported.isNotEmpty()) {
+      throw GradleException(
+        "Expected all 4 ABI Debug APKs in ${outDir.absolutePath}; missing: ${missingExported.joinToString(", ")}"
+      )
+    }
+  }
+}
+
+tasks.register<Copy>("exportVishProductionApks") {
+  dependsOn("assembleRelease")
+  val abis = vishSupportedAbis
+  val releaseApkDir = layout.buildDirectory.dir("outputs/apk/release")
+  val targetDir = vishProductionStageDir
+
+  from(releaseApkDir) {
+    abis.forEach { abi ->
+      include("app-$abi-release.apk")
+    }
+  }
+  into(targetDir)
+  rename { fileName ->
+    val matchedAbi = abis.firstOrNull { fileName == "app-$it-release.apk" }
+    if (matchedAbi != null) "VISH-PLAYER-$matchedAbi-production.apk" else fileName
+  }
+
+  doFirst {
+    val srcDir = releaseApkDir.get().asFile
+    val missingBuilt = abis.filter { abi ->
+      val apk = File(srcDir, "app-$abi-release.apk")
+      !apk.isFile || apk.length() == 0L
+    }
+    if (missingBuilt.isNotEmpty()) {
+      throw GradleException(
+        "Missing or empty ABI Production APK(s) in ${srcDir.absolutePath}: ${missingBuilt.joinToString(", ")}"
+      )
+    }
+    val outDir = targetDir.get().asFile
+    outDir.mkdirs()
+    abis.forEach { abi ->
+      val existing = File(outDir, "VISH-PLAYER-$abi-production.apk")
+      if (existing.isFile) {
+        existing.delete()
+      }
+    }
+  }
+
+  doLast {
+    val outDir = targetDir.get().asFile
+    val missingExported = abis.filter { abi ->
+      val apk = File(outDir, "VISH-PLAYER-$abi-production.apk")
+      !apk.isFile || apk.length() == 0L
+    }
+    if (missingExported.isNotEmpty()) {
+      throw GradleException(
+        "Expected all 4 ABI Production APKs in ${outDir.absolutePath}; missing: ${missingExported.joinToString(", ")}"
+      )
+    }
+  }
 }

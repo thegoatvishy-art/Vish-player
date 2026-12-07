@@ -20,11 +20,11 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -55,13 +55,80 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Build VISH Player Debug APK
+      - name: Build VISH Player Debug APKs (4 ABIs)
         run: gradle :app:exportVishDebugApk --no-daemon
 
-      - name: Upload Debug APK artifact
+      - name: Verify all four ABI Debug APKs
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/36.1.0"
+          AAPT_BIN="$BUILD_TOOLS/aapt2"
+          if [ ! -x "$AAPT_BIN" ]; then
+            AAPT_BIN="$BUILD_TOOLS/aapt"
+          fi
+          for ABI in arm64-v8a armeabi-v7a x86 x86_64; do
+            APK_PATH="src/VISH-PLAYER-${ABI}-debug.apk"
+            test -s "$APK_PATH"
+            BADGING=$("$AAPT_BIN" dump badging "$APK_PATH")
+            APK_PKG=$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+            if [ "$APK_PKG" != "com.aistudio.vishplayer.kxvmqr" ]; then
+              echo "::error::Debug APK ($ABI) package ID '$APK_PKG' does not match com.aistudio.vishplayer.kxvmqr."
+              exit 1
+            fi
+            python3 - "$APK_PATH" "$ABI" <<'PY'
+          import sys, zipfile
+          apk_path, expected_abi = sys.argv[1], sys.argv[2]
+          required = {
+              f"lib/{expected_abi}/libvlc.so",
+              f"lib/{expected_abi}/libvlcjni.so",
+              f"lib/{expected_abi}/libc++_shared.so",
+              f"lib/{expected_abi}/libdatastore_shared_counter.so",
+              f"lib/{expected_abi}/libandroidx.graphics.path.so",
+          }
+          with zipfile.ZipFile(apk_path, "r") as zf:
+              names = set(zf.namelist())
+          lib_entries = sorted(n for n in names if n.startswith("lib/") and not n.endswith("/"))
+          unexpected = [n for n in lib_entries if not n.startswith(f"lib/{expected_abi}/")]
+          missing = sorted(required - names)
+          if missing:
+              raise SystemExit(f"{apk_path}: missing required native libraries: {missing}")
+          if unexpected:
+              raise SystemExit(f"{apk_path}: unexpected native libraries from other ABIs: {unexpected}")
+          if "classes.dex" not in names or "resources.arsc" not in names:
+              raise SystemExit(f"{apk_path}: missing required bytecode/resources")
+          print(f"Verified {apk_path}: {len(lib_entries)} native libs strictly in lib/{expected_abi}/")
+          PY
+            "$BUILD_TOOLS/apksigner" verify "$APK_PATH"
+          done
+
+      - name: Upload Debug APK artifact (arm64-v8a)
         uses: actions/upload-artifact@v4
         with:
-          name: VISH-PLAYER-debug-${{ github.run_number }}
-          path: src/VISH-PLAYER-debug.apk
+          name: VISH-PLAYER-arm64-v8a-debug-${{ github.run_number }}
+          path: src/VISH-PLAYER-arm64-v8a-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Debug APK artifact (armeabi-v7a)
+        uses: actions/upload-artifact@v4
+        with:
+          name: VISH-PLAYER-armeabi-v7a-debug-${{ github.run_number }}
+          path: src/VISH-PLAYER-armeabi-v7a-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Debug APK artifact (x86)
+        uses: actions/upload-artifact@v4
+        with:
+          name: VISH-PLAYER-x86-debug-${{ github.run_number }}
+          path: src/VISH-PLAYER-x86-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Debug APK artifact (x86_64)
+        uses: actions/upload-artifact@v4
+        with:
+          name: VISH-PLAYER-x86_64-debug-${{ github.run_number }}
+          path: src/VISH-PLAYER-x86_64-debug.apk
           if-no-files-found: error
           retention-days: 30
