@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -67,6 +68,7 @@ import com.example.data.model.AspectRatioMode
 import com.example.data.model.AudioDecoderMode
 import com.example.data.model.DecoderCapabilities
 import com.example.data.model.DoubleTapCenterAction
+import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.NetworkBufferProfile
 import com.example.data.model.PlayerShortcutDefaults
 import com.example.data.model.PlayerShortcutId
@@ -79,6 +81,8 @@ import com.example.data.model.VideoDecoderMode
 import com.example.ui.components.ExpressiveIconBadge
 import com.example.ui.components.ExpressiveSectionHeader
 import com.example.ui.components.MetadataChip
+import com.example.ui.components.VishGlassSurface
+import com.example.ui.components.vishAdaptiveSliderColors
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryUiState
 import com.example.ui.library.LibraryViewModel
@@ -153,13 +157,14 @@ fun SettingsDetailScreen(
                         when (category) {
                             SettingsCategory.APPEARANCE -> AppearanceDetailSection(prefs, viewModel)
                             SettingsCategory.PLAYER -> PlayerDetailSection(prefs, viewModel)
+                            SettingsCategory.PLAYER_LAYOUT -> PlayerLayoutDetailSection(prefs, viewModel)
                             SettingsCategory.CODECS -> CodecsDetailSection(prefs, caps, viewModel)
                             SettingsCategory.AUDIO -> AudioDetailSection(prefs, caps, viewModel)
                             SettingsCategory.SUBTITLES -> SubtitlesDetailSection(prefs, viewModel)
                             SettingsCategory.GESTURES -> GesturesDetailSection(prefs, viewModel)
                             SettingsCategory.LIBRARY -> LibraryDetailSection(uiState, prefs, viewModel)
                             SettingsCategory.MUSIC_PLAYER -> MusicPlayerDetailSection(prefs, viewModel)
-                            SettingsCategory.DOCK -> DockDetailSection(prefs, viewModel)
+                            SettingsCategory.DOCK -> DockCustomizationSection(prefs, viewModel)
                             SettingsCategory.ABOUT -> AboutDetailSection(
                                 caps = caps,
                                 onOpenUpdates = onOpenUpdates,
@@ -180,6 +185,33 @@ private fun AppearanceDetailSection(
     prefs: PlayerPreferences,
     viewModel: LibraryViewModel
 ) {
+    DetailGroupCard {
+        Text(
+            text = "Global Appearance",
+            style = MaterialTheme.typography.titleSmall
+        )
+        Text(
+            text = "Switch all docks, media players, sliders, navigation bars, and overlays between Material 3 and translucent Glass.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("appearance_global_mode_group")
+        ) {
+            GlobalAppearanceMode.entries.forEach { mode ->
+                GlobalAppearanceModeCard(
+                    mode = mode,
+                    isSelected = prefs.globalAppearanceMode == mode,
+                    onClick = { viewModel.setGlobalAppearanceMode(mode) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+
     DetailGroupCard {
         Text(
             text = stringResource(R.string.settings_theme_mode),
@@ -213,8 +245,15 @@ private fun AppearanceDetailSection(
                 }
             }
         }
+    }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    AppIconSelectionCard(
+        selectedIcon = prefs.launcherIcon,
+        onSelectIcon = { viewModel.setLauncherIcon(it) },
+        reducedMotion = prefs.reducedMotion
+    )
+
+    DetailGroupCard {
 
         DetailSwitchRow(
             title = stringResource(R.string.settings_dynamic_color),
@@ -361,6 +400,53 @@ private fun PlayerDetailSection(
     }
 
     ExpressiveSectionHeader("Bottom-Left Player Shortcuts")
+    PlayerShortcutsCard(prefs = prefs, viewModel = viewModel)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlayerLayoutDetailSection(
+    prefs: PlayerPreferences,
+    viewModel: LibraryViewModel
+) {
+    DetailGroupCard {
+        Text("Default Screen Orientation", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScreenOrientationMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = prefs.defaultOrientationMode == mode,
+                    onClick = { viewModel.setDefaultOrientation(mode) },
+                    label = { Text(mode.label) }
+                )
+            }
+        }
+
+        Text("Default Aspect Ratio", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AspectRatioMode.entries.forEach { ratio ->
+                FilterChip(
+                    selected = prefs.defaultAspectRatio == ratio,
+                    onClick = { viewModel.setDefaultAspectRatio(ratio) },
+                    label = { Text(ratio.label) }
+                )
+            }
+        }
+    }
+
+    PlayerControlsCustomizationBlock(
+        prefs = prefs,
+        viewModel = viewModel
+    )
+
+    ExpressiveSectionHeader("Bottom-Left Player Shortcuts")
+    PlayerShortcutsCard(prefs = prefs, viewModel = viewModel)
+}
+
+@Composable
+private fun PlayerShortcutsCard(
+    prefs: PlayerPreferences,
+    viewModel: LibraryViewModel
+) {
     DetailGroupCard {
         Text(
             text = "Choose which quick shortcuts appear on the bottom-left bar in the video player and reorder them.",
@@ -851,22 +937,22 @@ private fun AboutDetailSection(
     }
 
     AboutActionCard(
-        title = stringResource(R.string.updates_title),
-        subtitle = "Inspect device codec support and open-source engine credits",
-        icon = VishIcons.Update,
-        onClick = onOpenUpdates
-    )
-    AboutActionCard(
-        title = stringResource(R.string.creator_profile_title),
-        subtitle = "vishay • Instagram & GitHub",
-        icon = VishIcons.Person,
-        onClick = onOpenCreatorProfile
-    )
-    AboutActionCard(
         title = stringResource(R.string.coffee_title),
         subtitle = "Support ongoing VISH PLAYER development",
         icon = VishIcons.Coffee,
         onClick = onOpenBuyMeACoffee
+    )
+    AboutActionCard(
+        title = stringResource(R.string.settings_check_for_update_title),
+        subtitle = "Check GitHub Releases & inspect device codec support",
+        icon = VishIcons.Update,
+        onClick = onOpenUpdates
+    )
+    AboutActionCard(
+        title = stringResource(R.string.settings_connect_title),
+        subtitle = "VISHY • Creator Profile, Instagram & GitHub",
+        icon = VishIcons.Person,
+        onClick = onOpenCreatorProfile
     )
 }
 
@@ -1124,7 +1210,8 @@ internal fun DetailSliderRow(
     valueLabel: String,
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
+    onValueChange: (Float) -> Unit,
+    sliderTestTag: String? = null
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
@@ -1147,11 +1234,147 @@ internal fun DetailSliderRow(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),
             onValueChange = onValueChange,
             valueRange = valueRange,
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
-            )
+            colors = vishAdaptiveSliderColors(),
+            modifier = if (sliderTestTag != null) Modifier.testTag(sliderTestTag) else Modifier
         )
+    }
+}
+
+@Composable
+private fun GlobalAppearanceModeCard(
+    mode: GlobalAppearanceMode,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isGlassCard = mode == GlobalAppearanceMode.GLASS
+    val cardShape = RoundedCornerShape(18.dp)
+    val accent = MaterialTheme.colorScheme.primary
+    val containerColor = if (isSelected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val border = if (isSelected) {
+        BorderStroke(1.6.dp, accent)
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    }
+
+    Surface(
+        color = containerColor,
+        shape = cardShape,
+        border = border,
+        onClick = onClick,
+        modifier = modifier
+            .semantics {
+                role = Role.RadioButton
+                selected = isSelected
+            }
+            .testTag("global_appearance_${mode.name.lowercase()}")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp)
+        ) {
+            // Mini surface preview badge clearly contrasting Material 3 tonal vs Layered Glass
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (isGlassCard) {
+                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(
+                                    accent.copy(alpha = 0.28f),
+                                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f),
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                )
+                            )
+                        } else {
+                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                )
+                            )
+                        }
+                    )
+            ) {
+                VishGlassSurface(
+                    shape = RoundedCornerShape(10.dp),
+                    m3BaseColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    m3BorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    glassTintColor = accent,
+                    forceGlass = isGlassCard,
+                    glassOpacity = 0.86f,
+                    glassBlurDp = 12f,
+                    modifier = Modifier
+                        .fillMaxWidth(0.76f)
+                        .height(24.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(width = 28.dp, height = 4.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f))
+                        )
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = mode.label,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = mode.subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.84f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }

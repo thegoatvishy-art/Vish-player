@@ -43,6 +43,8 @@
     <string name="music_queue">Up Next</string>
     <string name="music_up_next">Up Next</string>
     <string name="music_background_play">Background Playback</string>
+    <string name="music_playback_speed">Playback Speed</string>
+    <string name="music_playback_speed_reset">Reset 1x</string>
 
     <!-- Online Streams -->
     <string name="streams_section_title">Play Network Stream</string>
@@ -114,6 +116,9 @@
     <string name="player_customize_shortcuts">Customize Shortcuts</string>
     <string name="player_hold_speed">Hold Speed</string>
     <string name="player_lock">Lock Controls</string>
+    <string name="player_orientation">Orientation</string>
+    <string name="player_remove_background_pill_title">Remove Background Pill</string>
+    <string name="player_remove_background_pill_desc">Hide the shared background container behind the video player controls while keeping individual buttons unchanged.</string>
     <string name="player_unlock">Unlock</string>
     <string name="player_controls_locked_hint">Screen Locked</string>
     <string name="player_rotate">Orientation</string>
@@ -154,6 +159,8 @@
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
+    <string name="settings_search_hint">Search settings…</string>
+    <string name="settings_search_empty">No matching settings found</string>
     <string name="settings_hold_tip">Touch and hold any setting to learn what it does</string>
     <string name="settings_appearance_section">Appearance</string>
     <string name="settings_theme_mode">App Theme</string>
@@ -161,6 +168,9 @@
     <string name="settings_theme_dark_desc">Tonal dark surfaces</string>
     <string name="settings_theme_system_desc">Follow device setting</string>
     <string name="settings_theme_amoled_desc">True #000000 black OLED</string>
+    <string name="settings_app_icon_title">App Icon</string>
+    <string name="settings_app_icon_subtitle">Choose your home screen launcher emblem</string>
+    <string name="settings_app_icon_note">Updates your home screen icon immediately. Some Android launchers take a few seconds to refresh.</string>
     <string name="settings_dynamic_color">Material You Dynamic Color</string>
     <string name="settings_dynamic_color_desc">Adapt accent &amp; dock colors to your wallpaper</string>
     <string name="settings_reduced_motion">Reduced Motion</string>
@@ -174,6 +184,8 @@
     <string name="settings_library_section">Library Folders</string>
     <string name="settings_clear_history">Clear Playback History</string>
     <string name="settings_about_section">About</string>
+    <string name="settings_check_for_update_title">Check for Update</string>
+    <string name="settings_connect_title">Connect</string>
     <string name="settings_engine_info">Engine: AndroidX Media3 ExoPlayer (Hardware GPU)</string>
     <string name="settings_created_by_label">Created by</string>
     <string name="settings_created_by_author">Vikas Meena</string>
@@ -181,12 +193,15 @@
     <!-- Updates, Creator Profile & Buy Me a Coffee -->
     <string name="updates_title">Updates &amp; Diagnostics</string>
     <string name="creator_profile_title">Creator Profile</string>
-    <string name="creator_display_name">vishay</string>
+    <string name="creator_display_name">VISHY</string>
+    <string name="creator_avatar_desc">Creator profile avatar</string>
     <string name="creator_bio">Designer &amp; developer of VISH PLAYER — crafting an expressive local video and music experience on Android.</string>
     <string name="coffee_title">Buy Me a Coffee</string>
     <string name="coffee_headline">Support VISH PLAYER</string>
     <string name="coffee_body">VISH PLAYER is built with care, zero ads, and no tracking. If it improves your daily video and music playback, you can support ongoing development and maintenance.</string>
     <string name="coffee_cta">Open Buy Me a Coffee</string>
+    <string name="coffee_unavailable_title">Donation link unavailable</string>
+    <string name="coffee_unavailable_body">No active support URL is configured for this build right now.</string>
 
     <!-- Music & Lyrics -->
     <string name="music_tab_favorites">Favorites</string>
@@ -214,6 +229,28 @@
     <string name="lyrics_unavailable_sub">No embedded, local, or online lyrics matched this track.</string>
     <string name="lyrics_sync_section">Lyrics Synchronisation</string>
     <string name="lyrics_reset_offset">Reset Offset</string>
+    <string name="lyrics_settings_button">Lyrics Settings</string>
+    <string name="lyrics_settings_sheet_title">Lyrics Display &amp; Translation</string>
+    <string name="lyrics_settings_sheet_subtitle">Customize translation display, language matching, and reading typography.</string>
+    <string name="lyrics_translation_mode_section">Translation Mode</string>
+    <string name="lyrics_translation_language_section">Translation Language</string>
+    <string name="lyrics_font_section">Lyrics Font</string>
+    <string name="lyrics_preview_section">Live Preview</string>
+    <string name="lyrics_language_sheet_title">Translation Language</string>
+    <string name="lyrics_language_search_hint">Search language or code</string>
+    <string name="lyrics_language_empty_search">No matching language found</string>
+    <string name="lyrics_translation_unavailable_banner">%1$s translation unavailable for this track</string>
+    <string name="lyrics_translation_none_available_banner">No translation available for this track</string>
+    <string name="lyrics_language_available_badge">Available</string>
+    <string name="lyrics_language_not_in_track_badge">Not in track</string>
+    <string name="lyrics_translating_banner">Translating to %1$s…</string>
+    <string name="lyrics_translation_rate_limited">Translation rate limit reached. Tap to retry.</string>
+    <string name="lyrics_translation_network_error">Network error translating to %1$s. Tap to retry.</string>
+    <string name="lyrics_translation_status_translating">Translating…</string>
+    <string name="lyrics_translation_status_translated">Translated</string>
+    <string name="lyrics_translation_status_in_track">In track</string>
+    <string name="lyrics_translation_status_auto">Auto-translate</string>
+    <string name="lyrics_translation_retry">Retry</string>
 
     <!-- In-App Updates -->
     <string name="update_section_title">App Updates</string>
@@ -236,4 +273,35 @@
     <string name="update_status_error">Unable to check for updates</string>
     <string name="update_unknown_sources_hint">Allow \"Install unknown apps\" for Vish Player in Android Settings, then return to complete installation.</string>
     <string name="update_open_github_releases">View GitHub Releases</string>
+
+    <!-- Phase 4: Contextual Multi-Selection & Folder/File Management -->
+    <string name="selection_cancel_desc">Cancel selection</string>
+    <string name="selection_properties_desc">Properties</string>
+    <string name="selection_share_desc">Share</string>
+    <string name="selection_rename_desc">Rename</string>
+    <string name="selection_rename_folder_desc">Rename folder</string>
+    <string name="selection_delete_desc">Delete</string>
+    <string name="selection_delete_folder_desc">Delete folder</string>
+    <string name="selection_select_all_desc">Select all</string>
+    <string name="selection_rename_single_folder_only">Select a single folder to rename.</string>
+    <string name="selection_rename_single_video_only">Select a single video to rename.</string>
+    <string name="folder_properties_title">Folder Properties</string>
+    <string name="multi_video_properties_title">Selection Properties</string>
+    <string name="rename_folder_title">Rename Folder</string>
+    <string name="share_folder_title">Share Folder</string>
+    <string name="share_folder_note">Android cannot share raw folder paths directly. Share the videos inside or export a folder summary.</string>
+    <string name="share_folder_videos_action">Share Videos Inside</string>
+    <string name="share_folder_summary_action">Share Folder Summary</string>
+    <string name="share_no_handler">No app available on this device to handle sharing.</string>
+
+    <!-- Phase 1: Dock Appearance Sync & Music Multi-Selection -->
+    <string name="dock_style_follow_global">Follow App Appearance</string>
+    <string name="dock_style_following_format">Synced with App Appearance (%1$s)</string>
+    <string name="dock_style_override_format">Custom Override (%1$s)</string>
+    <string name="selection_rename_song_desc">Rename song</string>
+    <string name="selection_delete_song_desc">Delete selected songs</string>
+    <string name="selection_rename_single_song_only">Select a single song to rename.</string>
+    <string name="audio_properties_title">Song Properties</string>
+    <string name="multi_audio_properties_title">Selected Songs Properties</string>
+    <string name="rename_audio_title">Rename Song</string>
 </resources>

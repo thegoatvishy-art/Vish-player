@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Architectural Material circular disc inside 66dp safe zone (radius 30dp) -->
+    <path android:pathData="M54,24 A30,30 0 1,1 53.99,24 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="24"
+                android:startY="24"
+                android:endX="84"
+                android:endY="84"
+                android:type="linear">
+                <item android:color="#2B428F" android:offset="0.0" />
+                <item android:color="#19285E" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft elevation ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#3A9DBBFF"
+        android:strokeWidth="1.1"
+        android:pathData="M54,24.8 A29.2,29.2 0 1,1 53.99,24.8 Z" />
+
+    <!-- Primary crisp folded V-Play body -->
+    <path android:pathData="M37,48.5 L37,68.8 C37,72.9 41.4,75.2 44.9,73.2 L72.4,57.4 C76.0,55.3 76.0,51.5 72.4,49.4 L44.9,33.6 C41.4,31.6 37,33.9 37,38.0 L37,42.5 L46.2,56.0 L53.4,44.4 L55.8,45.9 L46.2,61.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="37"
+                android:startY="32"
+                android:endX="75"
+                android:endY="74"
+                android:type="linear">
+                <item android:color="#FFFFFF" android:offset="0.0" />
+                <item android:color="#DCE7FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Warm coral-amber expressive Material accent chevron along the V fold -->
+    <path android:pathData="M37,38.0 C37,34.4 40.6,32.2 43.9,33.5 L53.4,44.4 L46.2,56.0 L37,42.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="37"
+                android:startY="33"
+                android:endX="53"
+                android:endY="56"
+                android:type="linear">
+                <item android:color="#FFC178" android:offset="0.0" />
+                <item android:color="#FF8964" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

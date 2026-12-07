@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Deep midnight sapphire & amethyst backdrop -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="10"
+                android:startY="6"
+                android:endX="98"
+                android:endY="102"
+                android:type="linear">
+                <item android:color="#0C0C26" android:offset="0.0" />
+                <item android:color="#1E1B59" android:offset="0.50" />
+                <item android:color="#3E257E" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft prism violet-blue ambient glow -->
+    <path android:pathData="M54,14 A40,40 0 1,1 53.99,14 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="58"
+                android:centerY="48"
+                android:gradientRadius="42"
+                android:type="radial">
+                <item android:color="#669E82FF" android:offset="0.0" />
+                <item android:color="#2462B8FF" android:offset="0.60" />
+                <item android:color="#000C0C26" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

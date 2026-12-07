@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Iridescent aurora glass squircle -->
+    <path android:pathData="M28,22 L80,22 C83.3,22 86,24.7 86,28 L86,80 C86,83.3 83.3,86 80,86 L28,86 C24.7,86 22,83.3 22,80 L22,28 C22,24.7 24.7,22 28,22 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="22"
+                android:startY="22"
+                android:endX="86"
+                android:endY="86"
+                android:type="linear">
+                <item android:color="#5CE3C6FF" android:offset="0.0" />
+                <item android:color="#306CE8E0" android:offset="0.52" />
+                <item android:color="#487BFFB5" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Iridescent glass edge highlight -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#99F0E6FF"
+        android:strokeWidth="1.2"
+        android:pathData="M28,22.6 L80,22.6 C83.0,22.6 85.4,25.0 85.4,28 L85.4,80 C85.4,83.0 83.0,85.4 80,85.4 L28,85.4 C25.0,85.4 22.6,83.0 22.6,80 L22.6,28 C22.6,25.0 25.0,22.6 28,22.6 Z" />
+
+    <!-- Prism refraction band -->
+    <path
+        android:fillColor="#38FFFFFF"
+        android:pathData="M24,36 L42,22 L62,22 L24,54 Z" />
+
+    <!-- Aurora prism VISH play mark -->
+    <path android:pathData="M33,47.5 L33,72.5 C33,77.2 38.0,79.8 42.1,77.6 L75.8,58.6 C80.1,56.2 80.1,51.8 75.8,49.4 L42.1,30.4 C38.0,28.2 33,30.8 33,35.5 L33,41.0 L43.8,57.5 L53.0,43.2 L55.8,45.0 L43.8,63.6 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="33"
+                android:startY="30"
+                android:endX="80"
+                android:endY="78"
+                android:type="linear">
+                <item android:color="#FFFFFF" android:offset="0.0" />
+                <item android:color="#D6E8FF" android:offset="0.50" />
+                <item android:color="#9BFFE0" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Specular facet glint -->
+    <path
+        android:fillColor="#55FFFFFF"
+        android:pathData="M53.0,43.2 L75.8,54.0 L55.8,45.0 Z" />
+</vector>

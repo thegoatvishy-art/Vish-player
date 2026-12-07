@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Architectural Material 3 cobalt-indigo backdrop -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="8"
+                android:startY="8"
+                android:endX="100"
+                android:endY="102"
+                android:type="linear">
+                <item android:color="#111A3D" android:offset="0.0" />
+                <item android:color="#1E306E" android:offset="0.55" />
+                <item android:color="#2E4799" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Warm tonal secondary arc -->
+    <path
+        android:fillColor="#1A6E9BFF"
+        android:pathData="M0,74 C30,52 72,56 108,82 L108,108 L0,108 Z" />
+</vector>

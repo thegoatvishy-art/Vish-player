@@ -60,6 +60,7 @@ import com.example.data.model.AspectRatioMode
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomMode
 import com.example.data.model.ZoomState
+import com.example.ui.components.liquidGlassAmbientShadow
 import com.example.util.FormatUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -88,17 +89,43 @@ fun AdvancedZoomPanel(
     onStepVerticalPercent: (Float) -> Unit,
     onResetZoom: () -> Unit,
     onDismiss: () -> Unit,
+    controlsAppearance: com.example.data.model.DockSurfaceAppearance = com.example.data.model.DockSurfaceAppearance.DefaultPlayerControls,
+    reducedMotion: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val normAppearance = controlsAppearance.normalized()
+    val panelCornerDp = (normAppearance.cornerRadiusDp * 0.78f).coerceIn(14f, 28f).dp
+    val panelShape = RoundedCornerShape(panelCornerDp)
+    val panelVisuals = com.example.ui.components.rememberDockResolvedVisuals(
+        appearance = normAppearance,
+        m3BaseColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        m3BorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+        m3ShadowElevation = 8.dp,
+        m3TonalElevation = 0.dp,
+        glassTintColor = MaterialTheme.colorScheme.primary,
+        isOnDarkMediaBackdrop = true
+    )
     Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        color = panelVisuals.surfaceColor,
+        shape = panelShape,
+        border = panelVisuals.borderStroke,
+        shadowElevation = panelVisuals.shadowElevation,
+        tonalElevation = panelVisuals.tonalElevation,
         modifier = modifier
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .widthIn(max = 460.dp)
             .fillMaxWidth()
+            .then(
+                if (panelVisuals.isGlass) {
+                    Modifier.liquidGlassAmbientShadow(
+                        visuals = panelVisuals,
+                        shape = panelShape
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -106,10 +133,19 @@ fun AdvancedZoomPanel(
             )
             .testTag("advanced_zoom_panel")
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (panelVisuals.isGlass) {
+                com.example.ui.components.DockGlassBackdropLayer(
+                    visuals = panelVisuals,
+                    shape = panelShape,
+                    reducedMotion = reducedMotion,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
             // Section 1: Preset Aspect Ratios (compact single horizontal strip)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -256,6 +292,7 @@ fun AdvancedZoomPanel(
                     Text("Done")
                 }
             }
+        }
         }
     }
 }

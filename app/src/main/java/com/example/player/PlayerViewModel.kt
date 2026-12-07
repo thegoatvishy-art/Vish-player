@@ -20,8 +20,6 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
@@ -31,10 +29,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import androidx.media3.extractor.DefaultExtractorsFactory
-import androidx.media3.extractor.mp4.FragmentedMp4Extractor
-import androidx.media3.extractor.mp4.Mp4Extractor
-import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.example.data.local.PlayerPreferences
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.VishDatabase
@@ -71,6 +65,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
+import java.io.EOFException
 import java.io.InputStreamReader
 import kotlin.math.abs
 
@@ -141,13 +136,8 @@ data class PlayerUiState(
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
-    private val db = VishDatabase.getInstance(appContext)
-    private val repository = MediaLibraryRepository(
-        appContext,
-        db.playbackHistoryDao(),
-        db.safFolderDao()
-    )
-    private val prefsRepository = PreferencesRepository(appContext)
+    private val repository = MediaLibraryRepository.getInstance(appContext)
+    private val prefsRepository = PreferencesRepository.getInstance(appContext)
     private val audioSyncProcessor = AudioSyncDelayProcessor()
 
     private val _uiState = MutableStateFlow(PlayerUiState())
@@ -179,14 +169,37 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val reusableTimelineWindow = Timeline.Window()
 
     // Pending seek latch: prevents ticker from flashing stale pre-seek position or 0ms while seeking/buffering
-    private var pendingSeekTargetMs: Long? = null
-    private var pendingSeekDeadlineElapsedMs: Long = 0L
+    private val seekCoordinator = SeekStateCoordinator()
+    private val seekDiagnosticLogger = SeekDiagnosticLogger()
+    private var activeSeekDiagSeq: Long = 0L
+    private var fallbackLocalDurationMs: Long = 0L
+
+    fun getSeekDiagnosticsHistory(): List<SeekAttemptRecord> = seekDiagnosticLogger.history()
+    fun getLatestSeekDiagnostic(): SeekAttemptRecord? = seekDiagnosticLogger.latest()
+
+    // Phase 3 / Fix B compatibility & incomplete-media recovery guards (reset per loaded URI)
+    private val attemptedVideoFallbacks = mutableSetOf<VideoDecoderMode>()
+    private val attemptedAudioFallbacks = mutableSetOf<AudioDecoderMode>()
+    private var recoveredSeekOutOfRangeForUri: Boolean = false
+    private var hasReachedReadyForUri: Boolean = false
+    private var disableMkvCuesSeekForUri: Boolean = false
+    private var disableSubtitleTranscodingForUri: Boolean = false
+    private var disabledFailingAudioForUri: Boolean = false
+    private var lastSafePlaybackPosMs: Long = 0L
+    private var unsupportedAudioNoticeShown: Boolean = false
+    private var localFallbackProbeJob: Job? = null
 
     private var savedAudioLanguageToRestore: String? = null
     private var savedAudioIdToRestore: String? = null
     private var audioRestoredForSession: Boolean = false
     private var speedBeforeLongPress: Float = 1.0f
     private var isInitializedForUri: String? = null
+    private var isPlayerScreenActive: Boolean = false
+
+    val hasActiveBackgroundVideo: Boolean
+        get() = _exoPlayer != null &&
+            _uiState.value.isBackgroundPlayEnabled &&
+            _uiState.value.uri.isNotBlank()
 
     init {
         viewModelScope.launch {
@@ -231,13 +244,34 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             currentPlaylistIdx = 0
         }
 
-        if (isInitializedForUri == uri && _exoPlayer != null) {
+        val existing = _exoPlayer
+        if (isInitializedForUri == uri && existing != null) {
+            val (dur, isSeekable, isLive) = readTimelineMetrics(existing)
+            val currentPos = existing.currentPosition.coerceAtLeast(0L)
+            val bufferedPos = existing.bufferedPosition.coerceAtLeast(0L)
+            val playingNow = existing.isPlaying
+            val bufferingNow = existing.playbackState == Player.STATE_BUFFERING
             _uiState.update {
                 it.copy(
+                    title = title.ifBlank { it.title },
+                    isPlaying = playingNow,
+                    isBuffering = bufferingNow,
+                    currentPositionMs = currentPos,
+                    bufferedPositionMs = bufferedPos,
+                    durationMs = dur,
+                    isSeekable = isSeekable,
+                    isLiveStream = isLive,
+                    playbackSpeed = existing.playbackParameters.speed,
                     playlistIndex = currentPlaylistIdx,
                     playlistSize = playlist.size.coerceAtLeast(1)
                 )
             }
+            if (_uiState.value.isBackgroundPlayEnabled) {
+                VishPlaybackSessionHolder.isBackgroundPlayEnabled = true
+                attachToPlaybackSession(existing)
+            }
+            syncCompanionPlayState(playingNow)
+            startPositionTicker()
             return
         }
         loadVideoEntry(uri = uri, title = title, isOnline = isOnline)
@@ -245,9 +279,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun loadVideoEntry(uri: String, title: String, isOnline: Boolean) {
         loadVideoJob?.cancel()
+        localFallbackProbeJob?.cancel()
         isInitializedForUri = uri
         audioRestoredForSession = false
-        pendingSeekTargetMs = null
+        seekCoordinator.clear()
+        activeSeekDiagSeq = 0L
+        fallbackLocalDurationMs = 0L
+        attemptedVideoFallbacks.clear()
+        attemptedAudioFallbacks.clear()
+        recoveredSeekOutOfRangeForUri = false
+        hasReachedReadyForUri = false
+        disableMkvCuesSeekForUri = false
+        disableSubtitleTranscodingForUri = false
+        disabledFailingAudioForUri = false
+        lastSafePlaybackPosMs = 0L
+        unsupportedAudioNoticeShown = false
         primaryExternalCues = emptyList()
         secondaryExternalCues = emptyList()
         releaseCompanionPlayers()
@@ -259,10 +305,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val resolvedAudioMode = caps.resolveAudioMode(prefs.defaultAudioDecoder)
 
             val savedHistory = repository.getSavedHistory(uri)
-            val resumePos = if (prefs.rememberPosition && savedHistory != null && savedHistory.lastPositionMs > 1500L) {
+            val knownDur = savedHistory?.durationMs?.takeIf { d -> d > 0L } ?: 0L
+            fallbackLocalDurationMs = if (!isOnline) knownDur else 0L
+            val rawResumePos = if (prefs.rememberPosition && savedHistory != null && savedHistory.lastPositionMs > 1500L) {
                 savedHistory.lastPositionMs
             } else {
                 0L
+            }
+            val resumePos = if (knownDur > 2000L && rawResumePos >= knownDur - 1500L) {
+                0L
+            } else {
+                rawResumePos
             }
             savedAudioLanguageToRestore = savedHistory?.selectedAudioLanguage
             savedAudioIdToRestore = savedHistory?.selectedAudioId
@@ -273,12 +326,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val initialZoom = if (prefs.rememberCustomZoom) prefs.savedZoomState else ZoomState()
             VishPlaybackSessionHolder.isBackgroundPlayEnabled = initialBgPlay
 
+            val shouldPrepare = uri.isNotBlank()
             _uiState.update {
                 it.copy(
                     title = title,
                     uri = uri,
                     isOnline = isOnline,
-                    isBuffering = true,
+                    isBuffering = shouldPrepare,
                     currentPositionMs = resumePos,
                     bufferedPositionMs = 0L,
                     durationMs = savedHistory?.durationMs?.takeIf { d -> d > 0L } ?: 0L,
@@ -320,13 +374,52 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
 
-            prepareOrReusePlayer(
-                startPositionMs = resumePos,
-                playWhenReady = true,
-                forceRebuild = false
-            )
-            if (resumePos > 1500L) {
-                showStatusNotice("Resumed at ${FormatUtils.formatDuration(resumePos)}")
+            if (shouldPrepare) {
+                prepareOrReusePlayer(
+                    startPositionMs = resumePos,
+                    playWhenReady = true,
+                    forceRebuild = false
+                )
+                if (!isOnline && fallbackLocalDurationMs == 0L) {
+                    startLocalMetadataProbe(uri)
+                }
+                if (resumePos > 1500L) {
+                    showStatusNotice("Resumed at ${FormatUtils.formatDuration(resumePos)}")
+                }
+            }
+        }
+    }
+
+    private fun startLocalMetadataProbe(uri: String) {
+        localFallbackProbeJob?.cancel()
+        localFallbackProbeJob = viewModelScope.launch(Dispatchers.IO) {
+            val report = IncompleteMediaInspector.inspectLocalMedia(appContext, Uri.parse(uri))
+            if (_uiState.value.uri != uri) return@launch
+            if (report.durationMs > 0L && fallbackLocalDurationMs == 0L) {
+                fallbackLocalDurationMs = report.durationMs
+            }
+            _uiState.update { state ->
+                if (state.uri != uri) return@update state
+                val updatedDur = if (state.durationMs <= 0L && report.durationMs > 0L) report.durationMs else state.durationMs
+                val updatedW = if (state.videoWidth <= 0 && report.width > 0) report.width else state.videoWidth
+                val updatedH = if (state.videoHeight <= 0 && report.height > 0) report.height else state.videoHeight
+                val updatedVideoCodec = if (state.activeMediaInfo.videoCodec == "Unknown" && !report.videoMime.isNullOrBlank()) {
+                    FormatUtils.friendlyCodecName(report.videoMime)
+                } else state.activeMediaInfo.videoCodec
+                val updatedAudioCodec = if (state.activeMediaInfo.audioCodec == "Unknown" && !report.audioMime.isNullOrBlank()) {
+                    FormatUtils.friendlyCodecName(report.audioMime)
+                } else state.activeMediaInfo.audioCodec
+                state.copy(
+                    durationMs = updatedDur,
+                    videoWidth = updatedW,
+                    videoHeight = updatedH,
+                    activeMediaInfo = state.activeMediaInfo.copy(
+                        width = updatedW,
+                        height = updatedH,
+                        videoCodec = updatedVideoCodec,
+                        audioCodec = updatedAudioCodec
+                    )
+                )
             }
         }
     }
@@ -348,30 +441,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun createMediaSourceFactory(
-        prefs: PlayerPreferences = _uiState.value.preferences
+        prefs: PlayerPreferences = _uiState.value.preferences,
+        isOnline: Boolean = _uiState.value.isOnline,
+        disableMkvCuesSeek: Boolean = disableMkvCuesSeekForUri,
+        disableSubtitleTranscoding: Boolean = disableSubtitleTranscodingForUri
     ): DefaultMediaSourceFactory {
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("VishPlayer/1.2 (Android; Media3 ExoPlayer)")
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
-        val dataSourceFactory = DefaultDataSource.Factory(appContext, httpFactory)
-        val extractorsFactory = DefaultExtractorsFactory()
-            .setConstantBitrateSeekingEnabled(true)
-            .setConstantBitrateSeekingAlwaysEnabled(true)
-            .apply {
-                if (prefs.ignoreMp4EditLists) {
-                    setMp4ExtractorFlags(Mp4Extractor.FLAG_WORKAROUND_IGNORE_EDIT_LISTS)
-                    setFragmentedMp4ExtractorFlags(FragmentedMp4Extractor.FLAG_WORKAROUND_IGNORE_EDIT_LISTS)
-                }
-                if (prefs.allowNonIdrKeyframes) {
-                    setTsExtractorFlags(
-                        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                            DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
-                    )
-                }
-            }
+        val dataSourceFactory = VishMediaSourceConfig.createDataSourceFactory(appContext)
+        val extractorsFactory = VishMediaSourceConfig.createExtractorsFactory(
+            prefs = prefs,
+            disableMkvCuesSeek = disableMkvCuesSeek,
+            disableSubtitleTranscoding = disableSubtitleTranscoding
+        )
         return DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+            .setLoadErrorHandlingPolicy(VishLoadErrorHandlingPolicy(isOnline))
     }
 
     /**
@@ -383,6 +465,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         playWhenReady: Boolean,
         forceRebuild: Boolean
     ) {
+        hasReachedReadyForUri = false
         val state = _uiState.value
         val existing = _exoPlayer
         val canReuse = !forceRebuild &&
@@ -391,17 +474,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             activeAudioDecoderOnPlayer == state.audioDecoderMode &&
             state.externalAudioUri.isNullOrBlank()
 
-        if (canReuse && existing != null) {
-            pendingSeekTargetMs = if (startPositionMs > 0L) startPositionMs else null
-            pendingSeekDeadlineElapsedMs = if (startPositionMs > 0L) SystemClock.elapsedRealtime() + 1500L else 0L
+        if (canReuse) {
+            if (startPositionMs > 0L) {
+                seekCoordinator.beginSeek(startPositionMs, SystemClock.elapsedRealtime(), preSeekPosMs = 0L)
+            } else {
+                seekCoordinator.clear()
+            }
+            if (existing.isScrubbingModeEnabled) {
+                existing.setScrubbingModeEnabled(false)
+            }
             audioSyncProcessor.delayMs = state.audioSyncOffsetMs.coerceAtLeast(0L)
-            existing.setSeekParameters(
-                if (state.isOnline) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT
-            )
+            existing.setSeekParameters(SeekParameters.EXACT)
             existing.trackSelectionParameters = existing.trackSelectionParameters
                 .buildUpon()
                 .clearOverrides()
-                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, disabledFailingAudioForUri)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .build()
             val mediaSourceFactory = createMediaSourceFactory()
@@ -427,11 +514,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         playWhenReady: Boolean
     ) {
         releasePlayerInternal(saveProgress = false)
+        hasReachedReadyForUri = false
 
         val state = _uiState.value
         val selector = DefaultTrackSelector(appContext).apply {
             parameters = buildUponParameters()
                 .setTunnelingEnabled(false)
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, disabledFailingAudioForUri)
                 .build()
         }
 
@@ -447,18 +536,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         )
 
-        val mediaSourceFactory = createMediaSourceFactory(state.preferences)
-        val bufferProfile = state.preferences.networkBufferProfile
-
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                /* minBufferMs = */ bufferProfile.minBufferMs,
-                /* maxBufferMs = */ bufferProfile.maxBufferMs,
-                /* bufferForPlaybackMs = */ bufferProfile.bufferForPlaybackMs,
-                /* bufferForPlaybackAfterRebufferMs = */ bufferProfile.bufferForRebufferMs
-            )
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
+        val mediaSourceFactory = createMediaSourceFactory(
+            prefs = state.preferences,
+            isOnline = state.isOnline,
+            disableMkvCuesSeek = disableMkvCuesSeekForUri,
+            disableSubtitleTranscoding = disableSubtitleTranscodingForUri
+        )
+        val loadControl = com.example.util.VishResourcePolicy.buildVideoLoadControl(
+            context = appContext,
+            profile = state.preferences.networkBufferProfile
+        )
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -474,9 +561,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             .setHandleAudioBecomingNoisy(true)
             .build()
 
-        player.setSeekParameters(
-            if (state.isOnline) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT
-        )
+        player.setSeekParameters(SeekParameters.EXACT)
 
         val boundListener = createPlayerListener(player)
         val boundAnalytics = createAnalyticsListener(player)
@@ -488,11 +573,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         val mediaSource = buildCompositeMediaSource(mediaSourceFactory, state)
         if (startPositionMs > 0L) {
-            pendingSeekTargetMs = startPositionMs
-            pendingSeekDeadlineElapsedMs = SystemClock.elapsedRealtime() + 1500L
+            seekCoordinator.beginSeek(startPositionMs, SystemClock.elapsedRealtime(), preSeekPosMs = 0L)
             player.setMediaSource(mediaSource, startPositionMs)
         } else {
-            pendingSeekTargetMs = null
+            seekCoordinator.clear()
             player.setMediaSource(mediaSource)
         }
         player.playWhenReady = playWhenReady
@@ -501,12 +585,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _exoPlayer = player
         activeVideoDecoderOnPlayer = state.videoDecoderMode
         activeAudioDecoderOnPlayer = state.audioDecoderMode
-        VishPlaybackSessionHolder.attachPlayer(player) {
-            viewModelScope.launch {
-                _exoPlayer?.pause()
-                syncCompanionPlayState(false)
-            }
-        }
+        attachToPlaybackSession(player)
         if (_uiState.value.isBackgroundPlayEnabled) {
             VishPlaybackSessionHolder.startBackgroundService(appContext)
         }
@@ -514,12 +593,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         startPositionTicker()
     }
 
+    private fun attachToPlaybackSession(player: ExoPlayer) {
+        VishPlaybackSessionHolder.attachPlayer(player) {
+            viewModelScope.launch {
+                persistProgressAsync()
+                _exoPlayer?.pause()
+                syncCompanionPlayState(false)
+            }
+        }
+    }
+
     private fun buildCompositeMediaSource(
         factory: DefaultMediaSourceFactory,
         state: PlayerUiState
     ): MediaSource {
+        val inferredMimeType = VishMediaSourceConfig.inferContainerMimeType(state.uri)
         val mediaItem = MediaItem.Builder()
             .setUri(Uri.parse(state.uri))
+            .apply {
+                if (inferredMimeType != null) {
+                    setMimeType(inferredMimeType)
+                }
+            }
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(state.title.ifBlank { "Vish Player" })
@@ -534,7 +629,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
             if (state.audioSyncOffsetMs < 0L) {
                 val clipStartUs = (-state.audioSyncOffsetMs) * 1000L
-                extAudioSource = ClippingMediaSource(extAudioSource, clipStartUs, C.TIME_END_OF_SOURCE)
+                extAudioSource = ClippingMediaSource.Builder(extAudioSource)
+                    .setStartPositionUs(clipStartUs)
+                    .build()
             }
             return MergingMediaSource(
                 /* adjustPeriodTimeOffsets = */ true,
@@ -546,26 +643,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         return primarySource
     }
 
-    private fun readTimelineMetrics(player: ExoPlayer): Triple<Long, Boolean, Boolean> {
-        val timeline = player.currentTimeline
-        val isLocal = !_uiState.value.isOnline
-        if (!timeline.isEmpty) {
-            val windowIndex = player.currentMediaItemIndex
-            if (windowIndex in 0 until timeline.windowCount) {
-                timeline.getWindow(windowIndex, reusableTimelineWindow)
-                val windowDur = reusableTimelineWindow.durationMs
-                    .takeIf { it != C.TIME_UNSET && it > 0L }
-                    ?: player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
-                    ?: _uiState.value.durationMs
-                val isLive = reusableTimelineWindow.isLive()
-                val isSeekable = (reusableTimelineWindow.isSeekable || (isLocal && !isLive)) && windowDur > 0L
-                return Triple(windowDur, isSeekable, isLive)
-            }
-        }
-        val fallbackDur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: _uiState.value.durationMs
-        val fallbackLive = player.isCurrentMediaItemLive
-        val fallbackSeekable = (player.isCurrentMediaItemSeekable || (isLocal && !fallbackLive)) && fallbackDur > 0L
-        return Triple(fallbackDur, fallbackSeekable, fallbackLive)
+    private fun readTimelineMetrics(player: ExoPlayer): TimelineMetrics {
+        return TimelineSeekEvaluator.evaluatePlayer(
+            player = player,
+            reusableWindow = reusableTimelineWindow,
+            fallbackLocalDurationMs = fallbackLocalDurationMs,
+            isOnline = _uiState.value.isOnline
+        )
     }
 
     private fun createPlayerListener(boundPlayer: ExoPlayer): Player.Listener = object : Player.Listener {
@@ -580,18 +664,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
             if (_exoPlayer !== boundPlayer) return
-            val (duration, isSeekable, isLive) = readTimelineMetrics(boundPlayer)
+            val metrics = readTimelineMetrics(boundPlayer)
             _uiState.update { state ->
-                if (state.durationMs == duration &&
-                    state.isSeekable == isSeekable &&
-                    state.isLiveStream == isLive
+                if (state.durationMs == metrics.durationMs &&
+                    state.isSeekable == metrics.isSeekable &&
+                    state.isLiveStream == metrics.isLive
                 ) {
                     state
                 } else {
                     state.copy(
-                        durationMs = duration,
-                        isSeekable = isSeekable,
-                        isLiveStream = isLive
+                        durationMs = metrics.durationMs,
+                        isSeekable = metrics.isSeekable,
+                        isLiveStream = metrics.isLive
                     )
                 }
             }
@@ -600,21 +684,62 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (_exoPlayer !== boundPlayer) return
             val buffering = playbackState == Player.STATE_BUFFERING
-            val (duration, isSeekable, isLive) = readTimelineMetrics(boundPlayer)
+            val metrics = readTimelineMetrics(boundPlayer)
             val rawPos = boundPlayer.currentPosition.coerceAtLeast(0L)
+            val bufferedPos = boundPlayer.bufferedPosition.coerceAtLeast(0L)
             val effectivePos = resolveDisplayedPosition(rawPos, playbackState)
+
+            val effectivePlaying = when (playbackState) {
+                Player.STATE_ENDED, Player.STATE_IDLE -> false
+                else -> boundPlayer.isPlaying
+            }
 
             _uiState.update {
                 it.copy(
+                    isPlaying = effectivePlaying,
                     isBuffering = buffering,
-                    durationMs = duration,
-                    isSeekable = isSeekable,
-                    isLiveStream = isLive,
-                    currentPositionMs = effectivePos
+                    durationMs = metrics.durationMs,
+                    isSeekable = metrics.isSeekable,
+                    isLiveStream = metrics.isLive,
+                    currentPositionMs = effectivePos,
+                    bufferedPositionMs = bufferedPos
                 )
             }
+            if (playbackState == Player.STATE_READY) {
+                hasReachedReadyForUri = true
+                recoveredSeekOutOfRangeForUri = false
+                if (rawPos > 0L) {
+                    lastSafePlaybackPosMs = rawPos
+                }
+                val snappedBack = seekCoordinator.onAsyncPlaybackState(rawPos, playbackState)
+                val diagSeq = activeSeekDiagSeq
+                if (diagSeq > 0L) {
+                    val diagCategory = if (snappedBack) {
+                        SeekFailureCategory.E_SYNC_KEYFRAME_SNAP_BACK
+                    } else null
+                    val diagNote = if (snappedBack) {
+                        "Async READY remained near pre-seek or 0ms (raw=${rawPos}ms)"
+                    } else null
+                    seekDiagnosticLogger.recordSettled(
+                        seq = diagSeq,
+                        settledPosMs = rawPos,
+                        playbackState = playbackState,
+                        failureCategory = diagCategory,
+                        notes = diagNote
+                    )
+                }
+            }
             if (playbackState == Player.STATE_ENDED) {
-                pendingSeekTargetMs = null
+                val diagSeq = activeSeekDiagSeq
+                if (diagSeq > 0L) {
+                    seekDiagnosticLogger.recordSettled(
+                        seq = diagSeq,
+                        settledPosMs = rawPos,
+                        playbackState = playbackState
+                    )
+                }
+                seekCoordinator.clear()
+                syncCompanionPlayState(false)
                 persistProgressAsync(forceResetIfEnded = true)
             }
         }
@@ -625,16 +750,66 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             reason: Int
         ) {
             if (_exoPlayer !== boundPlayer) return
-            if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
-                val settled = newPosition.positionMs.coerceAtLeast(0L)
-                val pending = pendingSeekTargetMs
-                if (pending != null) {
-                    if (abs(settled - pending) < 1500L && boundPlayer.playbackState == Player.STATE_READY) {
-                        pendingSeekTargetMs = null
-                    } else if (reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT && settled == 0L && pending > 3000L) {
-                        // Retry with CLOSEST_SYNC if an unindexed container snapped EXACT seek back to 0
-                        boundPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
-                        boundPlayer.seekTo(boundPlayer.currentMediaItemIndex.coerceAtLeast(0), pending)
+            val isSeekDiscontinuity = reason == Player.DISCONTINUITY_REASON_SEEK ||
+                reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
+            val diagSeq = activeSeekDiagSeq
+            val oldPosMs = oldPosition.positionMs.coerceAtLeast(0L)
+            val newPosMs = newPosition.positionMs.coerceAtLeast(0L)
+
+            val pendingBefore = seekCoordinator.pendingSeekTargetMs
+            val retryTarget = seekCoordinator.onPositionDiscontinuity(
+                reason = reason,
+                settledPosMs = newPosMs,
+                playbackState = boundPlayer.playbackState,
+                oldPosMs = oldPosMs
+            )
+
+            if (isSeekDiscontinuity && diagSeq > 0L) {
+                val diagFailure = when {
+                    retryTarget != null -> SeekFailureCategory.E_SYNC_KEYFRAME_SNAP_BACK
+                    reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT &&
+                        pendingBefore != null &&
+                        seekCoordinator.lastPreSeekPosMs >= 0L &&
+                        abs(pendingBefore - seekCoordinator.lastPreSeekPosMs) > 2_500L &&
+                        abs(newPosMs - seekCoordinator.lastPreSeekPosMs) <= 600L ->
+                        SeekFailureCategory.E_SYNC_KEYFRAME_SNAP_BACK
+                    else -> null
+                }
+                val diagNote = when {
+                    retryTarget != null -> "Async seek snapped to ${newPosMs}ms; retrying toward ${retryTarget}ms"
+                    reason == Player.DISCONTINUITY_REASON_SEEK -> "Main-thread seek discontinuity"
+                    else -> "Internal seek adjustment"
+                }
+                seekDiagnosticLogger.recordDiscontinuity(
+                    seq = diagSeq,
+                    reason = reason,
+                    oldPosMs = oldPosMs,
+                    newPosMs = newPosMs,
+                    playbackState = boundPlayer.playbackState,
+                    classifiedFailure = diagFailure,
+                    notes = diagNote
+                )
+            }
+
+            if (retryTarget != null) {
+                boundPlayer.setSeekParameters(SeekParameters.EXACT)
+                boundPlayer.seekTo(boundPlayer.currentMediaItemIndex.coerceAtLeast(0), retryTarget)
+                syncCompanionPositions(retryTarget)
+            } else if (isSeekDiscontinuity) {
+                val settled = newPosMs
+                val activePending = seekCoordinator.pendingSeekTargetMs
+                if ((boundPlayer.playbackState == Player.STATE_READY ||
+                        boundPlayer.playbackState == Player.STATE_ENDED) &&
+                    (activePending == null || abs(settled - activePending) < 1500L)
+                ) {
+                    if (settled > 0L) {
+                        lastSafePlaybackPosMs = settled
+                    }
+                    _uiState.update {
+                        it.copy(
+                            currentPositionMs = settled,
+                            bufferedPositionMs = boundPlayer.bufferedPosition.coerceAtLeast(0L)
+                        )
                     }
                 }
             }
@@ -643,6 +818,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             if (_exoPlayer !== boundPlayer) return
             if (videoSize.width > 0 && videoSize.height > 0) {
+                @Suppress("DEPRECATION")
                 val rot = ((videoSize.unappliedRotationDegrees % 360) + 360) % 360
                 val swapped = rot == 90 || rot == 270
                 val displayW = if (swapped) videoSize.height else videoSize.width
@@ -686,30 +862,161 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         override fun onPlayerError(error: PlaybackException) {
             if (_exoPlayer !== boundPlayer) return
-            pendingSeekTargetMs = null
+            val wasPendingSeek = seekCoordinator.pendingSeekTargetMs != null
+            seekCoordinator.clear()
             val currentState = _uiState.value
-            if (currentState.videoDecoderMode != VideoDecoderMode.SW &&
-                currentState.decoderCapabilities.videoSwAvailable &&
-                (error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED)
-            ) {
-                val pos = boundPlayer.currentPosition.coerceAtLeast(0L)
-                _uiState.update { it.copy(videoDecoderMode = VideoDecoderMode.SW) }
-                showStatusNotice("Hardware decoder unsupported for this format. Switched to SW.")
-                buildAndPreparePlayer(startPositionMs = pos, playWhenReady = true)
+            val httpStatus = VishLoadErrorHandlingPolicy.extractHttpResponseCode(error.cause)
+            val safeResumePos = boundPlayer.currentPosition
+                .takeIf { it > 0L }
+                ?: currentState.currentPositionMs.coerceAtLeast(lastSafePlaybackPosMs).coerceAtLeast(0L)
+            val isTerminalHttpAuthOrMissing = httpStatus == 401 || httpStatus == 403 || httpStatus == 404 || httpStatus == 410
+
+            // 1. Initial Matroska/MKV remote or local open failure (e.g., Cues seek near EOF returning 416/IO
+            //    or embedded ASS/PGS subtitle transcoding failure): retry once with FLAG_DISABLE_SEEK_FOR_CUES,
+            //    then once without text-track transcoding.
+            val isSubtitleFailure = generateSequence<Throwable>(error) { it.cause }.any { t ->
+                val msg = t.message.orEmpty()
+                msg.contains("Subtitle", ignoreCase = true) ||
+                    msg.contains("TextRenderer", ignoreCase = true) ||
+                    t.stackTrace.take(4).any { frame ->
+                        frame.className.contains("SubtitleTranscoding", ignoreCase = true)
+                    }
+            }
+            val isMkvCandidate = VishMediaSourceConfig.isMatroskaUri(currentState.uri) ||
+                generateSequence<Throwable>(error) { it.cause }.any { t ->
+                    val msg = t.message.orEmpty()
+                    msg.contains("Matroska", ignoreCase = true) ||
+                        msg.contains("EBML", ignoreCase = true) ||
+                        msg.contains("Cues", ignoreCase = true) ||
+                        msg.contains("SubtitleTranscoding", ignoreCase = true)
+                }
+            val isInitialMkvOpenFailure = !isTerminalHttpAuthOrMissing &&
+                !hasReachedReadyForUri &&
+                isMkvCandidate &&
+                (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                    httpStatus == 416)
+            if (isInitialMkvOpenFailure) {
+                // Retry embedded subtitle transcoding failures FIRST while keeping Cues seeking enabled
+                if (!disableSubtitleTranscodingForUri &&
+                    (isSubtitleFailure || error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED)
+                ) {
+                    disableSubtitleTranscodingForUri = true
+                    showStatusNotice("Retrying MKV without embedded subtitle transcoding")
+                    buildAndPreparePlayer(startPositionMs = safeResumePos, playWhenReady = true)
+                    return
+                }
+                val isCuesSeekFailure = error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                    httpStatus == 416 ||
+                    generateSequence<Throwable>(error) { it.cause }.any { t ->
+                        t is EOFException ||
+                            t.message?.contains("Cues", ignoreCase = true) == true ||
+                            t.message?.contains("SeekHead", ignoreCase = true) == true
+                    }
+                if (!disableMkvCuesSeekForUri &&
+                    (isCuesSeekFailure || error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)
+                ) {
+                    disableMkvCuesSeekForUri = true
+                    showStatusNotice("MKV index seek failed — retrying linear Matroska open")
+                    buildAndPreparePlayer(startPositionMs = safeResumePos, playWhenReady = true)
+                    return
+                }
+            }
+
+            // 2. Incomplete/truncated local or HTTP 416 range seek recovery: return cleanly to last playable spot
+            val isOutOfRangeError = error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                httpStatus == 416 ||
+                VishLoadErrorHandlingPolicy.isOutOfRangeException(error.cause) ||
+                (wasPendingSeek && generateSequence<Throwable>(error) { it.cause }.any { it is EOFException })
+            if (!isTerminalHttpAuthOrMissing && isOutOfRangeError && !recoveredSeekOutOfRangeForUri) {
+                recoveredSeekOutOfRangeForUri = true
+                val safeResume = lastSafePlaybackPosMs.coerceAtLeast(0L)
+                showStatusNotice(
+                    if (currentState.isOnline) {
+                        "Requested seek range unavailable — returned to last playable position"
+                    } else {
+                        "Incomplete file: requested position is beyond available data"
+                    }
+                )
+                buildAndPreparePlayer(startPositionMs = safeResume, playWhenReady = currentState.isOnline)
                 return
+            }
+
+            // 3. Codec / AudioSink initialization failure: guarded cascade
+            //    Video: HW+ -> HW -> SW; Audio: HW -> SW -> Video-only (disable unsupported MKV audio)
+            val isCodecOrAudioSinkError = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
+                error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+
+            if (isCodecOrAudioSinkError) {
+                val trackType = DeviceDecoderInspector.classifyErrorTrackType(error)
+                if (trackType == ErrorTrackType.AUDIO) {
+                    attemptedAudioFallbacks.add(currentState.audioDecoderMode)
+                    val nextAudio = DeviceDecoderInspector.nextAudioFallbackMode(
+                        currentMode = currentState.audioDecoderMode,
+                        capabilities = currentState.decoderCapabilities,
+                        attemptedModes = attemptedAudioFallbacks
+                    )
+                    if (nextAudio != null) {
+                        _uiState.update { it.copy(audioDecoderMode = nextAudio) }
+                        showStatusNotice("Audio decoder unsupported. Switched to ${nextAudio.code}.")
+                        buildAndPreparePlayer(startPositionMs = safeResumePos, playWhenReady = true)
+                        return
+                    } else if (!disabledFailingAudioForUri) {
+                        disabledFailingAudioForUri = true
+                        showStatusNotice("Audio codec unsupported on this device — playing video only")
+                        buildAndPreparePlayer(startPositionMs = safeResumePos, playWhenReady = true)
+                        return
+                    }
+                } else {
+                    attemptedVideoFallbacks.add(currentState.videoDecoderMode)
+                    val nextVideo = DeviceDecoderInspector.nextVideoFallbackMode(
+                        currentMode = currentState.videoDecoderMode,
+                        capabilities = currentState.decoderCapabilities,
+                        attemptedModes = attemptedVideoFallbacks
+                    )
+                    if (nextVideo != null) {
+                        _uiState.update { it.copy(videoDecoderMode = nextVideo) }
+                        showStatusNotice("Video decoder unsupported for this format. Switched to ${nextVideo.code}.")
+                        buildAndPreparePlayer(startPositionMs = safeResumePos, playWhenReady = true)
+                        return
+                    }
+                }
             }
 
             val friendly = when (error.errorCode) {
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
                     "Network connection failed. Check your URL or internet connection."
-                PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
-                    "Stream server returned an HTTP error. Verify the direct link."
+                PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> when (httpStatus) {
+                    401, 403 -> "Stream link expired or access denied (HTTP $httpStatus). Refresh the link and try again."
+                    404, 410 -> "Stream file not found on server (HTTP $httpStatus). Verify the link."
+                    416 -> "Stream server rejected range request (HTTP 416)."
+                    else -> "Stream server returned HTTP ${httpStatus ?: "error"}. Verify the direct link."
+                }
                 PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
                 PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ->
                     "Unsupported stream or container format."
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ->
+                    "Incomplete or corrupted media header — unable to read remaining frames."
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FAILED,
+                PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ->
+                    "Video or audio codec exceeds this device's hardware and software decoder support."
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED ->
+                    "Audio output initialization failed for this media stream."
+                PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ->
+                    "Incomplete file: requested position is beyond available data."
                 PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
                     "Video file could not be opened or was moved."
                 else -> error.localizedMessage ?: "Playback failed (${error.errorCodeName})"
@@ -766,15 +1073,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun resolveDisplayedPosition(rawPos: Long, playbackState: Int): Long {
-        val pending = pendingSeekTargetMs ?: return rawPos
-        val now = SystemClock.elapsedRealtime()
-        val reached = abs(rawPos - pending) < 1500L && (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED)
-        val expired = now >= pendingSeekDeadlineElapsedMs && playbackState == Player.STATE_READY
-        if (reached || expired) {
-            pendingSeekTargetMs = null
-            return if (rawPos == 0L && pending > 3000L && expired) pending else rawPos
-        }
-        return pending
+        return seekCoordinator.resolveDisplayedPosition(
+            rawPosMs = rawPos,
+            playbackState = playbackState,
+            nowElapsedMs = SystemClock.elapsedRealtime()
+        )
     }
 
     private fun parseTracks(tracks: Tracks) {
@@ -803,9 +1106,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 C.TRACK_TYPE_AUDIO -> {
                     audioGroupCounter++
                     for (trackIndex in 0 until group.length) {
-                        if (!group.isTrackSupported(trackIndex)) continue
+                        val trackSupported = group.isTrackSupported(trackIndex)
                         val fmt = group.getTrackFormat(trackIndex)
-                        val selected = group.isTrackSelected(trackIndex)
+                        val selected = trackSupported && group.isTrackSelected(trackIndex)
                         val lang = FormatUtils.friendlyLanguage(fmt.language)
                         val codec = FormatUtils.friendlyCodecName(fmt.sampleMimeType)
                         val channels = FormatUtils.formatChannels(fmt.channelCount)
@@ -813,7 +1116,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                             audioGroupCounter > 1 &&
                             groupIndex == tracks.groups.indexOfLast { it.type == C.TRACK_TYPE_AUDIO }
                         val baseLabel = when {
-                            isLikelyExternal -> extAudioName ?: "External Audio"
+                            isLikelyExternal -> extAudioName
                             !fmt.label.isNullOrBlank() -> fmt.label!!
                             lang != "Undetermined" -> lang
                             else -> "Audio Track ${audioList.size + 1}"
@@ -834,7 +1137,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                                 sampleRateHz = fmt.sampleRate.coerceAtLeast(0),
                                 bitrateBps = fmt.bitrate.coerceAtLeast(0),
                                 isSelected = selected,
-                                isExternal = isLikelyExternal
+                                isExternal = isLikelyExternal,
+                                isSupported = trackSupported
                             )
                         )
                     }
@@ -864,7 +1168,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        val audioDisabled = _exoPlayer?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_AUDIO) == true
+        val scrubbingSuppressed = _exoPlayer?.isScrubbingModeEnabled == true
+        val audioDisabled = if (scrubbingSuppressed) {
+            _uiState.value.isAudioDisabled
+        } else {
+            _exoPlayer?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_AUDIO) == true
+        }
 
         // Auto-bind initial selected embedded subtitle to Primary slot if Primary is currently unassigned
         val currentPrimary = _uiState.value.primarySubtitleSource
@@ -887,6 +1196,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     audioChannels = activeAudioChannels
                 )
             )
+        }
+        if (audioList.isNotEmpty() && audioList.none { it.isSupported } && !unsupportedAudioNoticeShown) {
+            unsupportedAudioNoticeShown = true
+            showStatusNotice("Audio codec (${audioList.first().codec}) unsupported on this device — playing video only")
         }
     }
 
@@ -926,15 +1239,55 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         positionTickerJob = viewModelScope.launch {
             var lastPersistElapsedMs = SystemClock.elapsedRealtime()
             var lastCompanionSyncElapsedMs = 0L
+            var bufferingStallStartElapsedMs = 0L
+            var lastStallPosMs = -1L
+            var lastStallBufMs = -1L
 
             while (isActive) {
                 val player = _exoPlayer
                 if (player != null) {
                     val state = _uiState.value
                     val rawPos = player.currentPosition.coerceAtLeast(0L)
+                    if (player.playbackState == Player.STATE_READY && rawPos > 0L) {
+                        lastSafePlaybackPosMs = rawPos
+                    }
                     val pos = resolveDisplayedPosition(rawPos, player.playbackState)
                     val buf = player.bufferedPosition.coerceAtLeast(0L)
                     val (dur, isSeekable, isLive) = readTimelineMetrics(player)
+
+                    val now = SystemClock.elapsedRealtime()
+                    if (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady) {
+                        if (rawPos == lastStallPosMs && buf == lastStallBufMs) {
+                            if (bufferingStallStartElapsedMs == 0L) {
+                                bufferingStallStartElapsedMs = now
+                            } else {
+                                val stallLimitMs = if (state.isOnline) 25_000L else 12_000L
+                                if (now - bufferingStallStartElapsedMs >= stallLimitMs) {
+                                    bufferingStallStartElapsedMs = 0L
+                                    player.pause()
+                                    _uiState.update {
+                                        it.copy(
+                                            isBuffering = false,
+                                            isPlaying = false,
+                                            statusNotice = if (state.isOnline) {
+                                                "Stream stalled while buffering"
+                                            } else {
+                                                "Playback stalled at ${FormatUtils.formatDuration(rawPos)} — partial or damaged media data"
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            lastStallPosMs = rawPos
+                            lastStallBufMs = buf
+                            bufferingStallStartElapsedMs = now
+                        }
+                    } else {
+                        bufferingStallStartElapsedMs = 0L
+                        lastStallPosMs = rawPos
+                        lastStallBufMs = buf
+                    }
 
                     val hasExternalSubs = (state.primarySubtitleEnabled && state.primarySubtitleSource is SubtitleSource.External) ||
                         (state.secondarySubtitleEnabled && state.secondarySubtitleSource is SubtitleSource.External)
@@ -985,7 +1338,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
 
-                    val now = SystemClock.elapsedRealtime()
                     if ((primaryTextCompanion != null || secondaryTextCompanion != null) &&
                         now - lastCompanionSyncElapsedMs >= 500L
                     ) {
@@ -1017,10 +1369,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun togglePlayPause() {
         val player = _exoPlayer ?: return
+        if (player.isScrubbingModeEnabled) {
+            player.setScrubbingModeEnabled(false)
+        }
         if (player.playbackState == Player.STATE_ENDED) {
-            player.seekTo(0L)
+            seekInternal(positionMs = 0L, isBackwardStep = false, triggerSource = SeekTriggerSource.PLAYBACK_RESTART)
             player.play()
-            syncCompanionPositions(0L)
         } else if (player.isPlaying) {
             player.pause()
         } else {
@@ -1037,16 +1391,83 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         VishPlaybackSessionHolder.isBackgroundPlayEnabled = nextEnabled
         _uiState.update { it.copy(isBackgroundPlayEnabled = nextEnabled) }
         if (nextEnabled) {
-            _exoPlayer?.let { VishPlaybackSessionHolder.attachPlayer(it) }
+            _exoPlayer?.let { attachToPlaybackSession(it) }
             VishPlaybackSessionHolder.startBackgroundService(appContext)
             showStatusNotice("Background play enabled")
         } else {
-            VishPlaybackSessionHolder.stopBackgroundService(appContext)
+            if (VishPlaybackSessionHolder.activePlayer === _exoPlayer) {
+                VishPlaybackSessionHolder.stopBackgroundService(appContext)
+            }
             showStatusNotice("Background play disabled")
         }
     }
 
+    /**
+     * Marks the video player UI as attached to the foreground navigation destination.
+     */
+    fun onPlayerScreenEntered() {
+        isPlayerScreenActive = true
+        val player = _exoPlayer ?: return
+        syncCompanionPlayState(player.isPlaying)
+        startPositionTicker()
+    }
+
+    /**
+     * Handles exiting the video player screen (via top-bar Back arrow, system Back, or NavHost pop).
+     * - When Background Playback is enabled: keeps ExoPlayer alive and hands audio seamlessly to
+     *   [VishPlaybackService] with active MediaSession controls without releasing or pausing.
+     * - When Background Playback is disabled: performs full cleanup and releases ExoPlayer.
+     */
+    fun onPlayerScreenExited() {
+        if (!isPlayerScreenActive) return
+        isPlayerScreenActive = false
+        endLongPressSpeedBoost()
+        persistProgressAsync()
+
+        val player = _exoPlayer
+        if (_uiState.value.isBackgroundPlayEnabled && player != null) {
+            syncCompanionPlayState(false)
+            VishPlaybackSessionHolder.isBackgroundPlayEnabled = true
+            attachToPlaybackSession(player)
+            VishPlaybackSessionHolder.startBackgroundService(appContext)
+            return
+        }
+
+        loadVideoJob?.cancel()
+        if (player != null && VishPlaybackSessionHolder.activePlayer === player) {
+            VishPlaybackSessionHolder.isBackgroundPlayEnabled = false
+            VishPlaybackSessionHolder.stopBackgroundService(appContext)
+        }
+        releasePlayerInternal(saveProgress = true)
+        isInitializedForUri = null
+        _uiState.update { it.copy(isPlaying = false, isBuffering = false) }
+    }
+
+    /**
+     * Explicitly stops any active video playback (including background playback) and releases resources.
+     */
+    fun stopBackgroundPlayback() {
+        isPlayerScreenActive = false
+        endLongPressSpeedBoost()
+        loadVideoJob?.cancel()
+        val player = _exoPlayer
+        if (player != null && VishPlaybackSessionHolder.activePlayer === player) {
+            VishPlaybackSessionHolder.isBackgroundPlayEnabled = false
+            VishPlaybackSessionHolder.stopBackgroundService(appContext)
+        }
+        releasePlayerInternal(saveProgress = true)
+        isInitializedForUri = null
+        _uiState.update {
+            it.copy(
+                isPlaying = false,
+                isBuffering = false,
+                isBackgroundPlayEnabled = false
+            )
+        }
+    }
+
     fun onActivityStopped(isInPipMode: Boolean) {
+        endLongPressSpeedBoost()
         persistProgressAsync()
         if (isInPipMode || _uiState.value.isBackgroundPlayEnabled) {
             // Keep playback alive smoothly in PiP or Background Play mode
@@ -1061,35 +1482,241 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * Permanently fixes the seek-bar restart bug for both local files and HLS/M3U8 streams:
-     * - Validates Media3 Timeline.Window seekability and duration before seeking (never seeks unseekable
-     *   or unprepared streams to 0).
-     * - Handles HLS VOD vs seekable Live DVR windows cleanly with safe upper-bound clamping.
-     * - Seeks explicitly on `currentMediaItemIndex` and latches `pendingSeekTargetMs` so polling never
-     *   flashes 0ms or stale positions during keyframe/segment buffering.
+     * Authoritative unified seek entry point supporting SeekBar taps/drags, double-tap steps,
+     * swipe seeks, playback restart, and programmatic seeks:
+     * - Validates Media3 readiness, Timeline.Window seekability, non-ad state, and COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM.
+     * - Disables scrubbing mode cleanly before dispatching final seeks so audio/track state never conflicts.
+     * - Uses SeekParameters.EXACT on committed seeks so sparse GOPs / Cues never snap back to 0ms or no-op.
+     * - Latches [seekCoordinator] with [preSeekPosMs] so synchronous Main-thread discontinuity masks never wipe state before async confirmation.
+     * - Records sanitized diagnostic trace in [seekDiagnosticLogger].
      */
     fun seekTo(positionMs: Long) {
-        val player = _exoPlayer ?: return
-        if (player.playbackState == Player.STATE_IDLE) return
+        seekInternal(
+            positionMs = positionMs,
+            isBackwardStep = false,
+            triggerSource = SeekTriggerSource.PROGRAMMATIC
+        )
+    }
 
-        val (effectiveDuration, isSeekable, isLive) = readTimelineMetrics(player)
-        if (!isSeekable || effectiveDuration <= 0L) {
-            showStatusNotice(if (isLive) "Live stream cannot be seeked" else "Seeking unavailable for this media")
+    fun seekFromUser(positionMs: Long, triggerSource: SeekTriggerSource) {
+        val currentPos = _exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _uiState.value.currentPositionMs
+        seekInternal(
+            positionMs = positionMs,
+            isBackwardStep = positionMs < currentPos,
+            triggerSource = triggerSource
+        )
+    }
+
+    @JvmOverloads
+    fun seekBy(
+        deltaMs: Long,
+        triggerSource: SeekTriggerSource = if (deltaMs >= 0L) SeekTriggerSource.DOUBLE_TAP_FORWARD else SeekTriggerSource.DOUBLE_TAP_BACKWARD
+    ) {
+        val player = _exoPlayer
+        if (player == null) {
+            seekDiagnosticLogger.beginAttempt(
+                trigger = triggerSource,
+                uriString = _uiState.value.uri,
+                playerIdentityHash = 0,
+                requestedPosMs = deltaMs,
+                clampedTargetMs = 0L,
+                preSeekPosMs = _uiState.value.currentPositionMs,
+                bufferedPosMs = _uiState.value.bufferedPositionMs,
+                wasPlaying = _uiState.value.isPlaying,
+                playbackStateAtDispatch = Player.STATE_IDLE,
+                timelineEmpty = true,
+                windowCount = 0,
+                windowIndex = -1,
+                windowIsSeekable = false,
+                windowIsLive = false,
+                windowDurationMs = 0L,
+                commandSeekInItemAvailable = false,
+                commandSeekBackAvailable = false,
+                commandSeekForwardAvailable = false,
+                playerIsSeekable = false,
+                isPlayingAd = false,
+                seekParametersUsed = "NONE",
+                scrubbingModeWasEnabled = false,
+                dispatchedToExoPlayer = false,
+                failureCategory = SeekFailureCategory.B_COMMAND_NOT_DISPATCHED,
+                notes = "No active ExoPlayer instance"
+            )
+            return
+        }
+        val metrics = readTimelineMetrics(player)
+        if (!metrics.isSeekable) {
+            seekInternal(
+                positionMs = (player.currentPosition.coerceAtLeast(0L) + deltaMs).coerceAtLeast(0L),
+                isBackwardStep = deltaMs < 0L,
+                triggerSource = triggerSource
+            )
+            return
+        }
+        val target = seekCoordinator.computeStepTarget(
+            rawCurrentPosMs = player.currentPosition,
+            deltaMs = deltaMs,
+            durationMs = metrics.durationMs,
+            isLive = metrics.isLive
+        )
+        seekInternal(
+            positionMs = target,
+            isBackwardStep = deltaMs < 0L,
+            triggerSource = triggerSource
+        )
+    }
+
+    private fun seekInternal(
+        positionMs: Long,
+        isBackwardStep: Boolean,
+        triggerSource: SeekTriggerSource
+    ) {
+        val stateSnapshot = _uiState.value
+        val player = _exoPlayer
+        if (player == null || player.playbackState == Player.STATE_IDLE) {
+            seekDiagnosticLogger.beginAttempt(
+                trigger = triggerSource,
+                uriString = stateSnapshot.uri,
+                playerIdentityHash = player?.let { System.identityHashCode(it) } ?: 0,
+                requestedPosMs = positionMs,
+                clampedTargetMs = 0L,
+                preSeekPosMs = stateSnapshot.currentPositionMs,
+                bufferedPosMs = stateSnapshot.bufferedPositionMs,
+                wasPlaying = stateSnapshot.isPlaying,
+                playbackStateAtDispatch = player?.playbackState ?: Player.STATE_IDLE,
+                timelineEmpty = true,
+                windowCount = 0,
+                windowIndex = -1,
+                windowIsSeekable = false,
+                windowIsLive = false,
+                windowDurationMs = stateSnapshot.durationMs,
+                commandSeekInItemAvailable = false,
+                commandSeekBackAvailable = false,
+                commandSeekForwardAvailable = false,
+                playerIsSeekable = false,
+                isPlayingAd = false,
+                seekParametersUsed = "NONE",
+                scrubbingModeWasEnabled = false,
+                dispatchedToExoPlayer = false,
+                failureCategory = SeekFailureCategory.B_COMMAND_NOT_DISPATCHED,
+                notes = if (player == null) "Player is null" else "Player is in STATE_IDLE"
+            )
+            return
+        }
+
+        val scrubWasEnabled = player.isScrubbingModeEnabled
+        if (scrubWasEnabled) {
+            player.setScrubbingModeEnabled(false)
+        }
+
+        val timeline = player.currentTimeline
+        val windowCount = timeline.windowCount
+        val windowIndex = player.currentMediaItemIndex
+        val hasValidWindow = !timeline.isEmpty && windowIndex in 0 until windowCount
+        val windowSeekable = if (hasValidWindow) {
+            timeline.getWindow(windowIndex, reusableTimelineWindow).isSeekable
+        } else false
+        val windowLive = if (hasValidWindow) reusableTimelineWindow.isLive() else false
+        val windowDurMs = if (hasValidWindow) reusableTimelineWindow.durationMs else C.TIME_UNSET
+
+        val metrics = readTimelineMetrics(player)
+        val cmdSeekInItem = player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+        val cmdSeekBack = player.isCommandAvailable(Player.COMMAND_SEEK_BACK)
+        val cmdSeekFwd = player.isCommandAvailable(Player.COMMAND_SEEK_FORWARD)
+        val playerSeekable = player.isCurrentMediaItemSeekable
+        val playingAd = player.isPlayingAd
+        val currentRaw = player.currentPosition.coerceAtLeast(0L)
+        val bufferedRaw = player.bufferedPosition.coerceAtLeast(0L)
+        val playerHash = System.identityHashCode(player)
+
+        if (!metrics.isSeekable || !cmdSeekInItem || !hasValidWindow || playingAd) {
+            val failureCat = when {
+                playingAd -> SeekFailureCategory.B_COMMAND_NOT_DISPATCHED
+                !hasValidWindow -> SeekFailureCategory.B_COMMAND_NOT_DISPATCHED
+                !metrics.isSeekable || !playerSeekable -> SeekFailureCategory.D_CONTAINER_STREAM_UNSEEKABLE
+                else -> SeekFailureCategory.B_COMMAND_NOT_DISPATCHED
+            }
+            val reasonNote = when {
+                playingAd -> "Ignored during ad playback"
+                !hasValidWindow -> "Timeline empty or windowIndex=$windowIndex invalid (count=$windowCount)"
+                metrics.isLive -> "Live stream window is non-seekable"
+                !metrics.isSeekable -> "Container SeekMap/stream reported non-seekable"
+                else -> "COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM unavailable"
+            }
+            activeSeekDiagSeq = seekDiagnosticLogger.beginAttempt(
+                trigger = triggerSource,
+                uriString = stateSnapshot.uri,
+                playerIdentityHash = playerHash,
+                requestedPosMs = positionMs,
+                clampedTargetMs = positionMs.coerceAtLeast(0L),
+                preSeekPosMs = currentRaw,
+                bufferedPosMs = bufferedRaw,
+                wasPlaying = player.isPlaying,
+                playbackStateAtDispatch = player.playbackState,
+                timelineEmpty = timeline.isEmpty,
+                windowCount = windowCount,
+                windowIndex = windowIndex,
+                windowIsSeekable = windowSeekable,
+                windowIsLive = windowLive,
+                windowDurationMs = windowDurMs,
+                commandSeekInItemAvailable = cmdSeekInItem,
+                commandSeekBackAvailable = cmdSeekBack,
+                commandSeekForwardAvailable = cmdSeekFwd,
+                playerIsSeekable = playerSeekable,
+                isPlayingAd = playingAd,
+                seekParametersUsed = "NONE",
+                scrubbingModeWasEnabled = scrubWasEnabled,
+                dispatchedToExoPlayer = false,
+                failureCategory = failureCat,
+                notes = reasonNote
+            )
+            if (!metrics.isSeekable) {
+                showStatusNotice(if (metrics.isLive) "Live stream cannot be seeked" else "Seeking unavailable for this media")
+            }
             return
         }
 
         val clamped = SeekBarMath.clampSeekTarget(
             targetMs = positionMs,
-            durationMs = effectiveDuration,
-            isLive = isLive
+            durationMs = metrics.durationMs,
+            isLive = metrics.isLive
         )
-        val windowIndex = player.currentMediaItemIndex.takeIf { it >= 0 } ?: 0
+        val seekParams = seekCoordinator.selectCommitSeekParameters()
+        player.setSeekParameters(seekParams)
+        seekCoordinator.beginSeek(
+            targetMs = clamped,
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+            preSeekPosMs = currentRaw
+        )
 
-        pendingSeekTargetMs = clamped
-        pendingSeekDeadlineElapsedMs = SystemClock.elapsedRealtime() + 1800L
+        activeSeekDiagSeq = seekDiagnosticLogger.beginAttempt(
+            trigger = triggerSource,
+            uriString = stateSnapshot.uri,
+            playerIdentityHash = playerHash,
+            requestedPosMs = positionMs,
+            clampedTargetMs = clamped,
+            preSeekPosMs = currentRaw,
+            bufferedPosMs = bufferedRaw,
+            wasPlaying = player.isPlaying,
+            playbackStateAtDispatch = player.playbackState,
+            timelineEmpty = timeline.isEmpty,
+            windowCount = windowCount,
+            windowIndex = windowIndex,
+            windowIsSeekable = windowSeekable,
+            windowIsLive = windowLive,
+            windowDurationMs = windowDurMs,
+            commandSeekInItemAvailable = cmdSeekInItem,
+            commandSeekBackAvailable = cmdSeekBack,
+            commandSeekForwardAvailable = cmdSeekFwd,
+            playerIsSeekable = playerSeekable,
+            isPlayingAd = playingAd,
+            seekParametersUsed = "EXACT",
+            scrubbingModeWasEnabled = scrubWasEnabled,
+            dispatchedToExoPlayer = true
+        )
 
         player.seekTo(windowIndex, clamped)
         syncCompanionPositions(clamped)
+
         _uiState.update { state ->
             val immediatePrimary = if (state.primarySubtitleEnabled && state.primarySubtitleSource is SubtitleSource.External) {
                 SubtitleParser.getActiveTextAt(primaryExternalCues, clamped, state.primarySubtitleDelayMs)
@@ -1103,28 +1730,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
             state.copy(
                 currentPositionMs = clamped,
-                durationMs = effectiveDuration,
-                isSeekable = isSeekable,
-                isLiveStream = isLive,
+                bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L),
+                durationMs = metrics.durationMs,
+                isSeekable = metrics.isSeekable,
+                isLiveStream = metrics.isLive,
                 primarySubtitleText = immediatePrimary,
                 secondarySubtitleText = immediateSecondary
             )
         }
     }
 
-    fun seekBy(deltaMs: Long) {
-        val player = _exoPlayer ?: return
-        val basePos = pendingSeekTargetMs ?: player.currentPosition.coerceAtLeast(0L)
-        seekTo(basePos + deltaMs)
-    }
-
     fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.25f, 4.0f)
+        speedBeforeLongPress = clamped
         val params = PlaybackParameters(clamped)
         _exoPlayer?.playbackParameters = params
         primaryTextCompanion?.playbackParameters = params
         secondaryTextCompanion?.playbackParameters = params
-        _uiState.update { it.copy(playbackSpeed = clamped) }
+        _uiState.update {
+            it.copy(
+                playbackSpeed = clamped,
+                isLongPressBoostActive = false
+            )
+        }
     }
 
     fun startLongPressSpeedBoost() {
@@ -1132,7 +1760,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val currentState = _uiState.value
         if (currentState.isLongPressBoostActive) return
         speedBeforeLongPress = currentState.playbackSpeed
-        val boostSpeed = currentState.preferences.longPressSpeed
+        val boostSpeed = currentState.preferences.longPressSpeed.coerceIn(0.5f, 4.0f)
         val params = PlaybackParameters(boostSpeed)
         player.playbackParameters = params
         primaryTextCompanion?.playbackParameters = params
@@ -1143,6 +1771,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 isLongPressBoostActive = true
             )
         }
+    }
+
+    fun updateLongPressBoostSpeed(speed: Float) {
+        val currentState = _uiState.value
+        if (!currentState.isLongPressBoostActive) return
+        val clamped = speed.coerceIn(0.5f, 4.0f)
+        val params = PlaybackParameters(clamped)
+        _exoPlayer?.playbackParameters = params
+        primaryTextCompanion?.playbackParameters = params
+        secondaryTextCompanion?.playbackParameters = params
+        _uiState.update { it.copy(playbackSpeed = clamped) }
     }
 
     fun endLongPressSpeedBoost() {
@@ -1161,14 +1800,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun retryPlayback() {
-        val pos = _uiState.value.currentPositionMs
+        attemptedVideoFallbacks.clear()
+        attemptedAudioFallbacks.clear()
+        recoveredSeekOutOfRangeForUri = false
+        hasReachedReadyForUri = false
+        disableMkvCuesSeekForUri = false
+        disableSubtitleTranscodingForUri = false
+        disabledFailingAudioForUri = false
+        val pos = _uiState.value.currentPositionMs.coerceAtLeast(lastSafePlaybackPosMs)
         buildAndPreparePlayer(startPositionMs = pos, playWhenReady = true)
     }
 
     // --- Audio Tracks & External Audio ---
 
     fun selectAudioTrack(track: AudioTrackInfo) {
+        if (!track.isSupported) {
+            showStatusNotice("${track.codec} audio is unsupported on this device")
+            return
+        }
         val player = _exoPlayer ?: return
+        if (player.isScrubbingModeEnabled) {
+            player.setScrubbingModeEnabled(false)
+        }
         val groups = player.currentTracks.groups
         if (track.groupIndex !in groups.indices) return
         val group = groups[track.groupIndex]
@@ -1192,6 +1845,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun disableAudioTrack() {
         val player = _exoPlayer ?: return
+        if (player.isScrubbingModeEnabled) {
+            player.setScrubbingModeEnabled(false)
+        }
         player.trackSelectionParameters = player.trackSelectionParameters
             .buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
@@ -1242,10 +1898,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setAudioSyncOffset(offsetMs: Long) {
         val clamped = offsetMs.coerceIn(-2000L, 2000L)
+        val prevOffset = _uiState.value.audioSyncOffsetMs
         val currentPos = _exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _uiState.value.currentPositionMs
         val wasPlaying = _exoPlayer?.isPlaying ?: true
-        val needsRebuild = _uiState.value.externalAudioUri != null &&
-            ((clamped < 0L) || (_uiState.value.audioSyncOffsetMs < 0L))
+        val crossingZeroCopyBoundary = (prevOffset <= 0L) != (clamped <= 0L)
+        val needsExtAudioClipRebuild = _uiState.value.externalAudioUri != null &&
+            ((clamped < 0L) || (prevOffset < 0L))
+        val needsRebuild = crossingZeroCopyBoundary || needsExtAudioClipRebuild
 
         _uiState.update { it.copy(audioSyncOffsetMs = clamped) }
         audioSyncProcessor.delayMs = clamped.coerceAtLeast(0L)
@@ -1543,8 +2202,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val companion = ExoPlayer.Builder(appContext)
             .setTrackSelector(selector)
             .setMediaSourceFactory(createMediaSourceFactory())
+            .setLoadControl(com.example.util.VishResourcePolicy.buildTextCompanionLoadControl(appContext))
             .build()
 
+        companion.setSeekParameters(SeekParameters.CLOSEST_SYNC)
         companion.volume = 0f
         companion.playbackParameters = mainPlayer.playbackParameters
 
@@ -1603,8 +2264,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun keepCompanionSynced(companion: ExoPlayer?, mainPosMs: Long, delayMs: Long) {
         val c = companion ?: return
+        if (c.playbackState == Player.STATE_IDLE) return
         val expected = (mainPosMs - delayMs).coerceAtLeast(0L)
-        if (abs(c.currentPosition - expected) > 220L) {
+        if (abs(c.currentPosition - expected) > 750L) {
             c.seekTo(expected)
         }
     }
@@ -1644,6 +2306,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         if (_uiState.value.videoDecoderMode == mode) return
+        attemptedVideoFallbacks.clear()
         val currentPos = _exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _uiState.value.currentPositionMs
         val wasPlaying = _exoPlayer?.isPlaying ?: true
         _uiState.update { it.copy(videoDecoderMode = mode) }
@@ -1658,6 +2321,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         if (_uiState.value.audioDecoderMode == mode) return
+        attemptedAudioFallbacks.clear()
         val currentPos = _exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _uiState.value.currentPositionMs
         val wasPlaying = _exoPlayer?.isPlaying ?: true
         _uiState.update { it.copy(audioDecoderMode = mode) }
@@ -1985,7 +2649,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             persistProgressAsync()
         }
         positionTickerJob?.cancel()
-        pendingSeekTargetMs = null
+        seekCoordinator.clear()
         releaseCompanionPlayers()
         _exoPlayer?.let { player ->
             if (VishPlaybackSessionHolder.activePlayer === player) {
@@ -2003,10 +2667,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        isPlayerScreenActive = false
+        endLongPressSpeedBoost()
         loadVideoJob?.cancel()
-        VishPlaybackSessionHolder.isBackgroundPlayEnabled = false
-        VishPlaybackSessionHolder.stopBackgroundService(appContext)
+        localFallbackProbeJob?.cancel()
+        val player = _exoPlayer
+        if (player != null && VishPlaybackSessionHolder.activePlayer === player) {
+            VishPlaybackSessionHolder.isBackgroundPlayEnabled = false
+            VishPlaybackSessionHolder.stopBackgroundService(appContext)
+        }
         releasePlayerInternal(saveProgress = true)
+        isInitializedForUri = null
         super.onCleared()
     }
 }

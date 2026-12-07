@@ -56,6 +56,7 @@ import com.example.data.model.PlaylistEntry
 import com.example.ui.components.MetadataChip
 import com.example.ui.components.VideoThumbnailBox
 import com.example.ui.icons.VishIcons
+import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.util.FormatUtils
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -463,8 +464,16 @@ private fun RecentHistoryCard(
         (entry.lastPositionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
+    val isAmoledBlack = LocalIsAmoledBlack.current
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = if (isAmoledBlack) {
+            MaterialTheme.colorScheme.surfaceContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = if (isAmoledBlack) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        } else null,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()

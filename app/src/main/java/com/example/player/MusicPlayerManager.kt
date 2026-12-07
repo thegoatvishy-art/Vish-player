@@ -14,23 +14,25 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.extractor.DefaultExtractorsFactory
 import com.example.data.local.PlaybackHistoryEntity
+import com.example.data.local.PlayerPreferences
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.VishDatabase
 import com.example.data.model.AudioItem
 import com.example.data.model.LyricsConfig
 import com.example.data.model.LyricsSource
 import com.example.data.model.LyricsStatus
+import com.example.data.model.LyricsTranslationMode
 import com.example.data.model.MusicRepeatMode
 import com.example.data.model.ParsedLyrics
 import com.example.data.model.ProviderLyricsOutcome
 import com.example.data.repository.MediaLibraryRepository
+import android.util.LruCache
+import com.example.util.VishMemoryTrimCoordinator
+import com.example.util.VishResourcePolicy
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,8 +42,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+
+val MUSIC_PLAYBACK_SPEEDS: List<Float> = listOf(
+    0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f
+)
 
 data class MusicUiState(
     val currentTrack: AudioItem? = null,
@@ -52,6 +57,7 @@ data class MusicUiState(
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
+    val isLongPressBoostActive: Boolean = false,
     val isShuffleEnabled: Boolean = false,
     val repeatMode: MusicRepeatMode = MusicRepeatMode.OFF,
     val isBackgroundPlayEnabled: Boolean = true,
@@ -65,7 +71,8 @@ data class MusicUiState(
     val lyricsStatus: LyricsStatus = LyricsStatus.IDLE,
     val lyricsStatusDetail: String? = null,
     val activeLyricsSource: LyricsSource? = null,
-    val lyricsProviderOutcomes: Map<LyricsSource, ProviderLyricsOutcome> = emptyMap()
+    val lyricsProviderOutcomes: Map<LyricsSource, ProviderLyricsOutcome> = emptyMap(),
+    val translationState: LyricsTranslationState = LyricsTranslationState()
 ) {
     val isCurrentFavourite: Boolean
         get() = currentTrack?.uri?.let { it in favouriteUris } == true
@@ -81,15 +88,8 @@ data class MusicUiState(
 class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
-    private val db = VishDatabase.getInstance(appContext)
-    private val repository = MediaLibraryRepository(
-        appContext,
-        db.playbackHistoryDao(),
-        db.safFolderDao(),
-        db.savedStreamDao(),
-        db.favouriteTrackDao()
-    )
-    private val prefsRepository = PreferencesRepository(appContext)
+    private val repository = MediaLibraryRepository.getInstance(appContext)
+    private val prefsRepository = PreferencesRepository.getInstance(appContext)
 
     private val _uiState = MutableStateFlow(MusicUiState())
     val uiState: StateFlow<MusicUiState> = _uiState.asStateFlow()
@@ -98,12 +98,24 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var tickerJob: Job? = null
     private var playJob: Job? = null
     private var lyricsJob: Job? = null
+    private var translationJob: Job? = null
     private var pendingSeekMs: Long? = null
     private var handleAudioFocusSetting: Boolean = true
     private var hasInitializedDefaults: Boolean = false
+    private var hasUserChangedSpeed: Boolean = false
+    private var speedBeforeLongPress: Float? = null
     private var latestLyricsConfig: LyricsConfig = LyricsConfig()
-    private val lyricsCache = ConcurrentHashMap<String, LyricsFetchResult>()
+    private val lyricsCacheLock = Any()
+    private val resourceBudget = VishResourcePolicy.currentBudget(appContext)
+    private val lyricsCache = LruCache<String, LyricsFetchResult>(resourceBudget.lyricsCacheEntries.coerceAtLeast(8))
+    private val lyricsTrimListenerKey = "music_lyrics_cache_${System.identityHashCode(this)}"
+    private val lyricsTrimListener = VishMemoryTrimCoordinator.TrimListener { retainFraction, _ ->
+        trimLyricsCache(retainFraction)
+        LyricsTranslationEngine.trimCache(retainFraction)
+    }
     private val lyricsRequestSeq = AtomicLong(0L)
+    private val translationRequestSeq = AtomicLong(0L)
+    private val pendingLyricsConfigWrites = java.util.concurrent.atomic.AtomicInteger(0)
 
     private val musicAudioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)
@@ -111,6 +123,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         .build()
 
     init {
+        LyricsTranslationEngine.configureCacheLimit(resourceBudget.lyricsTranslationCacheEntries)
+        VishMemoryTrimCoordinator.registerListener(
+            context = appContext,
+            key = lyricsTrimListenerKey,
+            listener = lyricsTrimListener
+        )
         viewModelScope.launch {
             repository.favouriteUris.collect { uris ->
                 _uiState.update { it.copy(favouriteUris = uris.toSet()) }
@@ -120,19 +138,36 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             prefsRepository.preferencesFlow.collect { prefs ->
                 handleAudioFocusSetting = prefs.handleAudioFocus
                 exoPlayer?.setAudioAttributes(musicAudioAttributes, prefs.handleAudioFocus)
+                val hasPendingLocalLyricsWrite = pendingLyricsConfigWrites.get() > 0
                 val prevLyricsCfg = latestLyricsConfig
-                latestLyricsConfig = prefs.lyricsConfig
+                if (!hasPendingLocalLyricsWrite) {
+                    latestLyricsConfig = prefs.lyricsConfig
+                }
                 if (!hasInitializedDefaults) {
                     hasInitializedDefaults = true
-                    _uiState.update { it.copy(isBackgroundPlayEnabled = prefs.defaultBackgroundPlayMusic) }
-                } else if (
+                    val restoredSpeed = prefs.musicPlaybackSpeed.coerceIn(0.5f, 4.0f)
+                    _uiState.update {
+                        it.copy(
+                            isBackgroundPlayEnabled = prefs.defaultBackgroundPlayMusic,
+                            playbackSpeed = if (hasUserChangedSpeed) it.playbackSpeed else restoredSpeed
+                        )
+                    }
+                    if (!hasUserChangedSpeed) {
+                        exoPlayer?.playbackParameters = PlaybackParameters(restoredSpeed)
+                    }
+                } else if (!hasPendingLocalLyricsWrite && (
                     prevLyricsCfg.selectedSource != prefs.lyricsConfig.selectedSource ||
                     prevLyricsCfg.preferWordSynced != prefs.lyricsConfig.preferWordSynced ||
                     prevLyricsCfg.autoFallbackLineSynced != prefs.lyricsConfig.autoFallbackLineSynced
-                ) {
+                )) {
                     _uiState.value.currentTrack?.let { active ->
                         fetchLyricsForTrackAsync(track = active, config = prefs.lyricsConfig, bypassCache = false)
                     }
+                } else if (!hasPendingLocalLyricsWrite && (
+                    prevLyricsCfg.translationMode != prefs.lyricsConfig.translationMode ||
+                    prevLyricsCfg.translationLanguageCode != prefs.lyricsConfig.translationLanguageCode
+                )) {
+                    syncTranslationForActiveLyrics(config = prefs.lyricsConfig, bypassCache = false)
                 }
             }
         }
@@ -142,6 +177,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val normalizedQueue = if (queue.isNotEmpty()) queue else listOf(track)
         val idx = normalizedQueue.indexOfFirst { it.uri == track.uri }.coerceAtLeast(0)
         lyricsJob?.cancel()
+        cancelTranslationJob()
         _uiState.update {
             it.copy(
                 queue = normalizedQueue,
@@ -154,6 +190,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 lyricsStatusDetail = null,
                 activeLyricsSource = null,
                 lyricsProviderOutcomes = emptyMap(),
+                translationState = LyricsTranslationState(),
                 errorMessage = null
             )
         }
@@ -195,6 +232,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             index < state.currentIndex -> (state.currentIndex - 1).coerceAtLeast(0)
             else -> state.currentIndex
         }
+        if (removingCurrent) {
+            cancelTranslationJob()
+        }
         _uiState.update {
             it.copy(
                 queue = updated,
@@ -206,7 +246,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 lyricsStatus = if (removingCurrent) LyricsStatus.SEARCHING else it.lyricsStatus,
                 lyricsStatusDetail = if (removingCurrent) null else it.lyricsStatusDetail,
                 activeLyricsSource = if (removingCurrent) null else it.activeLyricsSource,
-                lyricsProviderOutcomes = if (removingCurrent) emptyMap() else it.lyricsProviderOutcomes
+                lyricsProviderOutcomes = if (removingCurrent) emptyMap() else it.lyricsProviderOutcomes,
+                translationState = if (removingCurrent) LyricsTranslationState() else it.translationState
             )
         }
         if (removingCurrent) {
@@ -228,8 +269,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun selectLyricsSource(source: LyricsSource) {
         val updated = latestLyricsConfig.copy(selectedSource = source)
         latestLyricsConfig = updated
+        pendingLyricsConfigWrites.incrementAndGet()
         viewModelScope.launch {
-            prefsRepository.updateLyricsConfig(updated)
+            try {
+                prefsRepository.updateLyricsConfig(updated)
+            } finally {
+                pendingLyricsConfigWrites.decrementAndGet()
+            }
         }
         val activeTrack = _uiState.value.currentTrack ?: return
         fetchLyricsForTrackAsync(track = activeTrack, config = updated, bypassCache = false)
@@ -238,8 +284,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun updateLyricsConfig(config: LyricsConfig) {
         val prev = latestLyricsConfig
         latestLyricsConfig = config
+        pendingLyricsConfigWrites.incrementAndGet()
         viewModelScope.launch {
-            prefsRepository.updateLyricsConfig(config)
+            try {
+                prefsRepository.updateLyricsConfig(config)
+            } finally {
+                pendingLyricsConfigWrites.decrementAndGet()
+            }
         }
         if (
             prev.selectedSource != config.selectedSource ||
@@ -249,6 +300,143 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.value.currentTrack?.let { activeTrack ->
                 fetchLyricsForTrackAsync(track = activeTrack, config = config, bypassCache = false)
             }
+        } else if (
+            prev.translationMode != config.translationMode ||
+            prev.translationLanguageCode != config.translationLanguageCode
+        ) {
+            syncTranslationForActiveLyrics(config = config, bypassCache = false)
+        }
+    }
+
+    fun retryLyricsTranslation() {
+        syncTranslationForActiveLyrics(config = latestLyricsConfig, bypassCache = true)
+    }
+
+    private fun cancelTranslationJob() {
+        translationRequestSeq.incrementAndGet()
+        translationJob?.cancel()
+        translationJob = null
+    }
+
+    /**
+     * Translates ONLY the currently active [MusicUiState.lyrics] without querying any lyrics providers
+     * or altering the active lyrics source, original line texts, timestamps, or word-level timing.
+     */
+    private fun syncTranslationForActiveLyrics(
+        config: LyricsConfig,
+        bypassCache: Boolean
+    ) {
+        val seq = translationRequestSeq.incrementAndGet()
+        translationJob?.cancel()
+        translationJob = null
+
+        val activeLyrics = _uiState.value.lyrics
+        val targetLang = config.translationLanguageCode
+        if (config.translationMode == LyricsTranslationMode.ORIGINAL || activeLyrics.lines.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    translationState = LyricsTranslationState(
+                        status = LyricsTranslationStatus.IDLE,
+                        targetLanguageCode = targetLang
+                    )
+                )
+            }
+            return
+        }
+
+        val activeTrackUri = _uiState.value.currentTrack?.uri
+        val expectedFingerprint = LyricsTranslationEngine.cacheKey(activeLyrics, targetLang)
+
+        if (!bypassCache && activeLyrics.hasTranslationForLanguage(targetLang)) {
+            val cachedProvider = LyricsTranslationEngine.cachedProviderName(activeLyrics, targetLang)
+            _uiState.update {
+                it.copy(
+                    translationState = LyricsTranslationState(
+                        status = LyricsTranslationStatus.TRANSLATED,
+                        targetLanguageCode = targetLang,
+                        providerName = cachedProvider ?: activeLyrics.sourceLabel.ifBlank { "Embedded Track" },
+                        errorMessage = null,
+                        isFromEmbeddedTrack = cachedProvider == null
+                    )
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                translationState = LyricsTranslationState(
+                    status = LyricsTranslationStatus.TRANSLATING,
+                    targetLanguageCode = targetLang,
+                    providerName = LyricsTranslationEngine.provider.displayName,
+                    errorMessage = null,
+                    isFromEmbeddedTrack = false
+                )
+            )
+        }
+
+        translationJob = viewModelScope.launch {
+            val outcome = LyricsTranslationEngine.translateActiveLyrics(
+                activeLyrics = activeLyrics,
+                targetLanguageCode = targetLang,
+                bypassCache = bypassCache
+            )
+            if (seq != translationRequestSeq.get()) return@launch
+            val currentState = _uiState.value
+            if (activeTrackUri != null && currentState.currentTrack?.uri != activeTrackUri) return@launch
+            if (LyricsTranslationEngine.cacheKey(currentState.lyrics, targetLang) != expectedFingerprint) return@launch
+
+            when (outcome) {
+                is LyricsTranslationEngine.TranslateOutcome.Idle -> {
+                    _uiState.update {
+                        it.copy(
+                            translationState = LyricsTranslationState(
+                                status = LyricsTranslationStatus.IDLE,
+                                targetLanguageCode = targetLang
+                            )
+                        )
+                    }
+                }
+                is LyricsTranslationEngine.TranslateOutcome.Success -> {
+                    _uiState.update { state ->
+                        val translatedTexts = outcome.lyrics.lines.map { line ->
+                            line.resolveTranslation(targetLang).orEmpty()
+                        }
+                        val mergedIntoCurrent = if (translatedTexts.size == state.lyrics.lines.size) {
+                            LyricsTranslationEngine.mergeTranslatedLines(
+                                original = state.lyrics,
+                                targetLanguageCode = targetLang,
+                                translatedLines = translatedTexts
+                            )
+                        } else {
+                            outcome.lyrics
+                        }
+                        state.copy(
+                            lyrics = mergedIntoCurrent,
+                            translationState = LyricsTranslationState(
+                                status = LyricsTranslationStatus.TRANSLATED,
+                                targetLanguageCode = targetLang,
+                                providerName = outcome.providerName,
+                                errorMessage = null,
+                                isFromEmbeddedTrack = outcome.isFromEmbeddedTrack
+                            )
+                        )
+                    }
+                }
+                is LyricsTranslationEngine.TranslateOutcome.Failure -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            translationState = LyricsTranslationState(
+                                status = outcome.status,
+                                targetLanguageCode = targetLang,
+                                providerName = outcome.providerName,
+                                errorMessage = outcome.message,
+                                isFromEmbeddedTrack = false
+                            )
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -256,13 +444,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val activeTrack = _uiState.value.currentTrack
         val seq = lyricsRequestSeq.incrementAndGet()
         lyricsJob?.cancel()
+        cancelTranslationJob()
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isLyricsLoading = true,
                     lyricsError = null,
                     lyricsStatus = LyricsStatus.SEARCHING,
-                    lyricsStatusDetail = "Reading external lyrics file…"
+                    lyricsStatusDetail = "Reading external lyrics file…",
+                    translationState = LyricsTranslationState()
                 )
             }
             val parsed = repository.loadLyricsFromUri(uri)
@@ -275,16 +465,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             lyricsError = null,
                             lyricsStatus = LyricsStatus.LOADED,
                             lyricsStatusDetail = null,
-                            activeLyricsSource = null
+                            activeLyricsSource = null,
+                            translationState = LyricsTranslationState()
                         )
                     } else {
                         state.copy(
                             isLyricsLoading = false,
                             lyricsError = "Selected file did not contain readable LRC or TTML lyrics.",
                             lyricsStatus = LyricsStatus.NO_LYRICS_FOUND,
-                            lyricsStatusDetail = "Selected file did not contain readable LRC or TTML lyrics."
+                            lyricsStatusDetail = "Selected file did not contain readable LRC or TTML lyrics.",
+                            translationState = LyricsTranslationState()
                         )
                     }
+                }
+                if (parsed != null && parsed.lines.isNotEmpty()) {
+                    syncTranslationForActiveLyrics(config = latestLyricsConfig, bypassCache = false)
                 }
             }
         }
@@ -298,6 +493,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun clearLyrics() {
         lyricsRequestSeq.incrementAndGet()
         lyricsJob?.cancel()
+        cancelTranslationJob()
         _uiState.update {
             it.copy(
                 lyrics = ParsedLyrics(),
@@ -306,7 +502,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 lyricsStatus = LyricsStatus.IDLE,
                 lyricsStatusDetail = null,
                 activeLyricsSource = null,
-                lyricsProviderOutcomes = emptyMap()
+                lyricsProviderOutcomes = emptyMap(),
+                translationState = LyricsTranslationState()
             )
         }
     }
@@ -322,10 +519,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val seq = lyricsRequestSeq.incrementAndGet()
         lyricsJob?.cancel()
+        cancelTranslationJob()
         val key = lyricsCacheKey(track, config)
 
         if (!bypassCache) {
-            val cached = lyricsCache[key]
+            val cached = synchronized(lyricsCacheLock) { lyricsCache.get(key) }
             if (cached != null && cached.status == LyricsStatus.LOADED && cached.lyrics != null && cached.lyrics.lines.isNotEmpty()) {
                 _uiState.update { state ->
                     val mergedOutcomes = state.lyricsProviderOutcomes + cached.providerOutcomes
@@ -336,9 +534,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         lyricsStatus = LyricsStatus.LOADED,
                         lyricsStatusDetail = null,
                         activeLyricsSource = cached.activeSource ?: cached.lyrics.source,
-                        lyricsProviderOutcomes = mergedOutcomes
+                        lyricsProviderOutcomes = mergedOutcomes,
+                        translationState = LyricsTranslationState()
                     )
                 }
+                syncTranslationForActiveLyrics(config = latestLyricsConfig, bypassCache = false)
                 return
             }
 
@@ -358,7 +558,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         providerOutcomes = _uiState.value.lyricsProviderOutcomes,
                         queriedCount = 1
                     )
-                    lyricsCache[key] = quickResult
+                    synchronized(lyricsCacheLock) { lyricsCache.put(key, quickResult) }
                     _uiState.update {
                         it.copy(
                             lyrics = existingLyrics,
@@ -366,14 +566,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             lyricsError = null,
                             lyricsStatus = LyricsStatus.LOADED,
                             lyricsStatusDetail = null,
-                            activeLyricsSource = config.selectedSource
+                            activeLyricsSource = config.selectedSource,
+                            translationState = LyricsTranslationState()
                         )
                     }
+                    syncTranslationForActiveLyrics(config = latestLyricsConfig, bypassCache = false)
                     return
                 }
             }
         } else {
-            lyricsCache.remove(key)
+            synchronized(lyricsCacheLock) { lyricsCache.remove(key) }
         }
 
         lyricsJob = viewModelScope.launch {
@@ -386,7 +588,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     lyricsStatus = LyricsStatus.SEARCHING,
                     lyricsStatusDetail = "Searching for \"${track.title}\"…",
                     activeLyricsSource = if (config.selectedSource != LyricsSource.AUTO) config.selectedSource else null,
-                    lyricsProviderOutcomes = if (sameTrack && !bypassCache) state.lyricsProviderOutcomes else emptyMap()
+                    lyricsProviderOutcomes = if (sameTrack && !bypassCache) state.lyricsProviderOutcomes else emptyMap(),
+                    translationState = LyricsTranslationState()
                 )
             }
             val result = repository.findLyricsForTrack(
@@ -407,16 +610,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
             )
             if (result.status == LyricsStatus.LOADED && result.lyrics != null && result.lyrics.lines.isNotEmpty()) {
-                lyricsCache[lyricsCacheKey(track, config)] = result
+                val resolvedKey = lyricsCacheKey(track, config)
+                synchronized(lyricsCacheLock) { lyricsCache.put(resolvedKey, result) }
             }
             if (seq == lyricsRequestSeq.get() && _uiState.value.currentTrack?.uri == track.uri) {
+                val loadedLyrics = result.lyrics?.takeIf { it.lines.isNotEmpty() }
                 _uiState.update { state ->
                     val mergedOutcomes = if (config.selectedSource == LyricsSource.AUTO) {
                         result.providerOutcomes
                     } else {
                         state.lyricsProviderOutcomes + result.providerOutcomes
                     }
-                    val loadedLyrics = result.lyrics?.takeIf { it.lines.isNotEmpty() }
                     state.copy(
                         lyrics = loadedLyrics ?: ParsedLyrics(),
                         isLyricsLoading = false,
@@ -424,14 +628,19 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         lyricsStatus = if (loadedLyrics != null) LyricsStatus.LOADED else result.status,
                         lyricsStatusDetail = if (loadedLyrics != null) null else result.errorMessage,
                         activeLyricsSource = result.activeSource ?: loadedLyrics?.source,
-                        lyricsProviderOutcomes = mergedOutcomes
+                        lyricsProviderOutcomes = mergedOutcomes,
+                        translationState = LyricsTranslationState()
                     )
+                }
+                if (loadedLyrics != null) {
+                    syncTranslationForActiveLyrics(config = latestLyricsConfig, bypassCache = false)
                 }
             }
         }
     }
 
     fun pauseForExternalPlayback() {
+        endLongPressSpeedBoost()
         persistProgressAsync()
         exoPlayer?.pause()
     }
@@ -448,6 +657,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             player.seekTo(0L)
             player.play()
         } else if (player.isPlaying) {
+            endLongPressSpeedBoost()
             player.pause()
         } else {
             attachToPlaybackSession(player)
@@ -469,6 +679,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             else -> return
         }
         lyricsJob?.cancel()
+        cancelTranslationJob()
         _uiState.update {
             it.copy(
                 currentIndex = nextIndex,
@@ -480,6 +691,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 lyricsStatusDetail = null,
                 activeLyricsSource = null,
                 lyricsProviderOutcomes = emptyMap(),
+                translationState = LyricsTranslationState(),
                 errorMessage = null
             )
         }
@@ -505,6 +717,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         lyricsJob?.cancel()
+        cancelTranslationJob()
         _uiState.update {
             it.copy(
                 currentIndex = prevIndex,
@@ -516,6 +729,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 lyricsStatusDetail = null,
                 activeLyricsSource = null,
                 lyricsProviderOutcomes = emptyMap(),
+                translationState = LyricsTranslationState(),
                 errorMessage = null
             )
         }
@@ -551,9 +765,55 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.5f, 2.5f)
-        _uiState.update { it.copy(playbackSpeed = clamped) }
+        val clamped = speed.coerceIn(0.5f, 4.0f)
+        hasUserChangedSpeed = true
+        speedBeforeLongPress = null
+        _uiState.update {
+            it.copy(
+                playbackSpeed = clamped,
+                isLongPressBoostActive = false
+            )
+        }
         exoPlayer?.playbackParameters = PlaybackParameters(clamped)
+        viewModelScope.launch {
+            prefsRepository.setMusicPlaybackSpeed(clamped)
+        }
+    }
+
+    fun startLongPressSpeedBoost(initialBoostSpeed: Float = 2.0f) {
+        val state = _uiState.value
+        if (state.currentTrack == null || state.isLongPressBoostActive) return
+        speedBeforeLongPress = state.playbackSpeed
+        val boost = initialBoostSpeed.coerceIn(0.5f, 4.0f)
+        exoPlayer?.playbackParameters = PlaybackParameters(boost)
+        _uiState.update {
+            it.copy(
+                playbackSpeed = boost,
+                isLongPressBoostActive = true
+            )
+        }
+    }
+
+    fun updateLongPressBoostSpeed(speed: Float) {
+        if (!_uiState.value.isLongPressBoostActive) return
+        val clamped = speed.coerceIn(0.5f, 4.0f)
+        exoPlayer?.playbackParameters = PlaybackParameters(clamped)
+        _uiState.update { it.copy(playbackSpeed = clamped) }
+    }
+
+    fun endLongPressSpeedBoost() {
+        val state = _uiState.value
+        val previous = speedBeforeLongPress
+        if (!state.isLongPressBoostActive && previous == null) return
+        val restored = (previous ?: state.playbackSpeed).coerceIn(0.5f, 4.0f)
+        speedBeforeLongPress = null
+        exoPlayer?.playbackParameters = PlaybackParameters(restored)
+        _uiState.update {
+            it.copy(
+                playbackSpeed = restored,
+                isLongPressBoostActive = false
+            )
+        }
     }
 
     fun toggleBackgroundPlay() {
@@ -571,6 +831,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setNowPlayingExpanded(expanded: Boolean) {
+        if (!expanded) {
+            endLongPressSpeedBoost()
+        }
         _uiState.update {
             it.copy(
                 isNowPlayingExpanded = expanded,
@@ -580,16 +843,19 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopAndDismiss() {
+        endLongPressSpeedBoost()
         persistProgressAsync()
         tickerJob?.cancel()
         playJob?.cancel()
         lyricsJob?.cancel()
+        cancelTranslationJob()
         exoPlayer?.let { player ->
             if (VishPlaybackSessionHolder.activePlayer === player) {
                 VishPlaybackSessionHolder.isBackgroundPlayEnabled = false
                 VishPlaybackSessionHolder.attachPlayer(null)
                 VishPlaybackSessionHolder.stopBackgroundService(appContext)
             }
+            player.stop()
             player.release()
         }
         exoPlayer = null
@@ -665,16 +931,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private fun ensurePlayer(): ExoPlayer {
         exoPlayer?.let { return it }
 
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-        val dataSourceFactory = DefaultDataSource.Factory(appContext, httpFactory)
-        val extractorsFactory = DefaultExtractorsFactory()
-            .setConstantBitrateSeekingEnabled(true)
-            .setConstantBitrateSeekingAlwaysEnabled(true)
+        val dataSourceFactory = VishMediaSourceConfig.createDataSourceFactory(appContext)
+        val activePrefs = prefsRepository.currentCachedPreferences() ?: PlayerPreferences()
+        val extractorsFactory = VishMediaSourceConfig.createExtractorsFactory(activePrefs)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+            .setLoadErrorHandlingPolicy(VishLoadErrorHandlingPolicy(isOnline = false))
 
         val player = ExoPlayer.Builder(appContext)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(VishResourcePolicy.buildAudioLoadControl(appContext))
             .setAudioAttributes(musicAudioAttributes, handleAudioFocusSetting)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -729,11 +994,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val friendly = when (error.errorCode) {
+                    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                    PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ->
+                        "Audio codec unsupported on this device."
+                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ->
+                        "Audio file is corrupted, incomplete, or uses an unsupported container."
+                    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
+                        "Audio file could not be opened or was moved."
+                    else -> error.localizedMessage ?: "Unable to play audio track"
+                }
                 _uiState.update {
                     it.copy(
                         isBuffering = false,
                         isPlaying = false,
-                        errorMessage = error.localizedMessage ?: "Unable to play audio track"
+                        errorMessage = friendly
                     )
                 }
             }
@@ -812,7 +1088,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun trimLyricsCache(retainFraction: Float) {
+        synchronized(lyricsCacheLock) {
+            if (retainFraction <= 0f) {
+                lyricsCache.evictAll()
+            } else {
+                lyricsCache.trimToSize((lyricsCache.size() * retainFraction).toInt().coerceAtLeast(0))
+            }
+        }
+    }
+
+    internal fun lyricsCacheSizeForTest(): Int = synchronized(lyricsCacheLock) { lyricsCache.size() }
+    internal fun lyricsCacheMaxSizeForTest(): Int = synchronized(lyricsCacheLock) { lyricsCache.maxSize() }
+
     override fun onCleared() {
+        VishMemoryTrimCoordinator.unregisterListener(lyricsTrimListenerKey)
         stopAndDismiss()
         super.onCleared()
     }

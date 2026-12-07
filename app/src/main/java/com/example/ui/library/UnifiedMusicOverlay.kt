@@ -60,9 +60,13 @@ import com.example.player.MusicUiState
 import com.example.player.MusicViewModel
 import com.example.ui.components.ArtworkColorExtractor
 import com.example.ui.components.ArtworkThemePalette
+import com.example.ui.components.DockGlassBackdropLayer
 import com.example.ui.components.EqualizerBarsIndicator
 import com.example.ui.components.VishMotion
+import com.example.ui.components.computeInterpolatedPillWidthPx
 import com.example.ui.components.dockPillHeightDp
+import com.example.ui.components.liquidGlassAmbientShadow
+import com.example.ui.components.rememberDockResolvedVisuals
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.LocalIsAmoledBlack
 import kotlinx.coroutines.CancellationException
@@ -550,6 +554,8 @@ fun UnifiedMusicOverlayHost(
     }
     val fullTopBg = if (preferences.dynamicArtworkBackground && palette.darkSurfaceArgb != null) {
         palette.darkSurfaceColor(MaterialTheme.colorScheme.surface)
+    } else if (isAmoledBlack) {
+        AmoledBlack
     } else {
         ArtworkColorExtractor.darken(MaterialTheme.colorScheme.primaryContainer, 0.58f)
     }
@@ -599,12 +605,19 @@ fun UnifiedMusicOverlayHost(
             val windowWidthPx = with(density) { windowWidthDp.toPx() }.coerceAtLeast(1f)
             val windowHeightPx = with(density) { windowHeightDp.toPx() }.coerceAtLeast(1f)
 
+            val miniAppearance = preferences.effectiveMiniPlayerPillAppearance.normalized()
             val dockVisible = preferences.dockConfig.isVisible
             val dockPillHeight = dockPillHeightDp(preferences.dockConfig)
             val dockPillHeightPx = with(density) { dockPillHeight.toPx() }
             val maxBarWidthPx = with(density) { 560.dp.toPx() }
             val sidePadPx = with(density) { 14.dp.toPx() }
-            val pillWidthPx = minOf((windowWidthPx - sidePadPx * 2f).coerceAtLeast(0f), maxBarWidthPx)
+            val fullMaxWidthPx = minOf((windowWidthPx - sidePadPx * 2f).coerceAtLeast(0f), maxBarWidthPx)
+            val minSafeMiniWidthPx = with(density) { 184.dp.toPx() }
+            val pillWidthPx = computeInterpolatedPillWidthPx(
+                availableWidthPx = fullMaxWidthPx,
+                minSafeWidthPx = minSafeMiniWidthPx,
+                lengthFraction = miniAppearance.lengthFraction
+            ).coerceAtMost(windowWidthPx)
             val pillSideInsetPx = ((windowWidthPx - pillWidthPx) / 2f).coerceAtLeast(0f)
 
             val pillHeightDp = musicMiniPillHeightDp(preferences.popupPlayerConfig)
@@ -626,6 +639,9 @@ fun UnifiedMusicOverlayHost(
                 dockedFrac * (1f - (expFrac / MINI_BUBBLE_RELEASE).coerceIn(0f, 1f))
             }
 
+            val collapsedCornerPx = with(density) { miniAppearance.cornerRadiusDp.dp.toPx() }
+                .coerceIn(0f, pillHeightPx / 2f)
+
             // Expanded container frame (1f -> 2f)
             val expandFrame = playerContainerFrame(
                 progress = expandProgress,
@@ -634,7 +650,7 @@ fun UnifiedMusicOverlayHost(
                 collapsedHeight = pillHeightPx,
                 collapsedSideInset = pillSideInsetPx,
                 collapsedBottomInset = pillBottomInsetPx,
-                collapsedCornerRadius = pillHeightPx / 2f
+                collapsedCornerRadius = collapsedCornerPx
             )
 
             // Measured Dock button target rectangle (fallback to aligned bottom-end circle if not yet laid out)
@@ -721,24 +737,57 @@ fun UnifiedMusicOverlayHost(
             val currentHeightDp = with(density) { currentHeightPx.toDp() }
             val currentCornerDp = with(density) { currentCornerPx.toDp() }
 
+            val miniBorderBase = lerp(animatedMiniBg, miniContentColor, 0.16f)
+            val miniVisuals = rememberDockResolvedVisuals(
+                appearance = miniAppearance,
+                m3BaseColor = animatedMiniBg,
+                m3BorderColor = miniBorderBase,
+                m3ShadowElevation = if (isAmoledBlack) 0.dp else 10.dp,
+                m3TonalElevation = 0.dp,
+                glassTintColor = palette.accentColor(MaterialTheme.colorScheme.primary),
+                isOnDarkMediaBackdrop = hasArtPalette || preferences.popupPlayerConfig.backgroundStyle == PopupBackgroundStyle.HIGH_CONTRAST
+            )
+
             // Continuous visibility down to dock arrival (only subtle feather at final 2% for zero gap & zero pop)
             val dockArrivalAlpha = if (p < 1f) (p / 0.02f).coerceIn(0f, 1f) else 1f
             val baseSurfaceColor = when {
                 !popupEnabled -> lerp(dockBgColor, animatedFullBg, ((p / 2f) / 0.55f).coerceIn(0f, 1f))
-                p < 1f -> lerp(dockBgColor, animatedMiniBg, miniFraction)
-                else -> lerp(animatedMiniBg, animatedFullBg, (expandProgress / 0.45f).coerceIn(0f, 1f))
+                p < 1f -> lerp(dockBgColor, miniVisuals.containerColor, miniFraction)
+                else -> lerp(miniVisuals.containerColor, animatedFullBg, (expandProgress / 0.45f).coerceIn(0f, 1f))
             }
             val effectiveExpandForAlpha = if (popupEnabled) expandProgress else (p / 2f).coerceIn(0f, 1f)
             val backdropColor = baseSurfaceColor.copy(
-                alpha = containerBackdropAlpha(effectiveExpandForAlpha) * dockArrivalAlpha
+                alpha = (baseSurfaceColor.alpha * containerBackdropAlpha(effectiveExpandForAlpha) * dockArrivalAlpha)
+                    .coerceIn(0f, 1f)
             )
 
-            val miniBorderBase = lerp(animatedMiniBg, miniContentColor, 0.16f)
-            val currentBorderWidth = lerpFloat(dockBorderWidthDp.value, 1f, miniFraction).dp
+            val currentBorderWidth = lerpFloat(dockBorderWidthDp.value, if (miniVisuals.isGlass) 0.85f else 1f, miniFraction).dp
             val borderAlpha = ((1f - effectiveExpandForAlpha * 2.2f) * dockArrivalAlpha).coerceIn(0f, 1f)
-            val borderColor = lerp(dockBorderColor, miniBorderBase, miniFraction).copy(alpha = borderAlpha)
-            val shadowDp = with(density) {
-                lerpFloat(10f * dockArrivalAlpha, 0f, (effectiveExpandForAlpha / 0.4f).coerceIn(0f, 1f)).dp
+            val resolvedPillBorder: BorderStroke? = when {
+                borderAlpha <= 0.02f -> null
+                miniVisuals.isGlass && miniFraction > 0.35f -> {
+                    miniVisuals.scaledGlassRimBorder(
+                        alphaScale = borderAlpha,
+                        width = 0.85.dp
+                    )
+                }
+                else -> {
+                    val lerpedBorder = lerp(dockBorderColor, miniBorderBase, miniFraction)
+                    BorderStroke(
+                        width = currentBorderWidth,
+                        color = lerpedBorder.copy(alpha = (lerpedBorder.alpha * borderAlpha).coerceIn(0f, 1f))
+                    )
+                }
+            }
+            val targetMiniShadowPx = with(density) { miniVisuals.shadowElevation.toPx() }
+            val shadowDp = if (miniVisuals.isGlass && miniFraction > 0.35f) {
+                0.dp
+            } else {
+                with(density) {
+                    lerpFloat(10f * dockArrivalAlpha, targetMiniShadowPx * dockArrivalAlpha, miniFraction)
+                        .let { lerpFloat(it, 0f, (effectiveExpandForAlpha / 0.4f).coerceIn(0f, 1f)) }
+                        .dp
+                }
             }
             val miniDetailAlpha: () -> Float = {
                 ((morphState.progress.coerceIn(0f, 1f) - 0.18f) / 0.62f).coerceIn(0f, 1f)
@@ -748,21 +797,48 @@ fun UnifiedMusicOverlayHost(
             } else {
                 (1f - (miniFraction / 0.52f)).coerceIn(0f, 1f)
             }
+            val miniGlassStrength = ((1f - (expandProgress / 0.32f)).coerceIn(0f, 1f) * miniFraction)
+            val effectiveSurfaceColor = if (popupEnabled && miniVisuals.isGlass && miniGlassStrength > 0.01f) {
+                backdropColor.copy(alpha = (backdropColor.alpha * (1f - miniGlassStrength)).coerceIn(0f, 1f))
+            } else {
+                backdropColor
+            }
 
+            val morphShape = CappedRoundedShape(currentCornerDp.coerceAtLeast(0.dp))
             Surface(
-                color = backdropColor,
+                color = effectiveSurfaceColor,
                 contentColor = miniContentColor,
-                shape = CappedRoundedShape(currentCornerDp.coerceAtLeast(0.dp)),
+                shape = morphShape,
                 shadowElevation = shadowDp,
                 tonalElevation = 0.dp,
-                border = if (borderAlpha > 0.02f) BorderStroke(currentBorderWidth, borderColor) else null,
+                border = resolvedPillBorder,
                 modifier = Modifier
                     .offset { IntOffset(currentLeftPx.roundToInt(), currentTopPx.roundToInt()) }
                     .width(currentWidthDp)
                     .height(currentHeightDp)
                     .graphicsLayer { alpha = dockArrivalAlpha }
+                    .then(
+                        if (popupEnabled && miniVisuals.isGlass && miniGlassStrength > 0.01f) {
+                            Modifier.liquidGlassAmbientShadow(
+                                visuals = miniVisuals,
+                                shape = morphShape,
+                                strength = miniGlassStrength * dockArrivalAlpha
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    if (popupEnabled && miniVisuals.isGlass && miniGlassStrength > 0.01f) {
+                        DockGlassBackdropLayer(
+                            visuals = miniVisuals,
+                            shape = morphShape,
+                            reducedMotion = preferences.reducedMotion,
+                            strength = miniGlassStrength,
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
                     // Dock Equalizer emblem inside the morphing container right as it leaves/arrives at the Dock circle
                     if (dockCenterEqAlpha > 0.01f) {
                         Box(
@@ -844,6 +920,7 @@ fun UnifiedMusicOverlayHost(
                                 },
                                 detailAlpha = miniDetailAlpha,
                                 embedInMorphContainer = true,
+                                miniPillAppearance = miniAppearance,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -885,6 +962,7 @@ fun UnifiedMusicOverlayHost(
                                 onClearLyrics = { musicViewModel.clearLyrics() },
                                 onRemoveQueueItem = { musicViewModel.removeFromQueue(it) },
                                 onRetryLyrics = { musicViewModel.retryLoadLyrics() },
+                                onRetryLyricsTranslation = { musicViewModel.retryLyricsTranslation() },
                                 onSelectLyricsSource = { musicViewModel.selectLyricsSource(it) },
                                 onUpdateLyricsConfig = { musicViewModel.updateLyricsConfig(it) },
                                 isInteractiveMorphControlled = true,
@@ -898,7 +976,13 @@ fun UnifiedMusicOverlayHost(
                                         wasCancelled = wasCancelled
                                     )
                                 },
-                                onQueueVisibilityChange = { isQueueSheetOpen = it }
+                                onQueueVisibilityChange = { isQueueSheetOpen = it },
+                                controlPillAppearance = preferences.effectiveMusicControlPillAppearance,
+                                longPressBoostBaseSpeed = preferences.longPressSpeed,
+                                onStartLongPressBoost = { musicViewModel.startLongPressSpeedBoost(it) },
+                                onUpdateLongPressBoostSpeed = { musicViewModel.updateLongPressBoostSpeed(it) },
+                                onEndLongPressBoost = { musicViewModel.endLongPressSpeedBoost() },
+                                isFullPlayerActive = (musicState.isNowPlayingExpanded || expandProgress >= 0.65f) && !musicState.isLyricsExpanded
                             )
                         }
                     }

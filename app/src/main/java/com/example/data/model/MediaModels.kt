@@ -210,7 +210,8 @@ data class AudioTrackInfo(
     val sampleRateHz: Int,
     val bitrateBps: Int,
     val isSelected: Boolean,
-    val isExternal: Boolean = false
+    val isExternal: Boolean = false,
+    val isSupported: Boolean = true
 )
 
 data class SubtitleTrackInfo(
@@ -479,14 +480,49 @@ data class VideoPropertiesInfo(
     val dateModifiedSec: Long
 )
 
+data class MultiVideoPropertiesInfo(
+    val selectedCount: Int,
+    val totalSizeBytes: Long,
+    val totalDurationMs: Long,
+    val formatsSummary: String,
+    val locationsSummary: String,
+    val latestModifiedSec: Long,
+    val fileNamesPreview: List<String>
+)
+
+data class FolderPropertiesInfo(
+    val folderName: String,
+    val folderCount: Int = 1,
+    val locationPath: String,
+    val videoCount: Int,
+    val totalSizeBytes: Long,
+    val totalDurationMs: Long,
+    val lastModifiedSec: Long,
+    val storageSourceLabel: String,
+    val formatSummary: String = ""
+)
+
 sealed class FileActionResult {
     data class Success(val message: String) : FileActionResult()
+    data class PartialSuccess(
+        val succeededCount: Int,
+        val failedCount: Int,
+        val message: String,
+        val failureDetails: List<String> = emptyList()
+    ) : FileActionResult()
     data class Error(val message: String) : FileActionResult()
     data class RequiresUserConsent(
         val intentSender: IntentSender,
         val actionType: String,
         val targetUri: String,
-        val pendingNewName: String? = null
+        val pendingNewName: String? = null,
+        val targetUris: List<String> = if (targetUri.isNotBlank()) listOf(targetUri) else emptyList(),
+        val completedCountBeforeConsent: Int = 0,
+        val failedCountBeforeConsent: Int = 0,
+        val targetFolderIds: List<String> = emptyList(),
+        val targetFolderCount: Int = 0,
+        val folderRelativePathUpdates: Map<String, String> = emptyMap(),
+        val operationLabel: String = ""
     ) : FileActionResult()
 }
 
@@ -549,6 +585,82 @@ enum class ThemeMode(val label: String) {
     LIGHT("Light"),
     DARK("Dark"),
     AMOLED_BLACK("AMOLED Black")
+}
+
+enum class GlobalAppearanceMode(
+    val label: String,
+    val subtitle: String
+) {
+    MATERIAL_3(
+        label = "Material 3",
+        subtitle = "Clean Material 3 Expressive tonal surfaces"
+    ),
+    GLASS(
+        label = "Glass",
+        subtitle = "Layered translucent glass with specular light"
+    )
+}
+
+enum class AppLauncherIcon(
+    val aliasClassName: String,
+    val label: String,
+    val subtitle: String
+) {
+    ORIGINAL_PREMIUM(
+        aliasClassName = "com.example.LauncherAliasOriginal",
+        label = "Original Premium",
+        subtitle = "Signature faceted VISH mark"
+    ),
+    MINIMAL_MATERIAL(
+        aliasClassName = "com.example.LauncherAliasMinimal",
+        label = "Minimal Material",
+        subtitle = "Clean two-tone geometric"
+    ),
+    SOFT_GRADIENT(
+        aliasClassName = "com.example.LauncherAliasSoftGradient",
+        label = "Soft Gradient",
+        subtitle = "Luminous emerald prism"
+    ),
+    MONOCHROME(
+        aliasClassName = "com.example.LauncherAliasMonochrome",
+        label = "Monochrome",
+        subtitle = "Crisp adaptive ink"
+    ),
+    LIQUID_CRYSTAL(
+        aliasClassName = "com.example.LauncherAliasLiquidCrystal",
+        label = "Liquid Crystal",
+        subtitle = "Frosted emerald glass"
+    ),
+    FROSTED_OBSIDIAN(
+        aliasClassName = "com.example.LauncherAliasFrostedObsidian",
+        label = "Frosted Obsidian",
+        subtitle = "Smoked obsidian lens"
+    ),
+    AURORA_PRISM(
+        aliasClassName = "com.example.LauncherAliasAuroraPrism",
+        label = "Aurora Prism",
+        subtitle = "Iridescent aurora prism"
+    ),
+    MATERIAL_PREMIUM_1(
+        aliasClassName = "com.example.LauncherAliasMaterialPremium1",
+        label = "Material Premium 1",
+        subtitle = "Sculpted emerald Material 3"
+    ),
+    MATERIAL_PREMIUM_2(
+        aliasClassName = "com.example.LauncherAliasMaterialPremium2",
+        label = "Material Premium 2",
+        subtitle = "Cobalt & amber Material"
+    ),
+    GLASS_PREMIUM_1(
+        aliasClassName = "com.example.LauncherAliasGlassPremium1",
+        label = "Glass Premium 1",
+        subtitle = "Frosted cyan optical glass"
+    ),
+    GLASS_PREMIUM_2(
+        aliasClassName = "com.example.LauncherAliasGlassPremium2",
+        label = "Glass Premium 2",
+        subtitle = "Sapphire amethyst glass"
+    )
 }
 
 enum class AccentPalettePreset(val label: String, val previewHex: Long) {
@@ -629,16 +741,494 @@ enum class DockSearchButtonStyle(val label: String) {
     OUTLINED_CIRCLE("Outlined Circle")
 }
 
+enum class DockVisualStyle(val label: String) {
+    MATERIAL_3("Material 3"),
+    GLASS("Glass")
+}
+
+data class DockSurfaceAppearance(
+    val style: DockVisualStyle = DockVisualStyle.MATERIAL_3,
+    val opacity: Float = 1.0f,
+    val lengthFraction: Float = 0.76f,
+    val cornerRadiusDp: Int = 36,
+    val glassBlurDp: Float = DEFAULT_GLASS_BLUR_DP,
+    val followsGlobalAppearance: Boolean = true
+) {
+    fun normalized(): DockSurfaceAppearance = copy(
+        opacity = opacity.coerceIn(MIN_OPACITY, MAX_OPACITY),
+        lengthFraction = lengthFraction.coerceIn(MIN_LENGTH, MAX_LENGTH),
+        cornerRadiusDp = cornerRadiusDp.coerceIn(MIN_CORNER_DP, MAX_CORNER_DP),
+        glassBlurDp = glassBlurDp.coerceIn(MIN_BLUR_DP, MAX_BLUR_DP)
+    )
+
+    /**
+     * Resolves the runtime visual style for this surface:
+     * - When [followsGlobalAppearance] is true, synchronizes automatically with [globalMode].
+     * - When [followsGlobalAppearance] is false, preserves the explicit per-component [style] override.
+     */
+    fun resolveWith(globalMode: GlobalAppearanceMode): DockSurfaceAppearance {
+        val norm = normalized()
+        if (!norm.followsGlobalAppearance) return norm
+        val inheritedStyle = when (globalMode) {
+            GlobalAppearanceMode.MATERIAL_3 -> DockVisualStyle.MATERIAL_3
+            GlobalAppearanceMode.GLASS -> DockVisualStyle.GLASS
+        }
+        return norm.copy(style = inheritedStyle)
+    }
+
+    companion object {
+        const val MIN_OPACITY = 0.35f
+        const val MAX_OPACITY = 1.0f
+        const val MIN_LENGTH = 0.50f
+        const val MAX_LENGTH = 1.0f
+        const val MIN_CORNER_DP = 14
+        const val MAX_CORNER_DP = 36
+        const val MIN_BLUR_DP = 0f
+        const val MAX_BLUR_DP = 24f
+        const val DEFAULT_GLASS_BLUR_PERCENT = 0.60f
+        const val DEFAULT_GLASS_BLUR_DP = MAX_BLUR_DP * DEFAULT_GLASS_BLUR_PERCENT // 14.4f (60% blur)
+
+        val DefaultMainDock = DockSurfaceAppearance(
+            style = DockVisualStyle.MATERIAL_3,
+            opacity = 1.0f,
+            lengthFraction = 0.76f,
+            cornerRadiusDp = 36,
+            glassBlurDp = DEFAULT_GLASS_BLUR_DP,
+            followsGlobalAppearance = true
+        )
+
+        val DefaultMusicControlPill = DockSurfaceAppearance(
+            style = DockVisualStyle.MATERIAL_3,
+            opacity = 1.0f,
+            lengthFraction = 0.69f,
+            cornerRadiusDp = 36,
+            glassBlurDp = DEFAULT_GLASS_BLUR_DP,
+            followsGlobalAppearance = true
+        )
+
+        val DefaultMiniPlayerPill = DockSurfaceAppearance(
+            style = DockVisualStyle.MATERIAL_3,
+            opacity = 1.0f,
+            lengthFraction = 1.0f,
+            cornerRadiusDp = 36,
+            glassBlurDp = DEFAULT_GLASS_BLUR_DP,
+            followsGlobalAppearance = true
+        )
+
+        val DefaultPlayerControls = DockSurfaceAppearance(
+            style = DockVisualStyle.MATERIAL_3,
+            opacity = 1.0f,
+            lengthFraction = 1.0f,
+            cornerRadiusDp = 36,
+            glassBlurDp = DEFAULT_GLASS_BLUR_DP,
+            followsGlobalAppearance = true
+        )
+
+        // Phase 1-1.6 defaults preserved for existing Phase 1 installations on update.
+        val Phase1MainDock = DockSurfaceAppearance(
+            style = DockVisualStyle.GLASS,
+            opacity = 1.0f,
+            lengthFraction = 0.72f,
+            cornerRadiusDp = 36,
+            glassBlurDp = 24f,
+            followsGlobalAppearance = true
+        )
+
+        val Phase1MusicControlPill = DockSurfaceAppearance(
+            style = DockVisualStyle.GLASS,
+            opacity = 1.0f,
+            lengthFraction = 0.72f,
+            cornerRadiusDp = 36,
+            glassBlurDp = 24f,
+            followsGlobalAppearance = true
+        )
+
+        val Phase1MiniPlayerPill = DockSurfaceAppearance(
+            style = DockVisualStyle.GLASS,
+            opacity = 1.0f,
+            lengthFraction = 0.72f,
+            cornerRadiusDp = 36,
+            glassBlurDp = 24f,
+            followsGlobalAppearance = true
+        )
+
+        val Phase1PlayerControls = DockSurfaceAppearance(
+            style = DockVisualStyle.GLASS,
+            opacity = 1.0f,
+            lengthFraction = 0.72f,
+            cornerRadiusDp = 36,
+            glassBlurDp = 24f,
+            followsGlobalAppearance = true
+        )
+
+        // Legacy fallback defaults used exclusively when migrating existing pre-Phase-1
+        // installations that have missing individual keys, preventing unexpected visual flips.
+        val LegacyMainDock = DockSurfaceAppearance(
+            style = DockVisualStyle.MATERIAL_3,
+            opacity = 1.0f,
+            lengthFraction = 1.0f,
+            cornerRadiusDp = 34,
+            glassBlurDp = 12f,
+            followsGlobalAppearance = true
+        )
+
+        val LegacyMusicControlPill = DockSurfaceAppearance(
+            style = DockVisualStyle.MATERIAL_3,
+            opacity = 1.0f,
+            lengthFraction = 0.96f,
+            cornerRadiusDp = 34,
+            glassBlurDp = 12f,
+            followsGlobalAppearance = true
+        )
+
+        val LegacyMiniPlayerPill = DockSurfaceAppearance(
+            style = DockVisualStyle.MATERIAL_3,
+            opacity = 1.0f,
+            lengthFraction = 1.0f,
+            cornerRadiusDp = 32,
+            glassBlurDp = 12f,
+            followsGlobalAppearance = true
+        )
+
+        val LegacyPlayerControls = DockSurfaceAppearance(
+            style = DockVisualStyle.MATERIAL_3,
+            opacity = 0.88f,
+            lengthFraction = 0.88f,
+            cornerRadiusDp = 20,
+            glassBlurDp = 14f,
+            followsGlobalAppearance = true
+        )
+    }
+}
+
+enum class VideoPlayerButtonGroup(val label: String) {
+    SECONDARY_CONTROLS("Secondary Controls"),
+    TRANSPORT_CONTROLS("Transport Controls")
+}
+
+enum class VideoPlayerButtonShapeStyle(val label: String) {
+    CIRCLE("Circle"),
+    PILL("Pill"),
+    ROUNDED_SQUARE("Rounded")
+}
+
+enum class VideoPlayerButtonIconStyle(val label: String) {
+    STANDARD("Standard"),
+    FILLED("Filled"),
+    OUTLINED("Outlined")
+}
+
+enum class VideoPlayerButtonSurfaceOverride(val label: String) {
+    FOLLOW_BAR("Follow Mode"),
+    MATERIAL_3("Material 3"),
+    GLASS("Liquid Glass")
+}
+
+/**
+ * All individually customizable Video Player control buttons.
+ * Preserves [PlayerShortcutId] (10 entries) unchanged while adding HW Decoder
+ * and the primary transport controls (Previous, Play/Pause, Next).
+ */
+enum class VideoPlayerControlButtonId(
+    val label: String,
+    val group: VideoPlayerButtonGroup,
+    val defaultShape: VideoPlayerButtonShapeStyle,
+    val supportsShapeChoice: Boolean = true
+) {
+    DECODER_HW(
+        label = "HW Decoder",
+        group = VideoPlayerButtonGroup.SECONDARY_CONTROLS,
+        defaultShape = VideoPlayerButtonShapeStyle.CIRCLE,
+        supportsShapeChoice = false // HW decoder must remain genuinely circular
+    ),
+    LOCK(
+        label = "Lock Controls",
+        group = VideoPlayerButtonGroup.SECONDARY_CONTROLS,
+        defaultShape = VideoPlayerButtonShapeStyle.CIRCLE
+    ),
+    ORIENTATION(
+        label = "Orientation",
+        group = VideoPlayerButtonGroup.SECONDARY_CONTROLS,
+        defaultShape = VideoPlayerButtonShapeStyle.PILL
+    ),
+    SPEED(
+        label = "Playback Speed",
+        group = VideoPlayerButtonGroup.SECONDARY_CONTROLS,
+        defaultShape = VideoPlayerButtonShapeStyle.PILL
+    ),
+    ZOOM(
+        label = "Zoom & Fit",
+        group = VideoPlayerButtonGroup.SECONDARY_CONTROLS,
+        defaultShape = VideoPlayerButtonShapeStyle.PILL
+    ),
+    BACKGROUND_PLAY(
+        label = "Background Play",
+        group = VideoPlayerButtonGroup.SECONDARY_CONTROLS,
+        defaultShape = VideoPlayerButtonShapeStyle.CIRCLE
+    ),
+    PIP(
+        label = "Picture-in-Picture",
+        group = VideoPlayerButtonGroup.SECONDARY_CONTROLS,
+        defaultShape = VideoPlayerButtonShapeStyle.CIRCLE
+    ),
+    LONG_PRESS_SPEED(
+        label = "Hold 2x Speed",
+        group = VideoPlayerButtonGroup.SECONDARY_CONTROLS,
+        defaultShape = VideoPlayerButtonShapeStyle.PILL
+    ),
+    ASPECT_RATIO(
+        label = "Aspect Ratio",
+        group = VideoPlayerButtonGroup.SECONDARY_CONTROLS,
+        defaultShape = VideoPlayerButtonShapeStyle.PILL
+    ),
+    AUDIO_TRACK(
+        label = "Audio Track",
+        group = VideoPlayerButtonGroup.SECONDARY_CONTROLS,
+        defaultShape = VideoPlayerButtonShapeStyle.CIRCLE
+    ),
+    SUBTITLES(
+        label = "Subtitles",
+        group = VideoPlayerButtonGroup.SECONDARY_CONTROLS,
+        defaultShape = VideoPlayerButtonShapeStyle.CIRCLE
+    ),
+    PREVIOUS(
+        label = "Previous Video",
+        group = VideoPlayerButtonGroup.TRANSPORT_CONTROLS,
+        defaultShape = VideoPlayerButtonShapeStyle.CIRCLE
+    ),
+    PLAY_PAUSE(
+        label = "Play / Pause",
+        group = VideoPlayerButtonGroup.TRANSPORT_CONTROLS,
+        defaultShape = VideoPlayerButtonShapeStyle.CIRCLE
+    ),
+    NEXT(
+        label = "Next Video",
+        group = VideoPlayerButtonGroup.TRANSPORT_CONTROLS,
+        defaultShape = VideoPlayerButtonShapeStyle.CIRCLE
+    )
+}
+
+fun PlayerShortcutId.toControlButtonId(): VideoPlayerControlButtonId = when (this) {
+    PlayerShortcutId.LOCK -> VideoPlayerControlButtonId.LOCK
+    PlayerShortcutId.ORIENTATION -> VideoPlayerControlButtonId.ORIENTATION
+    PlayerShortcutId.SPEED -> VideoPlayerControlButtonId.SPEED
+    PlayerShortcutId.ZOOM -> VideoPlayerControlButtonId.ZOOM
+    PlayerShortcutId.BACKGROUND_PLAY -> VideoPlayerControlButtonId.BACKGROUND_PLAY
+    PlayerShortcutId.PIP -> VideoPlayerControlButtonId.PIP
+    PlayerShortcutId.LONG_PRESS_SPEED -> VideoPlayerControlButtonId.LONG_PRESS_SPEED
+    PlayerShortcutId.ASPECT_RATIO -> VideoPlayerControlButtonId.ASPECT_RATIO
+    PlayerShortcutId.AUDIO -> VideoPlayerControlButtonId.AUDIO_TRACK
+    PlayerShortcutId.SUBTITLES -> VideoPlayerControlButtonId.SUBTITLES
+}
+
+data class VideoPlayerButtonConfig(
+    val visible: Boolean = true,
+    val shapeStyle: VideoPlayerButtonShapeStyle = VideoPlayerButtonShapeStyle.CIRCLE,
+    val cornerRadiusDp: Int = 22,
+    val iconStyle: VideoPlayerButtonIconStyle = VideoPlayerButtonIconStyle.STANDARD,
+    val surfaceOverride: VideoPlayerButtonSurfaceOverride = VideoPlayerButtonSurfaceOverride.FOLLOW_BAR,
+    val opacityOverride: Float? = null,
+    val glassBlurOverrideDp: Float? = null,
+    val showBorder: Boolean = true,
+    val accentTint: Boolean = false
+) {
+    fun normalized(id: VideoPlayerControlButtonId): VideoPlayerButtonConfig {
+        val safeShape = if (id.supportsShapeChoice) shapeStyle else VideoPlayerButtonShapeStyle.CIRCLE
+        return copy(
+            shapeStyle = safeShape,
+            cornerRadiusDp = cornerRadiusDp.coerceIn(MIN_CORNER_DP, MAX_CORNER_DP),
+            opacityOverride = opacityOverride?.coerceIn(
+                DockSurfaceAppearance.MIN_OPACITY,
+                DockSurfaceAppearance.MAX_OPACITY
+            ),
+            glassBlurOverrideDp = glassBlurOverrideDp?.coerceIn(
+                DockSurfaceAppearance.MIN_BLUR_DP,
+                DockSurfaceAppearance.MAX_BLUR_DP
+            )
+        )
+    }
+
+    /**
+     * Resolves whether this individual button renders in Liquid Glass mode or Material 3 mode
+     * given the player bar's effective appearance (already synced with Global Appearance Mode).
+     */
+    fun resolveIsGlass(barEffectiveAppearance: DockSurfaceAppearance): Boolean = when (surfaceOverride) {
+        VideoPlayerButtonSurfaceOverride.FOLLOW_BAR -> barEffectiveAppearance.style == DockVisualStyle.GLASS
+        VideoPlayerButtonSurfaceOverride.MATERIAL_3 -> false
+        VideoPlayerButtonSurfaceOverride.GLASS -> true
+    }
+
+    /**
+     * Resolves a per-button [DockSurfaceAppearance] by merging individual overrides onto
+     * the player bar's effective appearance without mutating the shared bar config.
+     */
+    fun resolveAppearance(barEffectiveAppearance: DockSurfaceAppearance): DockSurfaceAppearance {
+        val isGlass = resolveIsGlass(barEffectiveAppearance)
+        return barEffectiveAppearance.copy(
+            style = if (isGlass) DockVisualStyle.GLASS else DockVisualStyle.MATERIAL_3,
+            opacity = opacityOverride ?: barEffectiveAppearance.opacity,
+            cornerRadiusDp = cornerRadiusDp,
+            glassBlurDp = glassBlurOverrideDp ?: barEffectiveAppearance.glassBlurDp,
+            followsGlobalAppearance = surfaceOverride == VideoPlayerButtonSurfaceOverride.FOLLOW_BAR
+        ).normalized()
+    }
+
+    companion object {
+        const val MIN_CORNER_DP = 8
+        const val MAX_CORNER_DP = 36
+    }
+}
+
+/**
+ * Single source of truth for per-button customization across both
+ * [com.example.ui.player.VideoPlayerScreen] and Settings → Dock Customization → Video Player Controls.
+ */
+data class VideoPlayerControlButtonsConfig(
+    val buttons: Map<VideoPlayerControlButtonId, VideoPlayerButtonConfig> = defaultButtons()
+) {
+    fun configFor(id: VideoPlayerControlButtonId): VideoPlayerButtonConfig =
+        (buttons[id] ?: defaultConfigFor(id)).normalized(id)
+
+    fun isVisible(id: VideoPlayerControlButtonId): Boolean = configFor(id).visible
+
+    fun withUpdated(
+        id: VideoPlayerControlButtonId,
+        config: VideoPlayerButtonConfig
+    ): VideoPlayerControlButtonsConfig {
+        val updated = buttons.toMutableMap()
+        updated[id] = config.normalized(id)
+        return copy(buttons = updated)
+    }
+
+    fun withUpdated(
+        id: VideoPlayerControlButtonId,
+        transform: (VideoPlayerButtonConfig) -> VideoPlayerButtonConfig
+    ): VideoPlayerControlButtonsConfig = withUpdated(id, transform(configFor(id)))
+
+    fun withReset(id: VideoPlayerControlButtonId): VideoPlayerControlButtonsConfig =
+        withUpdated(id, defaultConfigFor(id))
+
+    fun serialize(): String {
+        return VideoPlayerControlButtonId.entries.joinToString(";") { id ->
+            val cfg = configFor(id)
+            val opacityToken = cfg.opacityOverride?.let { "%.3f".format(java.util.Locale.US, it) } ?: "N"
+            val blurToken = cfg.glassBlurOverrideDp?.let { "%.2f".format(java.util.Locale.US, it) } ?: "N"
+            listOf(
+                id.name,
+                if (cfg.visible) "1" else "0",
+                cfg.shapeStyle.name,
+                cfg.cornerRadiusDp.toString(),
+                cfg.iconStyle.name,
+                cfg.surfaceOverride.name,
+                opacityToken,
+                blurToken,
+                if (cfg.showBorder) "1" else "0",
+                if (cfg.accentTint) "1" else "0"
+            ).joinToString("|")
+        }
+    }
+
+    companion object {
+        fun defaultConfigFor(id: VideoPlayerControlButtonId): VideoPlayerButtonConfig =
+            VideoPlayerButtonConfig(
+                visible = true,
+                shapeStyle = id.defaultShape,
+                cornerRadiusDp = when (id.defaultShape) {
+                    VideoPlayerButtonShapeStyle.CIRCLE -> 24
+                    VideoPlayerButtonShapeStyle.PILL -> 18
+                    VideoPlayerButtonShapeStyle.ROUNDED_SQUARE -> 14
+                },
+                iconStyle = VideoPlayerButtonIconStyle.STANDARD,
+                surfaceOverride = VideoPlayerButtonSurfaceOverride.FOLLOW_BAR,
+                opacityOverride = null,
+                glassBlurOverrideDp = null,
+                showBorder = true,
+                accentTint = false
+            ).normalized(id)
+
+        fun defaultButtons(): Map<VideoPlayerControlButtonId, VideoPlayerButtonConfig> =
+            VideoPlayerControlButtonId.entries.associateWith { defaultConfigFor(it) }
+
+        fun deserialize(raw: String?): VideoPlayerControlButtonsConfig {
+            val result = defaultButtons().toMutableMap()
+            if (raw.isNullOrBlank()) return VideoPlayerControlButtonsConfig(result)
+            raw.split(";").forEach { entry ->
+                val parts = entry.split("|")
+                if (parts.size < 10) return@forEach
+                val id = VideoPlayerControlButtonId.entries.find { it.name == parts[0] } ?: return@forEach
+                val def = defaultConfigFor(id)
+                val visible = parts[1] != "0"
+                val shapeStyle = VideoPlayerButtonShapeStyle.entries.find { it.name == parts[2] } ?: def.shapeStyle
+                val cornerRadiusDp = parts[3].toIntOrNull() ?: def.cornerRadiusDp
+                val iconStyle = VideoPlayerButtonIconStyle.entries.find { it.name == parts[4] } ?: def.iconStyle
+                val surfaceOverride = VideoPlayerButtonSurfaceOverride.entries.find { it.name == parts[5] }
+                    ?: def.surfaceOverride
+                val opacityOverride = parts[6].takeIf { it != "N" }?.toFloatOrNull()
+                val glassBlurOverrideDp = parts[7].takeIf { it != "N" }?.toFloatOrNull()
+                val showBorder = parts[8] != "0"
+                val accentTint = parts[9] == "1"
+                result[id] = VideoPlayerButtonConfig(
+                    visible = visible,
+                    shapeStyle = shapeStyle,
+                    cornerRadiusDp = cornerRadiusDp,
+                    iconStyle = iconStyle,
+                    surfaceOverride = surfaceOverride,
+                    opacityOverride = opacityOverride,
+                    glassBlurOverrideDp = glassBlurOverrideDp,
+                    showBorder = showBorder,
+                    accentTint = accentTint
+                ).normalized(id)
+            }
+            return VideoPlayerControlButtonsConfig(result)
+        }
+    }
+}
+
+/**
+ * Pure visual state specification for the Video Player Play/Pause button, matching
+ * the exact Music Player Play/Pause animation convention:
+ * - Playing (`isPlaying == true`): Pause icon + rounded-square morph (`14f` dp corner radius)
+ * - Paused (`isPlaying == false`): Play icon + circular pill (`24f` dp corner radius)
+ */
+data class VideoPlayerPlayPauseVisualState(
+    val showPauseIcon: Boolean,
+    val targetCornerRadiusDp: Float,
+    val targetScale: Float
+) {
+    companion object {
+        const val PLAYING_CORNER_DP = 14f
+        const val PAUSED_CORNER_DP = 24f
+
+        fun resolve(
+            isPlaying: Boolean,
+            isPressed: Boolean,
+            reducedMotion: Boolean
+        ): VideoPlayerPlayPauseVisualState {
+            val targetCorner = if (isPlaying) PLAYING_CORNER_DP else PAUSED_CORNER_DP
+            val targetScale = when {
+                isPressed -> 0.88f
+                isPlaying && !reducedMotion -> 1.03f
+                else -> 1f
+            }
+            return VideoPlayerPlayPauseVisualState(
+                showPauseIcon = isPlaying,
+                targetCornerRadiusDp = targetCorner,
+                targetScale = targetScale
+            )
+        }
+    }
+}
+
 data class DockCustomizationConfig(
     val isVisible: Boolean = true,
     val showLabels: Boolean = false,
     val showSearchButton: Boolean = true,
-    val pillStyle: DockPillStyle = DockPillStyle.FLOATING_PILL,
+    val pillStyle: DockPillStyle = DockPillStyle.SOFT_CAPSULE,
     val indicatorStyle: DockIndicatorStyle = DockIndicatorStyle.PILL,
     val indicatorAnimation: DockIndicatorAnimation = DockIndicatorAnimation.JELLY_SPRING,
-    val dockSpacingDp: Int = 12,
+    val dockSpacingDp: Int = 16,
     val searchButtonStyle: DockSearchButtonStyle = DockSearchButtonStyle.PRIMARY_CIRCLE,
-    val iconScale: Float = 1.0f,
+    val iconScale: Float = 1.16f,
     val dockOrder: List<DockDestination> = DockDestination.DEFAULT_ORDER
 ) {
     val showPlayResumeButton: Boolean get() = showSearchButton
@@ -688,10 +1278,97 @@ data class PopupPlayerConfig(
     val swipeDownCollapse: Boolean = true
 )
 
-enum class LyricsFontStyle(val label: String) {
-    BOLD_EXPRESSIVE("Expressive Bold"),
-    CLEAN_SANS("Clean Sans"),
-    SERIF_EDITORIAL("Editorial Serif")
+enum class LyricsFontStyle(val label: String, val sampleTag: String) {
+    BOLD_EXPRESSIVE("Expressive Bold", "Default Bold"),
+    CLEAN_SANS("Clean Sans", "Space Grotesk"),
+    SERIF_EDITORIAL("Editorial Serif", "Classic Serif"),
+    SOFT_MONO("Studio Mono", "JetBrains Mono")
+}
+
+enum class LyricsTranslationMode(
+    val label: String,
+    val description: String
+) {
+    ORIGINAL("Original", "Show original lyrics only"),
+    DUAL_LINE("Dual-line", "Show original lyrics alongside matching translation"),
+    REPLACE_ORIGINAL("Replace Original", "Show translated lyrics, falling back to original when missing")
+}
+
+data class LyricsTranslationLanguage(
+    val code: String,
+    val displayName: String,
+    val nativeName: String
+)
+
+object LyricsTranslationCatalog {
+    val SUPPORTED_LANGUAGES: List<LyricsTranslationLanguage> = listOf(
+        LyricsTranslationLanguage("en", "English", "English"),
+        LyricsTranslationLanguage("es", "Spanish", "Español"),
+        LyricsTranslationLanguage("fr", "French", "Français"),
+        LyricsTranslationLanguage("de", "German", "Deutsch"),
+        LyricsTranslationLanguage("it", "Italian", "Italiano"),
+        LyricsTranslationLanguage("pt", "Portuguese", "Português"),
+        LyricsTranslationLanguage("ja", "Japanese", "日本語"),
+        LyricsTranslationLanguage("ko", "Korean", "한국어"),
+        LyricsTranslationLanguage("zh-hans", "Chinese (Simplified)", "简体中文"),
+        LyricsTranslationLanguage("zh-hant", "Chinese (Traditional)", "繁體中文"),
+        LyricsTranslationLanguage("hi", "Hindi", "हिन्दी"),
+        LyricsTranslationLanguage("ta", "Tamil", "தமிழ்"),
+        LyricsTranslationLanguage("te", "Telugu", "తెలుగు"),
+        LyricsTranslationLanguage("bn", "Bengali", "বাংলা"),
+        LyricsTranslationLanguage("pa", "Punjabi", "ਪੰਜਾਬੀ"),
+        LyricsTranslationLanguage("mr", "Marathi", "मराठी"),
+        LyricsTranslationLanguage("ur", "Urdu", "اردو"),
+        LyricsTranslationLanguage("ar", "Arabic", "العربية"),
+        LyricsTranslationLanguage("fa", "Persian", "فارسی"),
+        LyricsTranslationLanguage("ru", "Russian", "Русский"),
+        LyricsTranslationLanguage("uk", "Ukrainian", "Українська"),
+        LyricsTranslationLanguage("tr", "Turkish", "Türkçe"),
+        LyricsTranslationLanguage("id", "Indonesian", "Bahasa Indonesia"),
+        LyricsTranslationLanguage("ms", "Malay", "Bahasa Melayu"),
+        LyricsTranslationLanguage("vi", "Vietnamese", "Tiếng Việt"),
+        LyricsTranslationLanguage("th", "Thai", "ไทย"),
+        LyricsTranslationLanguage("nl", "Dutch", "Nederlands"),
+        LyricsTranslationLanguage("pl", "Polish", "Polski"),
+        LyricsTranslationLanguage("sv", "Swedish", "Svenska"),
+        LyricsTranslationLanguage("el", "Greek", "Ελληνικά")
+    )
+
+    fun normalizeCode(raw: String?): String =
+        raw.orEmpty().trim().replace('_', '-').lowercase(java.util.Locale.ROOT)
+
+    fun findByCode(rawCode: String?): LyricsTranslationLanguage {
+        val norm = normalizeCode(rawCode)
+        return SUPPORTED_LANGUAGES.firstOrNull { it.code == norm }
+            ?: SUPPORTED_LANGUAGES.firstOrNull { baseLanguageSubtag(it.code) == baseLanguageSubtag(norm) }
+            ?: SUPPORTED_LANGUAGES.first()
+    }
+
+    fun baseLanguageSubtag(normalizedCode: String): String =
+        normalizedCode.substringBefore('-').trim()
+
+    fun matchesLanguageTag(sourceTag: String, selectedCode: String): Boolean {
+        val src = normalizeCode(sourceTag)
+        val sel = normalizeCode(selectedCode)
+        if (src.isBlank() || sel.isBlank()) return false
+        if (src == sel) return true
+        if ((sel == "zh-hans" || sel == "zh-cn" || sel == "zh-sg") &&
+            (src == "zh-hans" || src == "zh-cn" || src == "zh-sg" || src == "zh")
+        ) return true
+        if ((sel == "zh-hant" || sel == "zh-tw" || sel == "zh-hk" || sel == "zh-mo") &&
+            (src == "zh-hant" || src == "zh-tw" || src == "zh-hk" || src == "zh-mo")
+        ) return true
+        val srcBase = baseLanguageSubtag(src)
+        val selBase = baseLanguageSubtag(sel)
+        if (srcBase == "zh" || selBase == "zh") return false
+        return srcBase == selBase && (src == srcBase || sel == selBase)
+    }
+
+    fun formatTagDisplay(rawTag: String): String {
+        val norm = normalizeCode(rawTag)
+        return SUPPORTED_LANGUAGES.firstOrNull { matchesLanguageTag(norm, it.code) }?.displayName
+            ?: norm.uppercase(java.util.Locale.ROOT)
+    }
 }
 
 enum class LyricsHighlightStyle(val label: String) {
@@ -778,7 +1455,9 @@ data class LyricsConfig(
     val selectedSource: LyricsSource = LyricsSource.AUTO,
     val syncOffsetMs: Long = 0L,
     val preferWordSynced: Boolean = true,
-    val autoFallbackLineSynced: Boolean = true
+    val autoFallbackLineSynced: Boolean = true,
+    val translationMode: LyricsTranslationMode = LyricsTranslationMode.ORIGINAL,
+    val translationLanguageCode: String = "en"
 )
 
 data class LyricWord(
@@ -789,15 +1468,37 @@ data class LyricWord(
 data class LyricLine(
     val timestampMs: Long?,
     val text: String,
-    val words: List<LyricWord> = emptyList()
-)
+    val words: List<LyricWord> = emptyList(),
+    val translation: String? = null,
+    val translationsByLang: Map<String, String> = emptyMap(),
+    val romanization: String? = null
+) {
+    val hasAnyTranslation: Boolean
+        get() = !translation.isNullOrBlank() || translationsByLang.values.any { it.isNotBlank() }
+
+    /**
+     * Strictly matches [selectedLanguageCode] when the source provides language-tagged
+     * translations, never returning a different language as fallback. If a source only
+     * carries an untagged translation (no language keys anywhere on the line), returns it.
+     */
+    fun resolveTranslation(selectedLanguageCode: String): String? {
+        if (translationsByLang.isNotEmpty()) {
+            val matchedEntry = translationsByLang.entries.firstOrNull { (tag, value) ->
+                value.isNotBlank() && LyricsTranslationCatalog.matchesLanguageTag(tag, selectedLanguageCode)
+            }
+            return matchedEntry?.value?.takeIf { it.isNotBlank() }
+        }
+        return translation?.takeIf { it.isNotBlank() }
+    }
+}
 
 data class ParsedLyrics(
     val lines: List<LyricLine> = emptyList(),
     val isSynchronized: Boolean = false,
     val hasWordTiming: Boolean = false,
     val sourceLabel: String = "",
-    val source: LyricsSource? = null
+    val source: LyricsSource? = null,
+    val availableTranslationLanguages: List<String> = emptyList()
 ) {
     val syncType: LyricsSyncType
         get() = when {
@@ -806,6 +1507,12 @@ data class ParsedLyrics(
             isSynchronized -> LyricsSyncType.LINE_SYNCED
             else -> LyricsSyncType.UNSYNCED
         }
+
+    val hasAnyTranslationData: Boolean
+        get() = lines.any { it.hasAnyTranslation }
+
+    fun hasTranslationForLanguage(selectedLanguageCode: String): Boolean =
+        lines.any { it.resolveTranslation(selectedLanguageCode) != null }
 }
 
 data class ProviderLyricsOutcome(
@@ -827,11 +1534,15 @@ enum class SettingsCategory(
 ) {
     APPEARANCE(
         title = "Appearance",
-        helpText = "Customize app theme (Light, Dark, System), Material You Dynamic Color, accent color presets, reduced motion, and dynamic artwork backdrops."
+        helpText = "Customize app theme (Light, Dark, System Default, AMOLED Black), Material You Dynamic Color, accent color presets, reduced motion, and dynamic artwork backdrops."
     ),
     PLAYER(
         title = "Player",
         helpText = "Configure default screen orientation, aspect ratio, zoom memory, PiP, background playback, resume behavior, and bottom-left player shortcuts."
+    ),
+    PLAYER_LAYOUT(
+        title = "Player Layout",
+        helpText = "Customize player screen orientation, aspect ratio, bottom-left player shortcuts, and video player control pill Material 3 or Glass styling."
     ),
     CODECS(
         title = "Codecs and Playback",
@@ -859,7 +1570,7 @@ enum class SettingsCategory(
     ),
     DOCK(
         title = "Dock Customization",
-        helpText = "Customize the four-item floating dock pill, swipe or long-press drag navigation, selection indicator style & spring animation, spacing, labels, and the circular Play/Resume button."
+        helpText = "Independently customize the Main Bottom Dock, Music Player Control Pill, and Mini Player Dock Pill: Material 3 or Glass style, transparency, length, corner radius, blur, and live previews."
     ),
     ABOUT(
         title = "About, Updates and Credits",
@@ -918,6 +1629,31 @@ data class AudioFolder(
     val previewArtUri: String? get() = tracks.firstOrNull { !it.albumArtUri.isNullOrBlank() }?.albumArtUri
 }
 
+data class AudioPropertiesInfo(
+    val fileName: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val formatLabel: String,
+    val sizeBytes: Long,
+    val durationMs: Long,
+    val audioCodec: String,
+    val bitrateLabel: String,
+    val sampleRateLabel: String,
+    val location: String,
+    val dateModifiedSec: Long
+)
+
+data class MultiAudioPropertiesInfo(
+    val selectedCount: Int,
+    val totalSizeBytes: Long,
+    val totalDurationMs: Long,
+    val formatsSummary: String,
+    val locationsSummary: String,
+    val latestModifiedSec: Long,
+    val fileNamesPreview: List<String>
+)
+
 object StreamUrlValidator {
     fun isValidStreamUrl(rawUrl: String): Boolean {
         val trimmed = rawUrl.trim()
@@ -939,5 +1675,46 @@ object StreamUrlValidator {
             val host = trimmed.substringAfter("://").substringBefore('/')
             host.ifBlank { "Network Stream" }
         }
+    }
+}
+
+object SpeedGestureMath {
+    val SPEED_PRESETS: List<Float> = listOf(
+        0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f
+    )
+
+    fun nearestPresetIndex(
+        speed: Float,
+        presets: List<Float> = SPEED_PRESETS
+    ): Int {
+        if (presets.isEmpty()) return 0
+        var bestIdx = 0
+        var bestDist = Float.MAX_VALUE
+        presets.forEachIndexed { index, preset ->
+            val dist = abs(preset - speed)
+            if (dist < bestDist) {
+                bestDist = dist
+                bestIdx = index
+            }
+        }
+        return bestIdx
+    }
+
+    /**
+     * Maps horizontal drag delta while long-pressing to discrete speed steps.
+     * Dragging right increases speed; dragging left decreases speed; always clamped within [presets].
+     */
+    fun computeAdjustedSpeed(
+        baseSpeed: Float,
+        dragDeltaX: Float,
+        stepWidthPx: Float,
+        presets: List<Float> = SPEED_PRESETS
+    ): Float {
+        if (presets.isEmpty()) return baseSpeed.coerceIn(0.5f, 4.0f)
+        val safeStep = stepWidthPx.coerceAtLeast(1f)
+        val baseIndex = nearestPresetIndex(baseSpeed, presets)
+        val stepOffset = (dragDeltaX / safeStep).toInt()
+        val targetIndex = (baseIndex + stepOffset).coerceIn(0, presets.lastIndex)
+        return presets[targetIndex]
     }
 }

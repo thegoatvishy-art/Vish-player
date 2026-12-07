@@ -64,6 +64,41 @@ object FileManagementUtils {
         return RenameValidationResult.Valid(fullFileName = fullFileName, baseName = trimmed)
     }
 
+    /**
+     * Validates a user-entered folder name, rejecting empty names, dot-prefixed/trailing names,
+     * illegal path characters, and duplicate sibling folder names.
+     */
+    fun validateFolderRename(
+        rawInput: String,
+        currentFolderName: String,
+        siblingFolderNames: Collection<String>
+    ): RenameValidationResult {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) {
+            return RenameValidationResult.Invalid("Folder name cannot be empty.")
+        }
+        if (trimmed == "." || trimmed == ".." || trimmed.startsWith(".") || trimmed.endsWith(".")) {
+            return RenameValidationResult.Invalid("Folder name cannot start or end with a dot.")
+        }
+        if (trimmed.length > 120) {
+            return RenameValidationResult.Invalid("Folder name is too long (max 120 characters).")
+        }
+        if (trimmed.any { it in forbiddenChars || it.code < 32 }) {
+            return RenameValidationResult.Invalid("Folder name contains invalid characters (/ \\ : * ? \" < > |).")
+        }
+        if (trimmed.equals(currentFolderName.trim(), ignoreCase = true)) {
+            return RenameValidationResult.Invalid("Enter a different folder name.")
+        }
+        val isDuplicate = siblingFolderNames.any { sibling ->
+            !sibling.equals(currentFolderName.trim(), ignoreCase = true) &&
+                sibling.equals(trimmed, ignoreCase = true)
+        }
+        if (isDuplicate) {
+            return RenameValidationResult.Invalid("A folder named \"$trimmed\" already exists.")
+        }
+        return RenameValidationResult.Valid(fullFileName = trimmed, baseName = trimmed)
+    }
+
     fun formatReadableLocation(uriString: String, folderName: String): String {
         val decoded = Uri.decode(uriString)
         val afterPrimary = decoded.substringAfter("primary:", "")

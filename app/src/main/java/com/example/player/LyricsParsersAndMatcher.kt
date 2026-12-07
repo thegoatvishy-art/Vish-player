@@ -6,6 +6,7 @@ import com.example.data.model.LyricLine
 import com.example.data.model.LyricWord
 import com.example.data.model.LyricsSource
 import com.example.data.model.LyricsSyncType
+import com.example.data.model.LyricsTranslationCatalog
 import com.example.data.model.ParsedLyrics
 import com.example.data.model.ProviderLyricsOutcome
 import org.json.JSONArray
@@ -301,6 +302,12 @@ object LyricsMatchScorer {
 
 object TtmlLyricsParser {
 
+    private data class HeadTimedMetadata(
+        val translationsByLang: Map<String, String> = emptyMap(),
+        val untaggedTranslation: String? = null,
+        val romanization: String? = null
+    )
+
     fun parse(ttml: String, sourceLabel: String = "", source: LyricsSource? = null): ParsedLyrics {
         if (ttml.isBlank()) return ParsedLyrics(sourceLabel = sourceLabel, source = source)
         return try {
@@ -309,72 +316,74 @@ object TtmlLyricsParser {
             }
             val builder = factory.newDocumentBuilder()
             val doc = builder.parse(InputSource(StringReader(ttml.trim())))
+            val headMetadataByKey = parseHeadTranslationAndTransliterationMetadata(doc)
             val lines = mutableListOf<LyricLine>()
             val pNodes = doc.getElementsByTagName("p")
 
             for (i in 0 until pNodes.length) {
                 val pElem = pNodes.item(i) as? Element ?: continue
+                val pRole = readRoleAttribute(pElem)
+                if (pRole.equals("x-translation", ignoreCase = true) ||
+                    pRole.equals("x-roman", ignoreCase = true)
+                ) {
+                    continue
+                }
+
                 val pBegin = parseTtmlTimestampMs(pElem.getAttribute("begin"))
                 val words = mutableListOf<LyricWord>()
                 val fullText = StringBuilder()
+                val taggedTranslations = linkedMapOf<String, StringBuilder>()
+                val untaggedTranslationBuilder = StringBuilder()
+                val romanBuilder = StringBuilder()
 
-                val children = pElem.childNodes
-                for (j in 0 until children.length) {
-                    val child = children.item(j)
-                    when (child.nodeType) {
-                        Node.TEXT_NODE -> {
-                            val txt = child.textContent ?: ""
-                            if (words.isNotEmpty() && txt.isBlank() && !words.last().text.endsWith(" ")) {
-                                val last = words.removeAt(words.lastIndex)
-                                words.add(last.copy(text = last.text + " "))
-                            }
-                            fullText.append(txt)
-                        }
-                        Node.ELEMENT_NODE -> {
-                            val el = child as Element
-                            val tagName = el.tagName.substringAfter(':').lowercase(Locale.ROOT)
-                            when (tagName) {
-                                "span" -> {
-                                    val roleAttr = el.getAttribute("ttm:role").ifBlank { el.getAttribute("role") }
-                                    if (roleAttr.equals("x-translation", ignoreCase = true) ||
-                                        roleAttr.equals("x-roman", ignoreCase = true)
-                                    ) {
-                                        continue
-                                    }
-                                    val spanBegin = parseTtmlTimestampMs(el.getAttribute("begin"))
-                                    val rawSpan = el.textContent ?: ""
-                                    val normalizedWord = rawSpan.replace(Regex("\\s+"), " ")
-                                    if (normalizedWord.isNotBlank()) {
-                                        val wordTs = spanBegin ?: pBegin
-                                        if (wordTs != null && spanBegin != null) {
-                                            val prefixed = if (words.isNotEmpty() &&
-                                                !words.last().text.endsWith(" ") &&
-                                                !normalizedWord.startsWith(" ")
-                                            ) {
-                                                " $normalizedWord"
-                                            } else {
-                                                normalizedWord
-                                            }
-                                            words.add(LyricWord(timestampMs = wordTs, text = prefixed))
-                                        }
-                                        fullText.append(rawSpan)
-                                    }
-                                }
-                                "br" -> fullText.append(' ')
-                            }
-                        }
+                collectParagraphChildren(
+                    parent = pElem,
+                    pBegin = pBegin,
+                    words = words,
+                    fullText = fullText,
+                    taggedTranslations = taggedTranslations,
+                    untaggedTranslationBuilder = untaggedTranslationBuilder,
+                    romanBuilder = romanBuilder
+                )
+
+                val lineKey = pElem.getAttribute("itunes:key")
+                    .ifBlank { pElem.getAttribute("xml:id") }
+                    .ifBlank { pElem.getAttribute("id") }
+                    .trim()
+                val headMeta = if (lineKey.isNotEmpty()) headMetadataByKey[lineKey] else null
+                headMeta?.translationsByLang?.forEach { (langKey, text) ->
+                    if (text.isNotBlank()) {
+                        val existing = taggedTranslations.getOrPut(langKey) { StringBuilder() }
+                        if (existing.isEmpty()) existing.append(text)
                     }
+                }
+                if (untaggedTranslationBuilder.isEmpty() && !headMeta?.untaggedTranslation.isNullOrBlank()) {
+                    untaggedTranslationBuilder.append(headMeta.untaggedTranslation)
+                }
+                if (romanBuilder.isEmpty() && !headMeta?.romanization.isNullOrBlank()) {
+                    romanBuilder.append(headMeta.romanization)
                 }
 
                 val combined = fullText.toString().replace(Regex("\\s+"), " ").trim()
                 if (combined.isNotBlank()) {
                     val cleanWords = words.toList()
                     val startMs = pBegin ?: cleanWords.firstOrNull()?.timestampMs
+                    val translationsMap = taggedTranslations.mapNotNull { (lang, sb) ->
+                        val cleaned = normalizeTtmlText(sb.toString())
+                        if (cleaned.isNotEmpty()) lang to cleaned else null
+                    }.toMap(LinkedHashMap())
+                    val untagged = normalizeTtmlText(untaggedTranslationBuilder.toString()).takeIf { it.isNotEmpty() }
+                    val cleanRoman = normalizeTtmlText(romanBuilder.toString()).takeIf { it.isNotEmpty() }
+                    val primaryTranslation = translationsMap.values.firstOrNull() ?: untagged
+
                     lines.add(
                         LyricLine(
                             timestampMs = startMs,
                             text = if (cleanWords.isNotEmpty()) cleanWords.joinToString("") { it.text }.trim() else combined,
-                            words = cleanWords
+                            words = cleanWords,
+                            translation = primaryTranslation,
+                            translationsByLang = translationsMap,
+                            romanization = cleanRoman
                         )
                     )
                 }
@@ -382,17 +391,196 @@ object TtmlLyricsParser {
 
             if (lines.isEmpty()) return ParsedLyrics(sourceLabel = sourceLabel, source = source)
             val sorted = lines.sortedBy { it.timestampMs ?: Long.MAX_VALUE }
+            val availableLanguages = sorted
+                .flatMap { it.translationsByLang.keys }
+                .distinct()
             ParsedLyrics(
                 lines = sorted,
                 isSynchronized = sorted.any { it.timestampMs != null },
                 hasWordTiming = sorted.any { it.words.size > 1 },
                 sourceLabel = sourceLabel,
-                source = source
+                source = source,
+                availableTranslationLanguages = availableLanguages
             )
         } catch (_: Exception) {
             ParsedLyrics(sourceLabel = sourceLabel, source = source)
         }
     }
+
+    private fun collectParagraphChildren(
+        parent: Element,
+        pBegin: Long?,
+        words: MutableList<LyricWord>,
+        fullText: StringBuilder,
+        taggedTranslations: MutableMap<String, StringBuilder>,
+        untaggedTranslationBuilder: StringBuilder,
+        romanBuilder: StringBuilder
+    ) {
+        val children = parent.childNodes
+        for (j in 0 until children.length) {
+            val child = children.item(j)
+            when (child.nodeType) {
+                Node.TEXT_NODE -> {
+                    val txt = child.textContent ?: ""
+                    if (words.isNotEmpty() && txt.isBlank() && !words.last().text.endsWith(" ")) {
+                        val last = words.removeAt(words.lastIndex)
+                        words.add(last.copy(text = last.text + " "))
+                    }
+                    fullText.append(txt)
+                }
+                Node.ELEMENT_NODE -> {
+                    val el = child as Element
+                    val tagName = el.tagName.substringAfter(':').lowercase(Locale.ROOT)
+                    when (tagName) {
+                        "span" -> {
+                            val roleAttr = readRoleAttribute(el)
+                            if (roleAttr.equals("x-translation", ignoreCase = true)) {
+                                val transText = normalizeTtmlText(el.textContent ?: "")
+                                if (transText.isNotEmpty()) {
+                                    val langTag = LyricsTranslationCatalog.normalizeCode(readLangAttribute(el))
+                                    if (langTag.isNotEmpty()) {
+                                        val sb = taggedTranslations.getOrPut(langTag) { StringBuilder() }
+                                        if (sb.isNotEmpty()) sb.append(' ')
+                                        sb.append(transText)
+                                    } else {
+                                        if (untaggedTranslationBuilder.isNotEmpty()) untaggedTranslationBuilder.append(' ')
+                                        untaggedTranslationBuilder.append(transText)
+                                    }
+                                }
+                                continue
+                            }
+                            if (roleAttr.equals("x-roman", ignoreCase = true)) {
+                                val romanText = normalizeTtmlText(el.textContent ?: "")
+                                if (romanText.isNotEmpty()) {
+                                    if (romanBuilder.isNotEmpty()) romanBuilder.append(' ')
+                                    romanBuilder.append(romanText)
+                                }
+                                continue
+                            }
+
+                            if (hasSpecialRoleDescendants(el)) {
+                                collectParagraphChildren(
+                                    parent = el,
+                                    pBegin = parseTtmlTimestampMs(el.getAttribute("begin")) ?: pBegin,
+                                    words = words,
+                                    fullText = fullText,
+                                    taggedTranslations = taggedTranslations,
+                                    untaggedTranslationBuilder = untaggedTranslationBuilder,
+                                    romanBuilder = romanBuilder
+                                )
+                                continue
+                            }
+
+                            val spanBegin = parseTtmlTimestampMs(el.getAttribute("begin"))
+                            val rawSpan = el.textContent ?: ""
+                            val normalizedWord = rawSpan.replace(Regex("\\s+"), " ")
+                            if (normalizedWord.isNotBlank()) {
+                                val wordTs = spanBegin ?: pBegin
+                                if (wordTs != null && spanBegin != null) {
+                                    val prefixed = if (words.isNotEmpty() &&
+                                        !words.last().text.endsWith(" ") &&
+                                        !normalizedWord.startsWith(" ")
+                                    ) {
+                                        " $normalizedWord"
+                                    } else {
+                                        normalizedWord
+                                    }
+                                    words.add(LyricWord(timestampMs = wordTs, text = prefixed))
+                                }
+                                fullText.append(rawSpan)
+                            }
+                        }
+                        "br" -> fullText.append(' ')
+                    }
+                }
+            }
+        }
+    }
+
+    private fun hasSpecialRoleDescendants(element: Element): Boolean {
+        val spans = element.getElementsByTagName("*")
+        for (i in 0 until spans.length) {
+            val childEl = spans.item(i) as? Element ?: continue
+            val role = readRoleAttribute(childEl)
+            if (role.equals("x-translation", ignoreCase = true) ||
+                role.equals("x-roman", ignoreCase = true)
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun parseHeadTranslationAndTransliterationMetadata(
+        doc: org.w3c.dom.Document
+    ): Map<String, HeadTimedMetadata> {
+        val result = linkedMapOf<String, MutableHeadMeta>()
+        val allElements = doc.getElementsByTagName("*")
+        for (i in 0 until allElements.length) {
+            val el = allElements.item(i) as? Element ?: continue
+            val localTag = el.tagName.substringAfter(':').lowercase(Locale.ROOT)
+            when (localTag) {
+                "translation" -> {
+                    val lang = LyricsTranslationCatalog.normalizeCode(readLangAttribute(el))
+                    val textNodes = el.getElementsByTagName("*")
+                    for (k in 0 until textNodes.length) {
+                        val textEl = textNodes.item(k) as? Element ?: continue
+                        if (!textEl.tagName.substringAfter(':').equals("text", ignoreCase = true)) continue
+                        val targetKey = textEl.getAttribute("for").trim()
+                        val value = normalizeTtmlText(textEl.textContent ?: "")
+                        if (targetKey.isNotEmpty() && value.isNotEmpty()) {
+                            val bucket = result.getOrPut(targetKey) { MutableHeadMeta() }
+                            if (lang.isNotEmpty()) {
+                                bucket.translationsByLang[lang] = value
+                            } else if (bucket.untaggedTranslation == null) {
+                                bucket.untaggedTranslation = value
+                            }
+                        }
+                    }
+                }
+                "transliteration" -> {
+                    val textNodes = el.getElementsByTagName("*")
+                    for (k in 0 until textNodes.length) {
+                        val textEl = textNodes.item(k) as? Element ?: continue
+                        if (!textEl.tagName.substringAfter(':').equals("text", ignoreCase = true)) continue
+                        val targetKey = textEl.getAttribute("for").trim()
+                        val value = normalizeTtmlText(textEl.textContent ?: "")
+                        if (targetKey.isNotEmpty() && value.isNotEmpty()) {
+                            val bucket = result.getOrPut(targetKey) { MutableHeadMeta() }
+                            if (bucket.romanization == null) {
+                                bucket.romanization = value
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return result.mapValues { (_, v) ->
+            HeadTimedMetadata(
+                translationsByLang = v.translationsByLang.toMap(),
+                untaggedTranslation = v.untaggedTranslation,
+                romanization = v.romanization
+            )
+        }
+    }
+
+    private class MutableHeadMeta(
+        val translationsByLang: LinkedHashMap<String, String> = linkedMapOf(),
+        var untaggedTranslation: String? = null,
+        var romanization: String? = null
+    )
+
+    private fun readRoleAttribute(el: Element): String =
+        el.getAttribute("ttm:role").ifBlank { el.getAttribute("role") }.trim()
+
+    private fun readLangAttribute(el: Element): String =
+        el.getAttribute("xml:lang")
+            .ifBlank { el.getAttribute("ttm:lang") }
+            .ifBlank { el.getAttribute("lang") }
+            .trim()
+
+    private fun normalizeTtmlText(raw: String): String =
+        raw.replace(Regex("\\s+"), " ").trim()
 
     fun parseTtmlTimestampMs(raw: String?): Long? {
         val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -570,8 +758,28 @@ object KrcDecoder {
                 } else {
                     item.optString("text", item.optString("words", "")).trim()
                 }
+                val itemTranslation = item.optString("translation", "").trim().takeIf { it.isNotEmpty() }
+                val itemTranslationLang = LyricsTranslationCatalog.normalizeCode(
+                    item.optString("translationLanguage", item.optString("translationLang", ""))
+                )
+                val itemTranslationsMap = if (itemTranslation != null && itemTranslationLang.isNotEmpty()) {
+                    mapOf(itemTranslationLang to itemTranslation)
+                } else {
+                    emptyMap()
+                }
+                val itemRomanization = item.optString("romanization", item.optString("transliteration", ""))
+                    .trim().takeIf { it.isNotEmpty() }
                 if (text.isNotEmpty()) {
-                    lines.add(LyricLine(timestampMs = lineTimeMs, text = text, words = words))
+                    lines.add(
+                        LyricLine(
+                            timestampMs = lineTimeMs,
+                            text = text,
+                            words = words,
+                            translation = itemTranslation,
+                            translationsByLang = itemTranslationsMap,
+                            romanization = itemRomanization
+                        )
+                    )
                 }
             }
             if (lines.isNotEmpty()) {
@@ -583,7 +791,8 @@ object KrcDecoder {
                     isSynchronized = sorted.any { it.timestampMs != null },
                     hasWordTiming = sorted.any { it.words.size > 1 },
                     sourceLabel = sourceLabel,
-                    source = source
+                    source = source,
+                    availableTranslationLanguages = sorted.flatMap { it.translationsByLang.keys }.distinct()
                 )
             }
         }

@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -52,9 +54,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
@@ -63,6 +67,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.IntOffset
+import com.example.data.model.GlobalAppearanceMode
+import com.example.ui.theme.LocalGlobalAppearanceMode
+import com.example.ui.theme.LocalIsAmoledBlack
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -163,7 +173,7 @@ fun rememberDeceleratingOrbitAngle(
         while (isActive && (latestActive || velocity > 0.05f)) {
             withInfiniteAnimationFrameNanos { frameNanos ->
                 if (lastNanos != 0L) {
-                    val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    val dt = normalizeAnimationDeltaSeconds(frameNanos, lastNanos)
                     val targetVel = if (latestActive) 28f * latestSpeed else 0f
                     val rate = if (latestActive) 5.5f else 3.8f
                     velocity += (targetVel - velocity) * (dt * rate).coerceAtMost(1f)
@@ -235,7 +245,7 @@ fun LiquidPillProgressBackground(
         var lastNanos = withInfiniteAnimationFrameNanos { it }
         while (isActive && latestAnimateWave) {
             withInfiniteAnimationFrameNanos { now ->
-                val seconds = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                val seconds = normalizeAnimationDeltaSeconds(now, lastNanos)
                 lastNanos = now
                 phase.floatValue = (phase.floatValue + seconds * 3.2f) % (2f * PI.toFloat())
             }
@@ -295,14 +305,64 @@ data class ArtworkThemePalette(
 
 object ArtworkColorExtractor {
 
+    private const val TARGET_PALETTE_EDGE_PX = 96
+
+    private val paletteCacheLock = Any()
+    private var paletteCache = android.util.LruCache<String, ArtworkThemePalette>(48)
+    private val paletteTrimListener = com.example.util.VishMemoryTrimCoordinator.TrimListener { retainFraction, _ ->
+        trimCache(retainFraction)
+    }
+
+    private fun ensureCacheCapacity(context: Context) {
+        val desired = com.example.util.VishResourcePolicy.currentBudget(context)
+            .artworkPaletteCacheEntries
+            .coerceAtLeast(12)
+        synchronized(paletteCacheLock) {
+            if (paletteCache.maxSize() != desired) {
+                paletteCache.resize(desired)
+            }
+        }
+        com.example.util.VishMemoryTrimCoordinator.registerListener(
+            context = context,
+            key = "artwork_palette_cache",
+            listener = paletteTrimListener
+        )
+    }
+
+    fun trimCache(retainFraction: Float) {
+        synchronized(paletteCacheLock) {
+            if (retainFraction <= 0f) {
+                paletteCache.evictAll()
+            } else {
+                paletteCache.trimToSize((paletteCache.size() * retainFraction).toInt().coerceAtLeast(0))
+            }
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    fun cacheSizeForTest(): Int = synchronized(paletteCacheLock) { paletteCache.size() }
+
+    @androidx.annotation.VisibleForTesting
+    fun clearCacheForTest() = trimCache(0f)
+
     suspend fun extract(context: Context, artUri: String): ArtworkThemePalette = withContext(Dispatchers.IO) {
         if (artUri.isBlank()) return@withContext ArtworkThemePalette()
-        val bitmap = decodeDownsampledBitmap(context, artUri) ?: return@withContext ArtworkThemePalette()
-        try {
+        ensureCacheCapacity(context)
+        synchronized(paletteCacheLock) {
+            paletteCache.get(artUri)?.let { return@withContext it }
+        }
+        val allowRgb565 = com.example.util.VishResourcePolicy.currentBudget(context).allowRgb565Bitmaps
+        val bitmap = decodeDownsampledBitmap(context, artUri, allowRgb565)
+            ?: return@withContext ArtworkThemePalette()
+        val palette = try {
             computePalette(bitmap)
         } finally {
             bitmap.recycle()
         }
+        synchronized(paletteCacheLock) {
+            paletteCache.put(artUri, palette)
+        }
+        palette
     }
 
     fun darken(color: Color, factor: Float): Color {
@@ -313,24 +373,61 @@ object ArtworkColorExtractor {
         return lerp(color, Color.White, factor.coerceIn(0f, 1f))
     }
 
-    private fun decodeDownsampledBitmap(context: Context, artUri: String): Bitmap? {
-        val uri = runCatching { Uri.parse(artUri) }.getOrNull() ?: return null
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = 4
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        val streamBmp = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                BitmapFactory.decodeStream(input, null, options)
+    private fun computeInSampleSize(srcWidth: Int, srcHeight: Int, maxEdgePx: Int): Int {
+        var inSampleSize = 1
+        if (srcHeight > maxEdgePx || srcWidth > maxEdgePx) {
+            val halfHeight = srcHeight / 2
+            val halfWidth = srcWidth / 2
+            while ((halfHeight / inSampleSize) >= maxEdgePx && (halfWidth / inSampleSize) >= maxEdgePx) {
+                inSampleSize *= 2
             }
-        }.getOrNull()
-        if (streamBmp != null) return streamBmp
+        }
+        return inSampleSize.coerceAtLeast(1)
+    }
+
+    private fun decodeDownsampledBitmap(
+        context: Context,
+        artUri: String,
+        allowRgb565: Boolean
+    ): Bitmap? {
+        val uri = runCatching { Uri.parse(artUri) }.getOrNull() ?: return null
+        val preferredCfg = if (allowRgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val gotStreamBounds = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, bounds)
+                bounds.outWidth > 0 && bounds.outHeight > 0
+            } ?: false
+        }.getOrDefault(false)
+
+        if (gotStreamBounds) {
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, TARGET_PALETTE_EDGE_PX)
+                inPreferredConfig = preferredCfg
+            }
+            val streamBmp = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    BitmapFactory.decodeStream(input, null, decodeOpts)
+                }
+            }.getOrNull()
+            if (streamBmp != null) return streamBmp
+        }
 
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(context, uri)
             val embedded = retriever.embeddedPicture ?: return null
-            BitmapFactory.decodeByteArray(embedded, 0, embedded.size, options)
+            val embBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(embedded, 0, embedded.size, embBounds)
+            val embSample = if (embBounds.outWidth > 0 && embBounds.outHeight > 0) {
+                computeInSampleSize(embBounds.outWidth, embBounds.outHeight, TARGET_PALETTE_EDGE_PX)
+            } else 4
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = embSample
+                inPreferredConfig = preferredCfg
+            }
+            BitmapFactory.decodeByteArray(embedded, 0, embedded.size, decodeOpts)
         } catch (_: Exception) {
             null
         } finally {
@@ -470,6 +567,8 @@ fun WavyArtworkRing(
     var phase by remember { mutableFloatStateOf(0f) }
     var velocity by remember { mutableFloatStateOf(0f) }
     val latestActive by rememberUpdatedState(activeMotion)
+    val systemStatus = rememberGlassSystemStatus()
+    val ringPath = remember { Path() }
 
     LaunchedEffect(activeMotion, reducedMotion) {
         if (reducedMotion) {
@@ -487,7 +586,7 @@ fun WavyArtworkRing(
         while (isActive && (latestActive || velocity > 0.01f)) {
             withInfiniteAnimationFrameNanos { frameNanos ->
                 if (lastNanos != 0L) {
-                    val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    val dt = normalizeAnimationDeltaSeconds(frameNanos, lastNanos)
                     val target = if (latestActive) 1.35f else 0f
                     velocity += (target - velocity) * (dt * 4.2f).coerceAtMost(1f)
                     if (velocity <= 0.01f && !latestActive) {
@@ -508,35 +607,41 @@ fun WavyArtworkRing(
         label = "wavy_art_amp"
     )
 
-    Canvas(modifier = modifier) {
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val strokePx = strokeWidth.toPx()
-        val radius = (minOf(cx, cy) - strokePx * 1.5f).coerceAtLeast(1f)
-        val waveAmp = strokePx * waveAmpScale
-        val safeLobes = lobes.coerceAtLeast(8)
-        val samples = safeLobes * 6
-        val path = Path()
-
-        for (i in 0..samples) {
-            val theta = (i.toDouble() / samples.toDouble()) * 2.0 * PI
-            val r = radius + waveAmp * sin(safeLobes * theta + phase)
-            val x = cx + (r * cos(theta)).toFloat()
-            val y = cy + (r * sin(theta)).toFloat()
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        path.close()
-
-        drawPath(
-            path = path,
-            color = ringColor,
-            style = Stroke(
+    Box(
+        modifier = modifier.drawWithCache {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val strokePx = strokeWidth.toPx()
+            val radius = (minOf(cx, cy) - strokePx * 1.5f).coerceAtLeast(1f)
+            val safeLobes = lobes.coerceAtLeast(8)
+            val samples = resolveWaveSampleCount(safeLobes * 6, systemStatus.renderTier)
+            val ringStroke = Stroke(
                 width = strokePx,
                 cap = StrokeCap.Round,
                 join = StrokeJoin.Round
             )
-        )
-    }
+
+            onDrawBehind {
+                val waveAmp = strokePx * waveAmpScale
+                val currentPhase = phase
+                ringPath.rewind()
+                for (i in 0..samples) {
+                    val theta = (i.toDouble() / samples.toDouble()) * 2.0 * PI
+                    val r = radius + waveAmp * sin(safeLobes * theta + currentPhase)
+                    val x = cx + (r * cos(theta)).toFloat()
+                    val y = cy + (r * sin(theta)).toFloat()
+                    if (i == 0) ringPath.moveTo(x, y) else ringPath.lineTo(x, y)
+                }
+                ringPath.close()
+
+                drawPath(
+                    path = ringPath,
+                    color = ringColor,
+                    style = ringStroke
+                )
+            }
+        }
+    )
 }
 
 @Composable
@@ -590,9 +695,9 @@ fun WavySeekBar(
         onTick = haptics::tick
     )
 
-    val wavePhase = if (activeMotion) {
+    val wavePhaseState: State<Float> = if (activeMotion) {
         val transition = rememberInfiniteTransition(label = "wavy_seek_bar")
-        val phase by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
@@ -601,122 +706,184 @@ fun WavySeekBar(
             ),
             label = "wavy_seek_phase"
         )
-        phase
     } else {
-        0f
+        remember { mutableFloatStateOf(0f) }
     }
 
-    Canvas(
+    val systemStatus = rememberGlassSystemStatus()
+    val waveStepPx = resolveSeekWaveStepPx(systemStatus.renderTier)
+    val wavePath = remember { Path() }
+    val activeWaveStroke = remember(density) {
+        Stroke(
+            width = with(density) { 3.5.dp.toPx() },
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        )
+    }
+
+    val isGlassMode = LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS
+    val isLightSurface = !LocalIsAmoledBlack.current &&
+        MaterialTheme.colorScheme.background.luminance() > 0.5f
+
+    Box(
+        contentAlignment = Alignment.CenterStart,
         modifier = modifier
             .fillMaxWidth()
             .height(34.dp)
             .onSizeChanged { trackWidthPx = it.width }
-            .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    val padPx = 8.dp.toPx()
-                    val usable = (size.width - padPx * 2f).coerceAtLeast(1f)
-                    val frac = ((offset.x - padPx) / usable).coerceIn(0f, 1f)
-                    haptics.confirm()
-                    onFractionChange(frac)
-                    onFractionChangeFinished(frac)
-                }
-            }
-            .pointerInput(returnPoint) {
-                var latestFrac = progressProvider().coerceIn(0f, 1f)
-                detectHorizontalDragGestures(
-                    onDragStart = { startOffset ->
-                        isInteracting = true
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
                         val padPx = 8.dp.toPx()
                         val usable = (size.width - padPx * 2f).coerceAtLeast(1f)
-                        val raw = ((startOffset.x - padPx) / usable).coerceIn(0f, 1f)
-                        latestFrac = returnPoint?.follow(raw, 1f, progressProvider) ?: raw
-                        onFractionChange(latestFrac)
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        val padPx = 8.dp.toPx()
-                        val usable = (size.width - padPx * 2f).coerceAtLeast(1f)
-                        val raw = ((change.position.x - padPx) / usable).coerceIn(0f, 1f)
-                        latestFrac = returnPoint?.follow(raw, 1f, progressProvider) ?: raw
-                        onFractionChange(latestFrac)
-                    },
-                    onDragEnd = {
-                        isInteracting = false
-                        val cancelled = returnPoint?.release() == true
-                        if (cancelled) {
-                            onScrubCancel?.invoke()
-                        } else {
-                            onFractionChangeFinished(latestFrac)
-                        }
-                    },
-                    onDragCancel = {
-                        isInteracting = false
-                        val cancelled = returnPoint?.release() == true
-                        if (cancelled) {
-                            onScrubCancel?.invoke()
-                        } else {
-                            onFractionChangeFinished(latestFrac)
-                        }
+                        val frac = ((offset.x - padPx) / usable).coerceIn(0f, 1f)
+                        haptics.confirm()
+                        onFractionChange(frac)
+                        onFractionChangeFinished(frac)
                     }
+                }
+                .pointerInput(returnPoint) {
+                    var latestFrac = progressProvider().coerceIn(0f, 1f)
+                    detectHorizontalDragGestures(
+                        onDragStart = { startOffset ->
+                            isInteracting = true
+                            val padPx = 8.dp.toPx()
+                            val usable = (size.width - padPx * 2f).coerceAtLeast(1f)
+                            val raw = ((startOffset.x - padPx) / usable).coerceIn(0f, 1f)
+                            latestFrac = returnPoint?.follow(raw, 1f, progressProvider) ?: raw
+                            onFractionChange(latestFrac)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val padPx = 8.dp.toPx()
+                            val usable = (size.width - padPx * 2f).coerceAtLeast(1f)
+                            val raw = ((change.position.x - padPx) / usable).coerceIn(0f, 1f)
+                            latestFrac = returnPoint?.follow(raw, 1f, progressProvider) ?: raw
+                            onFractionChange(latestFrac)
+                        },
+                        onDragEnd = {
+                            isInteracting = false
+                            val cancelled = returnPoint?.release() == true
+                            if (cancelled) {
+                                onScrubCancel?.invoke()
+                            } else {
+                                onFractionChangeFinished(latestFrac)
+                            }
+                        },
+                        onDragCancel = {
+                            isInteracting = false
+                            val cancelled = returnPoint?.release() == true
+                            if (cancelled) {
+                                onScrubCancel?.invoke()
+                            } else {
+                                onFractionChangeFinished(latestFrac)
+                            }
+                        }
+                    )
+                }
+        ) {
+            val pad = 8.dp.toPx()
+            val usableWidth = (size.width - pad * 2f).coerceAtLeast(1f)
+            val midY = size.height / 2f
+            val clampedFraction = progressProvider().coerceIn(0f, 1f)
+            val thumbX = pad + usableWidth * clampedFraction
+            val strokePx = 3.5.dp.toPx()
+
+            drawLine(
+                color = inactiveColor,
+                start = Offset(thumbX, midY),
+                end = Offset(pad + usableWidth, midY),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round
+            )
+
+            val activeLen = (thumbX - pad).coerceAtLeast(0f)
+            if (activeLen > 1f) {
+                wavePath.rewind()
+                val baseAmplitude = if (activeMotion) 3.2.dp.toPx() else 1.4.dp.toPx()
+                val amplitude = baseAmplitude * (1f - bloom)
+                val wavelengthPx = 22.dp.toPx()
+                val wavePhase = wavePhaseState.value
+                val steps = (activeLen / waveStepPx).toInt().coerceAtLeast(8)
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps.toFloat()
+                    val x = pad + activeLen * t
+                    val envelope = if (t < 0.08f) t / 0.08f else if (t > 0.92f) (1f - t) / 0.08f else 1f
+                    val y = midY + amplitude * envelope * sin((x / wavelengthPx) * 2.0 * PI + wavePhase).toFloat()
+                    if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
+                }
+                drawPath(
+                    path = wavePath,
+                    color = activeColor,
+                    style = activeWaveStroke
                 )
             }
-    ) {
-        val pad = 8.dp.toPx()
-        val usableWidth = (size.width - pad * 2f).coerceAtLeast(1f)
-        val midY = size.height / 2f
-        val clampedFraction = progressProvider().coerceIn(0f, 1f)
-        val thumbX = pad + usableWidth * clampedFraction
-        val strokePx = 3.5.dp.toPx()
 
-        drawLine(
-            color = inactiveColor,
-            start = Offset(thumbX, midY),
-            end = Offset(pad + usableWidth, midY),
-            strokeWidth = strokePx,
-            cap = StrokeCap.Round
-        )
-
-        val activeLen = (thumbX - pad).coerceAtLeast(0f)
-        if (activeLen > 1f) {
-            val wavePath = Path()
-            val baseAmplitude = if (activeMotion) 3.2.dp.toPx() else 1.4.dp.toPx()
-            val amplitude = baseAmplitude * (1f - bloom)
-            val wavelengthPx = 22.dp.toPx()
-            val steps = (activeLen / 3f).toInt().coerceAtLeast(8)
-            for (i in 0..steps) {
-                val t = i.toFloat() / steps.toFloat()
-                val x = pad + activeLen * t
-                val envelope = if (t < 0.08f) t / 0.08f else if (t > 0.92f) (1f - t) / 0.08f else 1f
-                val y = midY + amplitude * envelope * sin((x / wavelengthPx) * 2.0 * PI + wavePhase).toFloat()
-                if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
+            // Liquid Glass localized optical halo tracking the active thumb while scrubbing
+            if (isGlassMode && bloom > 0.02f) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.36f * bloom),
+                            activeColor.copy(alpha = 0.24f * bloom),
+                            Color.Transparent
+                        ),
+                        center = Offset(thumbX, midY),
+                        radius = (26.dp + 12.dp * bloom).toPx()
+                    ),
+                    radius = (26.dp + 12.dp * bloom).toPx(),
+                    center = Offset(thumbX, midY)
+                )
             }
-            drawPath(
-                path = wavePath,
-                color = activeColor,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-        }
 
-        // Scrub return-point marker (Koda ExpressiveScrubber)
-        val markerOrigin = returnPoint?.markerOrigin
-        if (markerOrigin != null) {
-            drawScrubReturnMarker(
-                originFraction = (pad + usableWidth * markerOrigin) / size.width.coerceAtLeast(1f),
-                markerScale = returnMarkerScale,
+            // Scrub return-point marker (Koda ExpressiveScrubber)
+            val markerOrigin = returnPoint?.markerOrigin
+            if (markerOrigin != null) {
+                drawScrubReturnMarker(
+                    originFraction = (pad + usableWidth * markerOrigin) / size.width.coerceAtLeast(1f),
+                    markerScale = returnMarkerScale,
+                    color = thumbColor,
+                    trackColor = inactiveColor
+                )
+            }
+
+            // Blooming vertical playhead pill
+            val thumbW = (3.8.dp + (6.2.dp - 3.8.dp) * bloom).toPx()
+            val thumbH = (12.dp + (21.dp - 12.dp) * bloom).toPx()
+            drawRoundRect(
                 color = thumbColor,
-                trackColor = inactiveColor
+                topLeft = Offset(thumbX - thumbW / 2f, midY - thumbH / 2f),
+                size = Size(thumbW, thumbH),
+                cornerRadius = CornerRadius(thumbW / 2f, thumbW / 2f)
             )
         }
 
-        // Blooming vertical playhead pill
-        val thumbW = (3.8.dp + (6.2.dp - 3.8.dp) * bloom).toPx()
-        val thumbH = (12.dp + (21.dp - 12.dp) * bloom).toPx()
-        drawRoundRect(
-            color = thumbColor,
-            topLeft = Offset(thumbX - thumbW / 2f, midY - thumbH / 2f),
-            size = Size(thumbW, thumbH),
-            cornerRadius = CornerRadius(thumbW / 2f, thumbW / 2f)
-        )
+        // Magnifying Liquid Glass scrubber lens following the thumb during active drag in Glass mode
+        if (isGlassMode && bloom > 0.04f && trackWidthPx > 0) {
+            val padPx = with(density) { 8.dp.toPx() }
+            val usablePx = (trackWidthPx.toFloat() - padPx * 2f).coerceAtLeast(1f)
+            val lensW = (24.dp + 8.dp * bloom)
+            val lensH = (18.dp + 6.dp * bloom)
+            val lensWPx = with(density) { lensW.toPx() }
+            val frac = progressProvider().coerceIn(0f, 1f)
+            val centerX = padPx + usablePx * frac
+            val leftPx = (centerX - lensWPx / 2f).coerceIn(0f, (trackWidthPx - lensWPx).coerceAtLeast(0f))
+            LiquidGlassActiveLens(
+                shape = RoundedCornerShape(50),
+                accentColor = activeColor,
+                isLightSurface = isLightSurface,
+                liftProgress = bloom,
+                reducedMotion = reducedMotion,
+                blurRadiusDp = 1.5f,
+                modifier = Modifier
+                    .offset { IntOffset(leftPx.roundToInt(), 0) }
+                    .size(width = lensW, height = lensH)
+                    .graphicsLayer { alpha = bloom.coerceIn(0f, 1f) }
+            )
+        }
     }
 }
 
@@ -804,7 +971,7 @@ fun EqualizerBarsIndicator(
         var lastNs = withInfiniteAnimationFrameNanos { it }
         while (true) {
             withInfiniteAnimationFrameNanos { nowNs ->
-                val dt = ((nowNs - lastNs).coerceIn(0L, 48_000_000L)) / 1_000_000_000f
+                val dt = normalizeAnimationDeltaSeconds(nowNs, lastNs, maxDeltaSeconds = 0.048f)
                 lastNs = nowNs
                 phase = (phase + dt * 7.2f) % (2f * PI.toFloat() * 12f)
             }

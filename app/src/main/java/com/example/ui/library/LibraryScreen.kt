@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
@@ -19,6 +20,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -43,6 +45,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
@@ -67,7 +70,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,6 +77,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,6 +85,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,22 +99,50 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.PlaybackHistoryEntity
+import com.example.data.model.AudioItem
 import com.example.data.model.DockDestination
+import com.example.data.model.DockVisualStyle
+import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.PlaylistEntry
 import com.example.data.model.VideoFolder
 import com.example.data.model.VideoItem
 import com.example.player.MusicViewModel
+import com.example.ui.components.AudioPropertiesBottomSheet
+import com.example.ui.components.ChromeGroupedLazyRowSurface
+import com.example.ui.components.DeleteAudioConfirmDialog
+import com.example.ui.components.DeleteFoldersConfirmDialog
 import com.example.ui.components.DeleteVideoConfirmDialog
+import com.example.ui.components.FolderPropertiesBottomSheet
+import com.example.ui.components.LiquidGlassBackdropProvider
+import com.example.ui.components.LiquidGlassBackdropSource
 import com.example.ui.components.MetadataChip
+import com.example.ui.components.MultiAudioPropertiesBottomSheet
+import com.example.ui.components.RenameAudioDialog
+import com.example.ui.components.RenameFolderDialog
 import com.example.ui.components.RenameVideoDialog
+import com.example.ui.components.SelectionStateIndicator
+import com.example.ui.components.ShareFoldersSheet
 import com.example.ui.components.SortBottomSheet
 import com.example.ui.components.VideoContextMenuSheet
 import com.example.ui.components.VideoPropertiesBottomSheet
 import com.example.ui.components.VideoThumbnailBox
+import com.example.ui.components.VishContextualSelectionTopBar
 import com.example.ui.components.VishFloatingBottomDock
+import com.example.ui.components.VishGlassIconButton
+import com.example.ui.components.VishPullToRefreshBox
+import com.example.ui.components.rememberLiquidGlassBackdropState
 import com.example.ui.icons.VishIcons
+import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.util.FormatUtils
+import com.example.util.ShareMediaUtils
+import com.example.util.SharePreparationResult
 import kotlinx.coroutines.launch
+
+private enum class LibraryTopBarMode {
+    STANDARD,
+    VIDEO_FOLDERS,
+    MUSIC_SONGS
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -119,7 +152,9 @@ fun LibraryScreen(
     onOpenFolder: (folderId: String, folderName: String) -> Unit,
     onOpenVideo: (uri: String, title: String, isOnline: Boolean) -> Unit,
     onOpenRecentlyPlayed: () -> Unit = {},
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    hasActiveBackgroundVideo: Boolean = false,
+    onResumeBackgroundVideo: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val musicState by musicViewModel.uiState.collectAsStateWithLifecycle()
@@ -135,10 +170,74 @@ fun LibraryScreen(
     var renameTargetVideo by remember { mutableStateOf<VideoItem?>(null) }
     var deleteTargetVideo by remember { mutableStateOf<VideoItem?>(null) }
     var showPropertiesSheet by remember { mutableStateOf(false) }
+
+    var renameTargetFolder by remember { mutableStateOf<VideoFolder?>(null) }
+    var deleteTargetFolders by remember { mutableStateOf<List<VideoFolder>?>(null) }
+    var shareTargetFolders by remember { mutableStateOf<List<VideoFolder>?>(null) }
+    var showFolderPropertiesSheet by remember { mutableStateOf(false) }
+
+    var musicBrowseMode by remember { mutableStateOf(MusicBrowseMode.SONGS) }
+    var openedAudioFolderId by remember { mutableStateOf<String?>(null) }
+    var renameTargetAudio by remember { mutableStateOf<AudioItem?>(null) }
+    var deleteTargetAudio by remember { mutableStateOf<List<AudioItem>?>(null) }
+    var showAudioPropertiesSheet by remember { mutableStateOf(false) }
+    var showMultiAudioPropertiesSheet by remember { mutableStateOf(false) }
+
     var isDockDragging by remember { mutableStateOf(false) }
 
     val dockOrder = DockDestination.DEFAULT_ORDER
     val reducedMotion = uiState.preferences.reducedMotion
+    val showFolderSelectionToolbar = uiState.isFolderSelectionMode &&
+        !isUnifiedSearchOpen &&
+        uiState.selectedDockDestination == DockDestination.VIDEO_PLAYER
+    val showAudioSelectionToolbar = uiState.isAudioSelectionMode &&
+        !isUnifiedSearchOpen &&
+        uiState.selectedDockDestination == DockDestination.MUSIC_PLAYER
+
+    val visibleAudioTracks = remember(
+        musicBrowseMode,
+        openedAudioFolderId,
+        uiState.audioTracks,
+        uiState.audioFolders,
+        uiState.audioHistory,
+        musicState.favouriteUris
+    ) {
+        when (musicBrowseMode) {
+            MusicBrowseMode.SONGS -> uiState.audioTracks
+            MusicBrowseMode.FOLDERS -> {
+                openedAudioFolderId?.let { id ->
+                    uiState.audioFolders.find { it.id == id }?.tracks
+                } ?: emptyList()
+            }
+            MusicBrowseMode.FAVORITES -> {
+                if (musicState.favouriteUris.isEmpty()) {
+                    emptyList()
+                } else {
+                    val fromLibrary = uiState.audioTracks.filter { it.uri in musicState.favouriteUris }
+                    val matchedUris = fromLibrary.mapTo(mutableSetOf()) { it.uri }
+                    val fromHistory = uiState.audioHistory
+                        .filter { it.uri in musicState.favouriteUris && it.uri !in matchedUris }
+                        .map { entry ->
+                            AudioItem(
+                                uri = entry.uri,
+                                title = entry.title,
+                                artist = entry.artist.ifBlank { "Unknown Artist" },
+                                albumArtUri = entry.artworkUri,
+                                durationMs = entry.durationMs,
+                                lastPositionMs = entry.lastPositionMs
+                            )
+                        }
+                    fromLibrary + fromHistory
+                }
+            }
+        }
+    }
+
+    val topBarMode = when {
+        showFolderSelectionToolbar -> LibraryTopBarMode.VIDEO_FOLDERS
+        showAudioSelectionToolbar -> LibraryTopBarMode.MUSIC_SONGS
+        else -> LibraryTopBarMode.STANDARD
+    }
 
     val initialPage = remember(dockOrder) {
         dockOrder.indexOf(uiState.selectedDockDestination).coerceAtLeast(0)
@@ -149,6 +248,12 @@ fun LibraryScreen(
     )
 
     LaunchedEffect(uiState.selectedDockDestination, dockOrder) {
+        if (uiState.selectedDockDestination != DockDestination.VIDEO_PLAYER && uiState.isFolderSelectionMode) {
+            viewModel.clearFolderSelection()
+        }
+        if (uiState.selectedDockDestination != DockDestination.MUSIC_PLAYER && uiState.isAudioSelectionMode) {
+            viewModel.clearAudioSelection()
+        }
         val targetIndex = dockOrder.indexOf(uiState.selectedDockDestination)
         if (targetIndex >= 0 && targetIndex != pagerState.currentPage && !pagerState.isScrollInProgress) {
             if (reducedMotion) {
@@ -174,11 +279,38 @@ fun LibraryScreen(
         }
     }
 
-    BackHandler(enabled = isUnifiedSearchOpen) {
+    BackHandler(enabled = showFolderSelectionToolbar) {
+        viewModel.clearFolderSelection()
+    }
+
+    BackHandler(enabled = !showFolderSelectionToolbar && showAudioSelectionToolbar) {
+        viewModel.clearAudioSelection()
+    }
+
+    BackHandler(enabled = !showFolderSelectionToolbar && !showAudioSelectionToolbar && isUnifiedSearchOpen) {
         isUnifiedSearchOpen = false
     }
 
-    BackHandler(enabled = !isUnifiedSearchOpen && uiState.selectedDockDestination != dockOrder.first()) {
+    BackHandler(
+        enabled = !showFolderSelectionToolbar &&
+            !showAudioSelectionToolbar &&
+            !isUnifiedSearchOpen &&
+            uiState.selectedDockDestination == DockDestination.MUSIC_PLAYER &&
+            musicBrowseMode == MusicBrowseMode.FOLDERS &&
+            openedAudioFolderId != null
+    ) {
+        openedAudioFolderId = null
+    }
+
+    BackHandler(
+        enabled = !showFolderSelectionToolbar &&
+            !showAudioSelectionToolbar &&
+            !isUnifiedSearchOpen &&
+            !(uiState.selectedDockDestination == DockDestination.MUSIC_PLAYER &&
+                musicBrowseMode == MusicBrowseMode.FOLDERS &&
+                openedAudioFolderId != null) &&
+            uiState.selectedDockDestination != dockOrder.first()
+    ) {
         viewModel.selectDockDestination(dockOrder.first())
     }
 
@@ -217,6 +349,10 @@ fun LibraryScreen(
         viewModel.updateAudioPermission(hasDeviceAudioPermission(context))
         if (!granted && !hasAutoPromptedPermission) {
             hasAutoPromptedPermission = true
+            // Wait until initial window SurfaceSyncGroup renders frame 1 before spawning permission dialog
+            withFrameNanos { }
+            withFrameNanos { }
+            kotlinx.coroutines.delay(320L)
             videoPermissionLauncher.launch(requiredVideoScanPermissions())
         }
     }
@@ -232,24 +368,13 @@ fun LibraryScreen(
         }
     }
 
-    val folderPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri: Uri? ->
-        treeUri?.let { viewModel.addSafFolder(it) }
-    }
-
-    val openFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        uri?.let { picked ->
-            viewModel.resolvePickedVideo(picked) { video ->
-                viewModel.setPlaybackQueue(listOf(PlaylistEntry(video.uri, video.title, false)))
-                onOpenVideo(video.uri, video.title, false)
-            }
-        }
-    }
-
     fun handleDockSelection(destination: DockDestination) {
+        if (uiState.isFolderSelectionMode) {
+            viewModel.clearFolderSelection()
+        }
+        if (uiState.isAudioSelectionMode) {
+            viewModel.clearAudioSelection()
+        }
         isUnifiedSearchOpen = false
         viewModel.selectDockDestination(destination)
         val idx = dockOrder.indexOf(destination)
@@ -282,6 +407,10 @@ fun LibraryScreen(
         // When an audio track is loaded, single tap toggles Pause/Resume in place without opening Full Music Player
         if (musicState.currentTrack != null) {
             musicViewModel.togglePlayPause()
+            return
+        }
+        if (hasActiveBackgroundVideo) {
+            onResumeBackgroundVideo()
             return
         }
         val latest = uiState.recentHistory.firstOrNull()
@@ -323,6 +452,18 @@ fun LibraryScreen(
         else -> 24.dp
     }
 
+    var isLifecycleStarted by remember { mutableStateOf(true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { isLifecycleStarted = true }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { isLifecycleStarted = false }
+
+    val hasAnyGlassOverlay = uiState.preferences.globalAppearanceMode == GlobalAppearanceMode.GLASS ||
+        (dockVisible && uiState.preferences.effectiveMainDockAppearance.style == DockVisualStyle.GLASS) ||
+        (popupVisible && uiState.preferences.effectiveMiniPlayerPillAppearance.style == DockVisualStyle.GLASS)
+    val isCoveredByFullscreenMusic = musicState.currentTrack != null && musicMorphState.progress >= 1.98f
+    val enableBackdropCapture = hasAnyGlassOverlay && isLifecycleStarted && !isCoveredByFullscreenMusic
+    val libraryBackdropState = rememberLiquidGlassBackdropState(enabled = enableBackdropCapture)
+
+    LiquidGlassBackdropProvider(backdropState = libraryBackdropState) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -338,114 +479,239 @@ fun LibraryScreen(
                 )
             },
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        titleContentColor = MaterialTheme.colorScheme.primary
-                    ),
-                    navigationIcon = {
-                        if (isUnifiedSearchOpen) {
-                            IconButton(
-                                onClick = { isUnifiedSearchOpen = false },
-                                modifier = Modifier.testTag("unified_search_back_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = stringResource(R.string.action_back),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
+                AnimatedContent(
+                    targetState = topBarMode,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            fadeIn(snap()) togetherWith fadeOut(snap())
+                        } else {
+                            (fadeIn(tween(170)) + slideInVertically(tween(180)) { -it / 4 }) togetherWith
+                                (fadeOut(tween(140)) + slideOutVertically(tween(150)) { -it / 4 })
                         }
                     },
-                    title = {
-                        Column {
-                            Text(
-                                text = stringResource(R.string.brand_title),
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.6.sp
-                                ),
-                                color = MaterialTheme.colorScheme.primary
+                    label = "library_topbar_selection_transition"
+                ) { mode ->
+                    when (mode) {
+                        LibraryTopBarMode.VIDEO_FOLDERS -> {
+                            val selectedFolders = remember(uiState.folders, uiState.selectedFolderIds) {
+                                uiState.folders.filter { it.id in uiState.selectedFolderIds }
+                            }
+                            val allSelected = uiState.folders.isNotEmpty() &&
+                                uiState.folders.all { it.id in uiState.selectedFolderIds }
+                            VishContextualSelectionTopBar(
+                                selectedCount = selectedFolders.size,
+                                allSelected = allSelected,
+                                isFolderContext = true,
+                                isBusy = uiState.isFileOperationInProgress,
+                                reducedMotion = reducedMotion,
+                                onCancelSelection = { viewModel.clearFolderSelection() },
+                                onProperties = {
+                                    if (selectedFolders.isNotEmpty()) {
+                                        viewModel.inspectFolderProperties(selectedFolders)
+                                        showFolderPropertiesSheet = true
+                                    }
+                                },
+                                onShare = {
+                                    if (selectedFolders.isNotEmpty()) {
+                                        shareTargetFolders = selectedFolders
+                                    }
+                                },
+                                onRename = {
+                                    when {
+                                        selectedFolders.size == 1 -> renameTargetFolder = selectedFolders.first()
+                                        selectedFolders.size > 1 -> viewModel.postStatusMessage(
+                                            context.getString(R.string.selection_rename_single_folder_only)
+                                        )
+                                    }
+                                },
+                                onDelete = {
+                                    if (selectedFolders.isNotEmpty()) {
+                                        deleteTargetFolders = selectedFolders
+                                    }
+                                },
+                                onSelectAll = {
+                                    viewModel.selectAllFolders(uiState.folders.map { it.id })
+                                }
                             )
-                            if (isUnifiedSearchOpen) {
-                                Text(
-                                    text = stringResource(R.string.action_search),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else if (uiState.selectedDockDestination != DockDestination.VIDEO_PLAYER) {
-                                Text(
-                                    text = uiState.selectedDockDestination.accessibilityLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
                         }
-                    },
-                    actions = {
-                        if (!isUnifiedSearchOpen && uiState.selectedDockDestination == DockDestination.VIDEO_PLAYER) {
-                            IconButton(
-                                onClick = { openFileLauncher.launch(arrayOf("video/*")) },
-                                modifier = Modifier.testTag("library_open_file_button")
-                            ) {
-                                Icon(
-                                    imageVector = VishIcons.FolderOpen,
-                                    contentDescription = stringResource(R.string.action_open_file),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
+
+                        LibraryTopBarMode.MUSIC_SONGS -> {
+                            val selectedSongs = remember(visibleAudioTracks, uiState.audioTracks, uiState.selectedAudioUris) {
+                                val fromVisible = visibleAudioTracks.filter { it.uri in uiState.selectedAudioUris }
+                                if (fromVisible.isNotEmpty()) {
+                                    fromVisible
+                                } else {
+                                    uiState.audioTracks.filter { it.uri in uiState.selectedAudioUris }
+                                }
                             }
-                            IconButton(
-                                onClick = { folderPickerLauncher.launch(null) },
-                                modifier = Modifier.testTag("library_add_folder_button")
-                            ) {
-                                Icon(
-                                    imageVector = VishIcons.CreateNewFolder,
-                                    contentDescription = stringResource(R.string.action_add_folder),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            IconButton(
-                                onClick = { showSortSheet = true },
-                                modifier = Modifier.testTag("library_sort_button")
-                            ) {
-                                Icon(
-                                    imageVector = VishIcons.Sort,
-                                    contentDescription = stringResource(R.string.action_sort),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
+                            val allVisibleSelected = visibleAudioTracks.isNotEmpty() &&
+                                visibleAudioTracks.all { it.uri in uiState.selectedAudioUris }
+                            VishContextualSelectionTopBar(
+                                selectedCount = selectedSongs.size,
+                                allSelected = allVisibleSelected,
+                                isFolderContext = false,
+                                isBusy = uiState.isFileOperationInProgress,
+                                reducedMotion = reducedMotion,
+                                renameContentDescOverride = stringResource(R.string.selection_rename_song_desc),
+                                deleteContentDescOverride = stringResource(R.string.selection_delete_song_desc),
+                                onCancelSelection = { viewModel.clearAudioSelection() },
+                                onProperties = {
+                                    when {
+                                        selectedSongs.size == 1 -> {
+                                            showMultiAudioPropertiesSheet = false
+                                            showAudioPropertiesSheet = true
+                                            viewModel.inspectAudioProperties(selectedSongs.first())
+                                        }
+                                        selectedSongs.size > 1 -> {
+                                            showAudioPropertiesSheet = false
+                                            showMultiAudioPropertiesSheet = true
+                                            viewModel.inspectMultipleAudioProperties(selectedSongs)
+                                        }
+                                    }
+                                },
+                                onShare = {
+                                    if (selectedSongs.isNotEmpty()) {
+                                        when (val result = ShareMediaUtils.prepareShareAudioIntent(context, selectedSongs)) {
+                                            is SharePreparationResult.Ready -> {
+                                                val launched = ShareMediaUtils.launchShareChooser(context, result)
+                                                if (!launched) {
+                                                    viewModel.postStatusMessage(context.getString(R.string.share_no_handler))
+                                                } else if (result.summaryNote != null) {
+                                                    viewModel.postStatusMessage(result.summaryNote)
+                                                }
+                                            }
+                                            is SharePreparationResult.Unavailable -> {
+                                                viewModel.postStatusMessage(result.reason)
+                                            }
+                                        }
+                                    }
+                                },
+                                onRename = {
+                                    when {
+                                        selectedSongs.size == 1 -> renameTargetAudio = selectedSongs.first()
+                                        selectedSongs.size > 1 -> viewModel.postStatusMessage(
+                                            context.getString(R.string.selection_rename_single_song_only)
+                                        )
+                                    }
+                                },
+                                onDelete = {
+                                    if (selectedSongs.isNotEmpty()) {
+                                        deleteTargetAudio = selectedSongs
+                                    }
+                                },
+                                onSelectAll = {
+                                    viewModel.selectAllAudio(visibleAudioTracks.map { it.uri })
+                                }
+                            )
                         }
-                        if (!isUnifiedSearchOpen) {
-                            IconButton(
-                                onClick = { isUnifiedSearchOpen = true },
-                                modifier = Modifier.testTag("library_search_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = stringResource(R.string.action_search),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier.testTag("library_settings_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Settings,
-                                contentDescription = stringResource(R.string.action_settings),
-                                tint = MaterialTheme.colorScheme.onSurface
+
+                        LibraryTopBarMode.STANDARD -> {
+                            TopAppBar(
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = MaterialTheme.colorScheme.background,
+                                    titleContentColor = MaterialTheme.colorScheme.primary
+                                ),
+                                navigationIcon = {
+                                    if (isUnifiedSearchOpen) {
+                                        VishGlassIconButton(
+                                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = stringResource(R.string.action_back),
+                                            onClick = { isUnifiedSearchOpen = false },
+                                            reducedMotion = reducedMotion,
+                                            modifier = Modifier
+                                                .padding(start = 6.dp)
+                                                .testTag("unified_search_back_button")
+                                        )
+                                    }
+                                },
+                                title = {
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.brand_title),
+                                            style = MaterialTheme.typography.titleLarge.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 1.6.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        if (isUnifiedSearchOpen) {
+                                            Text(
+                                                text = stringResource(R.string.action_search),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        } else if (uiState.selectedDockDestination != DockDestination.VIDEO_PLAYER) {
+                                            Text(
+                                                text = uiState.selectedDockDestination.accessibilityLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                },
+                                actions = {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(end = 6.dp)
+                                    ) {
+                                        if (!isUnifiedSearchOpen && uiState.selectedDockDestination == DockDestination.VIDEO_PLAYER) {
+                                            VishGlassIconButton(
+                                                icon = VishIcons.Sort,
+                                                contentDescription = stringResource(R.string.action_sort),
+                                                onClick = { showSortSheet = true },
+                                                reducedMotion = reducedMotion,
+                                                modifier = Modifier.testTag("library_sort_button")
+                                            )
+                                        }
+                                        if (!isUnifiedSearchOpen) {
+                                            VishGlassIconButton(
+                                                icon = Icons.Rounded.Search,
+                                                contentDescription = stringResource(R.string.action_search),
+                                                onClick = {
+                                                    viewModel.clearFolderSelection()
+                                                    viewModel.clearAudioSelection()
+                                                    isUnifiedSearchOpen = true
+                                                },
+                                                reducedMotion = reducedMotion,
+                                                modifier = Modifier.testTag("library_search_button")
+                                            )
+                                        }
+                                        VishGlassIconButton(
+                                            icon = Icons.Outlined.Settings,
+                                            contentDescription = stringResource(R.string.action_settings),
+                                            onClick = {
+                                                viewModel.clearFolderSelection()
+                                                viewModel.clearAudioSelection()
+                                                onOpenSettings()
+                                            },
+                                            reducedMotion = reducedMotion,
+                                            modifier = Modifier.testTag("library_settings_button")
+                                        )
+                                    }
+                                }
                             )
                         }
                     }
-                )
+                }
             }
         ) { innerPadding ->
+            val layoutDir = androidx.compose.ui.platform.LocalLayoutDirection.current
+            LiquidGlassBackdropSource(
+                state = libraryBackdropState,
+                enabled = enableBackdropCapture,
+                backgroundColor = MaterialTheme.colorScheme.background,
+                modifier = Modifier.fillMaxSize()
+            ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .padding(
+                        top = innerPadding.calculateTopPadding(),
+                        start = innerPadding.calculateLeftPadding(layoutDir),
+                        end = innerPadding.calculateRightPadding(layoutDir)
+                    )
             ) {
                 if (!dockVisible && !isUnifiedSearchOpen) {
                     LazyRow(
@@ -502,7 +768,7 @@ fun LibraryScreen(
                 } else {
                     HorizontalPager(
                         state = pagerState,
-                        userScrollEnabled = !isDockDragging,
+                        userScrollEnabled = !isDockDragging && !uiState.isFolderSelectionMode && !uiState.isAudioSelectionMode,
                         beyondViewportPageCount = 1,
                         flingBehavior = PagerDefaults.flingBehavior(
                             state = pagerState,
@@ -528,7 +794,18 @@ fun LibraryScreen(
                                     onRequestVideoPermission = {
                                         videoPermissionLauncher.launch(requiredVideoScanPermissions())
                                     },
-                                    onOpenFolder = onOpenFolder
+                                    onOpenFolder = onOpenFolder,
+                                    onLongPressFolder = { folderId ->
+                                        if (uiState.isFolderSelectionMode) {
+                                            viewModel.toggleFolderSelection(folderId)
+                                        } else {
+                                            viewModel.enterFolderSelection(folderId)
+                                        }
+                                    },
+                                    onToggleFolderSelection = { folderId ->
+                                        viewModel.toggleFolderSelection(folderId)
+                                    },
+                                    reducedMotion = reducedMotion
                                 )
                             }
 
@@ -557,7 +834,33 @@ fun LibraryScreen(
                                             snackbarHostState.showSnackbar("Added \"${track.title}\" to queue")
                                         }
                                     },
-                                    reducedMotion = reducedMotion
+                                    reducedMotion = reducedMotion,
+                                    browseModeOverride = musicBrowseMode,
+                                    openedFolderIdOverride = openedAudioFolderId,
+                                    onBrowseModeChanged = { nextMode ->
+                                        if (nextMode != musicBrowseMode) {
+                                            viewModel.clearAudioSelection()
+                                            musicBrowseMode = nextMode
+                                        }
+                                    },
+                                    onOpenedFolderIdChanged = { nextFolderId ->
+                                        if (nextFolderId != openedAudioFolderId) {
+                                            viewModel.clearAudioSelection()
+                                            openedAudioFolderId = nextFolderId
+                                        }
+                                    },
+                                    selectedAudioUris = uiState.selectedAudioUris,
+                                    isSelectionMode = uiState.isAudioSelectionMode,
+                                    onLongPressTrack = { track ->
+                                        if (uiState.isAudioSelectionMode) {
+                                            viewModel.toggleAudioSelection(track.uri)
+                                        } else {
+                                            viewModel.enterAudioSelection(track.uri)
+                                        }
+                                    },
+                                    onToggleTrackSelection = { track ->
+                                        viewModel.toggleAudioSelection(track.uri)
+                                    }
                                 )
                             }
 
@@ -608,6 +911,7 @@ fun LibraryScreen(
                     }
                 }
             }
+            }
         }
 
         // Single unified floating bottom dock (Play/Resume circle synchronizes with docked music morph)
@@ -618,11 +922,13 @@ fun LibraryScreen(
             onSelectDestination = ::handleDockSelection,
             reducedMotion = reducedMotion,
             dockConfig = uiState.preferences.dockConfig,
+            appearance = uiState.preferences.effectiveMainDockAppearance,
+            miniPlayerAppearance = uiState.preferences.effectiveMiniPlayerPillAppearance,
             onReorderDestinations = { viewModel.setDockOrder(it) },
-            isResumeActivePlaying = musicState.isPlaying,
+            isResumeActivePlaying = musicState.isPlaying || hasActiveBackgroundVideo,
             isDockedMusicActive = musicState.currentTrack != null && musicMorphState.isDockedMode,
             hasLoadedMusic = musicState.currentTrack != null,
-            hasResumableMedia = uiState.recentHistory.isNotEmpty() || musicState.currentTrack != null,
+            hasResumableMedia = uiState.recentHistory.isNotEmpty() || musicState.currentTrack != null || hasActiveBackgroundVideo,
             onPlayResume = ::handlePlayResume,
             pagePosition = {
                 (pagerState.currentPage + pagerState.currentPageOffsetFraction)
@@ -637,6 +943,13 @@ fun LibraryScreen(
             onDockSwipeUpEnd = if (musicState.currentTrack != null) {
                 { dy, vy, cancelled -> musicMorphState.endDockSwipeUp(dy, vy, cancelled) }
             } else null,
+            onStopMusicAndCloseMiniPlayer = if (musicState.currentTrack != null) {
+                {
+                    musicMorphState.scrollLatch.reset()
+                    musicMorphState.snapOrAnimateTo(0f)
+                    musicViewModel.stopAndDismiss()
+                }
+            } else null,
             modifier = Modifier.align(Alignment.BottomCenter)
         )
     }
@@ -647,6 +960,7 @@ fun LibraryScreen(
         morphState = musicMorphState,
         musicViewModel = musicViewModel
     )
+    }
 
     if (showSortSheet) {
         SortBottomSheet(
@@ -704,6 +1018,126 @@ fun LibraryScreen(
             }
         )
     }
+
+    if (showFolderPropertiesSheet) {
+        FolderPropertiesBottomSheet(
+            properties = uiState.inspectedFolderProperties,
+            isLoading = uiState.isInspectingProperties,
+            onDismiss = {
+                showFolderPropertiesSheet = false
+                viewModel.clearInspectedProperties()
+            }
+        )
+    }
+
+    renameTargetFolder?.let { folder ->
+        RenameFolderDialog(
+            folder = folder,
+            siblingFolders = uiState.folders,
+            onConfirmRename = { newName ->
+                viewModel.renameFolder(folder, newName)
+                renameTargetFolder = null
+            },
+            onDismiss = { renameTargetFolder = null }
+        )
+    }
+
+    deleteTargetFolders?.let { folders ->
+        DeleteFoldersConfirmDialog(
+            folders = folders,
+            onConfirmDelete = {
+                viewModel.deleteFolders(folders)
+                deleteTargetFolders = null
+            },
+            onDismiss = { deleteTargetFolders = null }
+        )
+    }
+
+    shareTargetFolders?.let { folders ->
+        val allFolderVideos = remember(folders) { folders.flatMap { it.videos }.distinctBy { it.uri } }
+        val shareableCount = remember(allFolderVideos) {
+            ShareMediaUtils.countShareableVideos(context, allFolderVideos)
+        }
+        ShareFoldersSheet(
+            folders = folders,
+            shareableVideoCount = shareableCount,
+            onShareVideos = {
+                when (val result = ShareMediaUtils.prepareShareFolderVideosIntent(context, folders)) {
+                    is SharePreparationResult.Ready -> {
+                        val launched = ShareMediaUtils.launchShareChooser(context, result)
+                        if (!launched) {
+                            viewModel.postStatusMessage(context.getString(R.string.share_no_handler))
+                        } else if (result.summaryNote != null) {
+                            viewModel.postStatusMessage(result.summaryNote)
+                        }
+                    }
+                    is SharePreparationResult.Unavailable -> {
+                        viewModel.postStatusMessage(result.reason)
+                    }
+                }
+            },
+            onShareSummary = {
+                when (val result = ShareMediaUtils.prepareShareFolderSummaryIntent(folders)) {
+                    is SharePreparationResult.Ready -> {
+                        val launched = ShareMediaUtils.launchShareChooser(context, result)
+                        if (!launched) {
+                            viewModel.postStatusMessage(context.getString(R.string.share_no_handler))
+                        }
+                    }
+                    is SharePreparationResult.Unavailable -> {
+                        viewModel.postStatusMessage(result.reason)
+                    }
+                }
+            },
+            onDismiss = { shareTargetFolders = null }
+        )
+    }
+
+    if (showAudioPropertiesSheet && (uiState.isInspectingProperties || uiState.inspectedAudioProperties != null)) {
+        AudioPropertiesBottomSheet(
+            properties = uiState.inspectedAudioProperties,
+            isLoading = uiState.isInspectingProperties,
+            onDismiss = {
+                showAudioPropertiesSheet = false
+                viewModel.clearInspectedProperties()
+            }
+        )
+    }
+
+    if (showMultiAudioPropertiesSheet && (uiState.isInspectingProperties || uiState.inspectedMultiAudioProperties != null)) {
+        MultiAudioPropertiesBottomSheet(
+            properties = uiState.inspectedMultiAudioProperties,
+            isLoading = uiState.isInspectingProperties,
+            onDismiss = {
+                showMultiAudioPropertiesSheet = false
+                viewModel.clearInspectedProperties()
+            }
+        )
+    }
+
+    renameTargetAudio?.let { track ->
+        val siblings = uiState.audioFolders.find { it.id == track.folderId }?.tracks ?: uiState.audioTracks
+        RenameAudioDialog(
+            track = track,
+            siblingTracks = siblings,
+            onConfirmRename = { newBaseName ->
+                viewModel.renameAudio(track, newBaseName)
+                renameTargetAudio = null
+            },
+            onDismiss = { renameTargetAudio = null }
+        )
+    }
+
+    deleteTargetAudio?.let { tracks ->
+        DeleteAudioConfirmDialog(
+            tracks = tracks,
+            onConfirmDelete = {
+                viewModel.deleteAudioTracks(tracks)
+                deleteTargetAudio = null
+            },
+            onDismiss = { deleteTargetAudio = null }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -713,7 +1147,10 @@ private fun VideoLibraryContent(
     bottomInsetPadding: Dp,
     onPullToRefresh: () -> Unit,
     onRequestVideoPermission: () -> Unit,
-    onOpenFolder: (folderId: String, folderName: String) -> Unit
+    onOpenFolder: (folderId: String, folderName: String) -> Unit,
+    onLongPressFolder: (folderId: String) -> Unit = {},
+    onToggleFolderSelection: (folderId: String) -> Unit = {},
+    reducedMotion: Boolean = false
 ) {
     if (uiState.isLoading && !uiState.hasCompletedInitialScan) {
         Box(
@@ -728,9 +1165,10 @@ private fun VideoLibraryContent(
         return
     }
 
-    PullToRefreshBox(
+    VishPullToRefreshBox(
         isRefreshing = uiState.isRefreshing,
         onRefresh = onPullToRefresh,
+        reducedMotion = reducedMotion,
         modifier = Modifier
             .fillMaxSize()
             .testTag("library_pull_to_refresh")
@@ -742,7 +1180,7 @@ private fun VideoLibraryContent(
                 top = 6.dp,
                 bottom = bottomInsetPadding
             ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("library_folders_list")
@@ -754,7 +1192,7 @@ private fun VideoLibraryContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 2.dp)
+                            .padding(bottom = 10.dp)
                     ) {
                         Text(
                             text = "${uiState.folders.size} ${if (uiState.folders.size == 1) "folder" else "folders"}",
@@ -805,10 +1243,22 @@ private fun VideoLibraryContent(
                     )
                 }
             } else {
-                items(uiState.folders, key = { it.id }) { folder ->
+                itemsIndexed(uiState.folders, key = { _, folder -> folder.id }) { index, folder ->
+                    val isSelected = folder.id in uiState.selectedFolderIds
                     FolderCard(
                         folder = folder,
-                        onClick = { onOpenFolder(folder.id, folder.name) }
+                        index = index,
+                        totalCount = uiState.folders.size,
+                        isSelectionMode = uiState.isFolderSelectionMode,
+                        isSelected = isSelected,
+                        onClick = {
+                            if (uiState.isFolderSelectionMode) {
+                                onToggleFolderSelection(folder.id)
+                            } else {
+                                onOpenFolder(folder.id, folder.name)
+                            }
+                        },
+                        onLongClick = { onLongPressFolder(folder.id) }
                     )
                 }
             }
@@ -816,19 +1266,24 @@ private fun VideoLibraryContent(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-private fun FolderCard(
+internal fun FolderCard(
     folder: VideoFolder,
-    onClick: () -> Unit
+    index: Int = 0,
+    totalCount: Int = 1,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(18.dp),
+    ChromeGroupedLazyRowSurface(
+        index = index,
+        totalCount = totalCount,
+        dividerStartPadding = 102.dp,
+        isSelected = isSelected,
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .semantics { selected = isSelected }
             .testTag("folder_card_${folder.id}")
     ) {
         Row(
@@ -836,18 +1291,22 @@ private fun FolderCard(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
             if (folder.previewUri != null) {
                 VideoThumbnailBox(
                     uri = folder.previewUri,
-                    modifier = Modifier.size(width = 76.dp, height = 58.dp)
+                    modifier = Modifier.size(width = 74.dp, height = 56.dp)
                 )
             } else {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(width = 76.dp, height = 58.dp)
+                    modifier = Modifier.size(width = 74.dp, height = 56.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -861,12 +1320,12 @@ private fun FolderCard(
             }
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
                     text = folder.name,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -891,6 +1350,20 @@ private fun FolderCard(
                     }
                 }
             }
+
+            if (isSelectionMode) {
+                SelectionStateIndicator(
+                    isSelected = isSelected,
+                    modifier = Modifier.testTag("folder_selected_badge_${folder.id}")
+                )
+            } else {
+                Icon(
+                    imageVector = VishIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }
@@ -901,18 +1374,19 @@ fun VideoRowCard(
     video: VideoItem,
     showFolderChip: Boolean = false,
     onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null
+    onLongClick: (() -> Unit)? = null,
+    groupIndex: Int = 0,
+    groupCount: Int = 1,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(16.dp),
+    ChromeGroupedLazyRowSurface(
+        index = groupIndex,
+        totalCount = groupCount,
+        dividerStartPadding = 140.dp,
+        isSelected = isSelected,
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
+            .semantics { selected = isSelected }
             .testTag("video_item_${video.title}")
     ) {
         Row(
@@ -920,7 +1394,11 @@ fun VideoRowCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                .padding(horizontal = 12.dp, vertical = 11.dp)
         ) {
             VideoThumbnailBox(
                 uri = video.uri,
@@ -936,7 +1414,7 @@ fun VideoRowCard(
             ) {
                 Text(
                     text = video.title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -962,6 +1440,13 @@ fun VideoRowCard(
                         MetadataChip(text = FormatUtils.formatDateCompact(video.dateModifiedSec))
                     }
                 }
+            }
+
+            if (isSelectionMode) {
+                SelectionStateIndicator(
+                    isSelected = isSelected,
+                    modifier = Modifier.testTag("video_selected_badge_${video.title}")
+                )
             }
         }
     }

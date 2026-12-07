@@ -26,9 +26,13 @@ import com.example.data.local.SavedStreamDao
 import com.example.data.local.SavedStreamEntity
 import com.example.data.local.VishDatabase
 import com.example.data.model.AudioItem
+import com.example.data.model.AudioPropertiesInfo
 import com.example.data.model.FileActionResult
+import com.example.data.model.FolderPropertiesInfo
 import com.example.data.model.LyricsConfig
 import com.example.data.model.LyricsStatus
+import com.example.data.model.MultiAudioPropertiesInfo
+import com.example.data.model.MultiVideoPropertiesInfo
 import com.example.data.model.ParsedLyrics
 import com.example.data.model.VideoFolder
 import com.example.data.model.VideoItem
@@ -36,25 +40,30 @@ import com.example.data.model.VideoPropertiesInfo
 import com.example.player.LrcParser
 import com.example.player.LyricsEngine
 import com.example.player.LyricsFetchResult
+import android.util.LruCache
+import androidx.annotation.VisibleForTesting
 import com.example.player.LyricsQueryBuilder
 import com.example.player.TtmlLyricsParser
 import com.example.util.FileManagementUtils
 import com.example.util.FormatUtils
 import com.example.util.RenameValidationResult
+import com.example.util.VishMemoryTrimCoordinator
+import com.example.util.VishResourcePolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
 class MediaLibraryRepository(
-    private val context: Context,
+    context: Context,
     private val historyDao: PlaybackHistoryDao,
     private val safFolderDao: SafFolderDao,
     private val savedStreamDao: SavedStreamDao = VishDatabase.getInstance(context).savedStreamDao(),
     private val favouriteTrackDao: FavouriteTrackDao = VishDatabase.getInstance(context).favouriteTrackDao()
 ) {
+    private val context: Context = context.applicationContext ?: context
+
     private data class CachedVideoMeta(
         val signature: String,
         val durationMs: Long,
@@ -62,11 +71,82 @@ class MediaLibraryRepository(
         val height: Int
     )
 
-    private val metadataCache = ConcurrentHashMap<String, CachedVideoMeta>()
+    private val metadataCacheLock = Any()
+    private val metadataCacheMaxEntries = VishResourcePolicy.currentBudget(this.context)
+        .videoMetadataCacheEntries
+        .coerceAtLeast(32)
+    private val metadataCache = LruCache<String, CachedVideoMeta>(metadataCacheMaxEntries)
+    private val metadataTrimListener = VishMemoryTrimCoordinator.TrimListener { retainFraction, _ ->
+        trimMetadataCache(retainFraction)
+    }
+
+    init {
+        VishMemoryTrimCoordinator.registerListener(
+            context = this.context,
+            key = "media_metadata_cache_${System.identityHashCode(this)}",
+            listener = metadataTrimListener
+        )
+    }
+
+    fun trimMetadataCache(retainFraction: Float) {
+        synchronized(metadataCacheLock) {
+            if (retainFraction <= 0f) {
+                metadataCache.evictAll()
+            } else {
+                val target = (metadataCache.size() * retainFraction).toInt().coerceAtLeast(0)
+                metadataCache.trimToSize(target)
+            }
+        }
+    }
+
+    internal fun metadataCacheSizeForTest(): Int = synchronized(metadataCacheLock) { metadataCache.size() }
+    internal fun metadataCacheMaxSizeForTest(): Int = synchronized(metadataCacheLock) { metadataCache.maxSize() }
+
+    companion object {
+        private val instanceLock = Any()
+        @Volatile
+        private var sharedInstance: MediaLibraryRepository? = null
+        @Volatile
+        private var sharedAppContext: Context? = null
+
+        fun getInstance(context: Context): MediaLibraryRepository {
+            val appCtx = context.applicationContext ?: context
+            sharedInstance?.let { existing ->
+                if (sharedAppContext === appCtx) return existing
+            }
+            return synchronized(instanceLock) {
+                val existing = sharedInstance
+                if (existing != null && sharedAppContext === appCtx) {
+                    existing
+                } else {
+                    val db = VishDatabase.getInstance(appCtx)
+                    MediaLibraryRepository(
+                        appCtx,
+                        db.playbackHistoryDao(),
+                        db.safFolderDao(),
+                        db.savedStreamDao(),
+                        db.favouriteTrackDao()
+                    ).also {
+                        sharedInstance = it
+                        sharedAppContext = appCtx
+                    }
+                }
+            }
+        }
+
+        @VisibleForTesting
+        fun resetInstanceForTest() {
+            synchronized(instanceLock) {
+                sharedInstance?.trimMetadataCache(0f)
+                sharedInstance = null
+                sharedAppContext = null
+            }
+        }
+    }
 
     private val supportedVideoExtensions = setOf(
         "mp4", "mkv", "avi", "mov", "webm", "flv", "ts", "m4v",
-        "3gp", "mpeg", "mpg", "wmv", "ogv", "m2ts", "mts", "vob"
+        "3gp", "3g2", "mpeg", "mpg", "wmv", "ogv", "m2ts", "mts", "m2t", "vob", "asf", "divx"
     )
 
     val recentHistory: Flow<List<PlaybackHistoryEntity>> = historyDao.observeRecentHistory()
@@ -156,9 +236,106 @@ class MediaLibraryRepository(
                 previewUri = deduped.firstOrNull()?.uri
             )
         }
-        // Prune removed/deleted files from the in-memory metadata cache without re-reading unchanged entries
-        metadataCache.keys.retainAll(seenUris)
+        // Prune removed/deleted files from the bounded metadata cache without re-reading unchanged entries
+        synchronized(metadataCacheLock) {
+            val keys = metadataCache.snapshot().keys
+            for (k in keys) {
+                if (k !in seenUris) {
+                    metadataCache.remove(k)
+                }
+            }
+        }
         result
+    }
+
+    suspend fun scanSingleVideoFolder(
+        folderId: String,
+        knownTreeUri: String? = null
+    ): VideoFolder? = withContext(Dispatchers.IO) {
+        if (folderId.isBlank()) return@withContext null
+
+        if (folderId.startsWith("ms:")) {
+            val matched = scanMediaStoreVideos()
+                .filter { it.folderId == folderId }
+                .distinctBy { it.uri }
+            if (matched.isEmpty()) return@withContext null
+            return@withContext VideoFolder(
+                id = folderId,
+                name = matched.first().folderName,
+                treeUri = null,
+                videos = matched,
+                previewUri = matched.first().uri
+            )
+        }
+
+        if (folderId.startsWith("saf:")) {
+            val persisted = safFolderDao.getFolders()
+            val matchedSaf = persisted.firstOrNull { entity ->
+                knownTreeUri == entity.treeUri ||
+                    folderId == "saf:${entity.treeUri}" ||
+                    folderId.startsWith("saf:${entity.treeUri}:")
+            }
+            val resolvedTreeUriStr = matchedSaf?.treeUri ?: knownTreeUri ?: return@withContext null
+            val treeUri = runCatching { Uri.parse(resolvedTreeUriStr) }.getOrNull() ?: return@withContext null
+
+            val rootDocId = try {
+                DocumentsContract.getTreeDocumentId(treeUri)
+            } catch (_: Exception) {
+                return@withContext null
+            }
+
+            val rootPrefix = "saf:$resolvedTreeUriStr"
+            val targetDocId = when {
+                folderId == rootPrefix -> rootDocId
+                folderId.startsWith("$rootPrefix:") -> folderId.removePrefix("$rootPrefix:").ifBlank { rootDocId }
+                else -> rootDocId
+            }
+
+            // Verify folder still exists and permission is still granted
+            val folderDoc = try {
+                if (targetDocId == rootDocId) {
+                    DocumentFile.fromTreeUri(context, treeUri)
+                } else {
+                    DocumentFile.fromSingleUri(
+                        context,
+                        DocumentsContract.buildDocumentUriUsingTree(treeUri, targetDocId)
+                    )
+                }
+            } catch (_: Exception) {
+                null
+            }
+            if (folderDoc == null || !folderDoc.exists()) {
+                return@withContext null
+            }
+
+            val resolvedName = folderDoc.name?.takeIf { it.isNotBlank() }
+                ?: matchedSaf?.displayName
+                ?: "Video Folder"
+            val directVideos = mutableListOf<VideoItem>()
+            scanSafDirectoryRecursive(
+                treeUri = treeUri,
+                documentId = targetDocId,
+                folderId = folderId,
+                folderName = resolvedName,
+                depth = 0,
+                maxDepth = 0,
+                output = directVideos
+            )
+            val deduped = directVideos.distinctBy { it.uri }
+            if (deduped.isEmpty() && targetDocId != rootDocId) {
+                // Keep empty subfolder navigable if directory still exists, or let caller decide.
+                // Checking direct child query accessibility ensures permission wasn't revoked.
+            }
+            return@withContext VideoFolder(
+                id = folderId,
+                name = resolvedName,
+                treeUri = resolvedTreeUriStr,
+                videos = deduped,
+                previewUri = deduped.firstOrNull()?.uri
+            )
+        }
+
+        null
     }
 
     private fun scanMediaStoreVideos(): List<VideoItem> {
@@ -364,7 +541,9 @@ class MediaLibraryRepository(
         lastModifiedMs: Long = 0L
     ): CachedVideoMeta {
         val signature = "$sizeBytes:$lastModifiedMs"
-        metadataCache[uriKey]?.takeIf { it.signature == signature }?.let { return it }
+        synchronized(metadataCacheLock) {
+            metadataCache.get(uriKey)?.takeIf { it.signature == signature }?.let { return it }
+        }
         var duration = 0L
         var width = 0
         var height = 0
@@ -385,7 +564,9 @@ class MediaLibraryRepository(
             }
         }
         val meta = CachedVideoMeta(signature, duration, width, height)
-        metadataCache[uriKey] = meta
+        synchronized(metadataCacheLock) {
+            metadataCache.put(uriKey, meta)
+        }
         return meta
     }
 
@@ -420,7 +601,7 @@ class MediaLibraryRepository(
                 )
                 if (renamedUri != null) {
                     migrateHistoryAfterRename(video.uri, renamedUri.toString(), valid.baseName)
-                    metadataCache.remove(video.uri)
+                    synchronized(metadataCacheLock) { metadataCache.remove(video.uri) }
                     return@withContext FileActionResult.Success("Renamed to ${valid.fullFileName}")
                 }
                 return@withContext FileActionResult.Error(
@@ -495,6 +676,11 @@ class MediaLibraryRepository(
         }
 
     suspend fun deleteVideo(video: VideoItem): FileActionResult = withContext(Dispatchers.IO) {
+        if (video.isOnline || !video.uri.startsWith("content://", ignoreCase = true)) {
+            return@withContext FileActionResult.Error(
+                "Cannot delete \"${video.title}\": not a modifiable local file."
+            )
+        }
         val uri = Uri.parse(video.uri)
         try {
             if (DocumentsContract.isDocumentUri(context, uri)) {
@@ -614,6 +800,605 @@ class MediaLibraryRepository(
             location = FileManagementUtils.formatReadableLocation(video.uri, video.folderName),
             dateModifiedSec = video.dateModifiedSec
         )
+    }
+
+    suspend fun inspectMultipleVideoProperties(videos: List<VideoItem>): MultiVideoPropertiesInfo =
+        withContext(Dispatchers.IO) {
+            val formatCounts = videos
+                .map { it.extension.ifBlank { "VIDEO" }.uppercase(Locale.US) }
+                .groupingBy { it }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .take(4)
+                .joinToString(", ") { "${it.key} (${it.value})" }
+                .ifBlank { "Video" }
+
+            val distinctFolders = videos.map { it.folderName }.filter { it.isNotBlank() }.distinct()
+            val locations = when {
+                distinctFolders.isEmpty() -> "Device Storage"
+                distinctFolders.size == 1 -> "Device Storage / ${distinctFolders.first()}"
+                else -> "${distinctFolders.size} folders (${distinctFolders.take(3).joinToString(", ")})"
+            }
+
+            MultiVideoPropertiesInfo(
+                selectedCount = videos.size,
+                totalSizeBytes = videos.sumOf { it.sizeBytes.coerceAtLeast(0L) },
+                totalDurationMs = videos.sumOf { it.durationMs.coerceAtLeast(0L) },
+                formatsSummary = formatCounts,
+                locationsSummary = locations,
+                latestModifiedSec = videos.maxOfOrNull { it.dateModifiedSec } ?: 0L,
+                fileNamesPreview = videos.take(6).map { buildFullFileName(it.title, it.extension) }
+            )
+        }
+
+    suspend fun inspectFoldersProperties(folders: List<VideoFolder>): FolderPropertiesInfo =
+        withContext(Dispatchers.IO) {
+            val allVideos = folders.flatMap { it.videos }.distinctBy { it.uri }
+            val hasSaf = folders.any { it.id.startsWith("saf:") || !it.treeUri.isNullOrBlank() }
+            val hasMediaStore = folders.any { it.id.startsWith("ms:") }
+            val storageLabel = when {
+                hasSaf && hasMediaStore -> "Mixed (Device MediaStore & SAF)"
+                hasSaf -> "SAF Document Folder"
+                else -> "Device MediaStore Folder"
+            }
+            val formatSummary = allVideos
+                .map { it.extension.ifBlank { "VIDEO" }.uppercase(Locale.US) }
+                .groupingBy { it }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .take(4)
+                .joinToString(", ") { "${it.key} (${it.value})" }
+                .ifBlank { if (allVideos.isEmpty()) "Empty folder" else "Video" }
+
+            val locationPath = if (folders.size == 1) {
+                resolveFolderReadablePath(folders.first())
+            } else {
+                val sampleNames = folders.take(3).joinToString(", ") { it.name }
+                if (folders.size > 3) "$sampleNames, +${folders.size - 3} more" else sampleNames
+            }
+
+            FolderPropertiesInfo(
+                folderName = if (folders.size == 1) folders.first().name else "${folders.size} Folders Selected",
+                folderCount = folders.size,
+                locationPath = locationPath,
+                videoCount = allVideos.size,
+                totalSizeBytes = folders.sumOf { it.totalSizeBytes },
+                totalDurationMs = folders.sumOf { it.totalDurationMs },
+                lastModifiedSec = folders.maxOfOrNull { it.lastModifiedSec } ?: 0L,
+                storageSourceLabel = storageLabel,
+                formatSummary = formatSummary
+            )
+        }
+
+    suspend fun deleteVideos(videos: List<VideoItem>): FileActionResult = withContext(Dispatchers.IO) {
+        if (videos.isEmpty()) return@withContext FileActionResult.Error("No videos selected.")
+        if (videos.size == 1) return@withContext deleteVideo(videos.first())
+
+        var succeeded = 0
+        val failedReasons = mutableListOf<String>()
+        val consentUris = mutableListOf<Uri>()
+        val consentUriStrings = mutableListOf<String>()
+        var api29Consent: RecoverableSecurityException? = null
+        var api29TargetUri: String? = null
+
+        for (video in videos) {
+            val uri = runCatching { Uri.parse(video.uri) }.getOrNull()
+            if (uri == null || video.isOnline) {
+                failedReasons.add("${video.title}: Not a deletable local file")
+                continue
+            }
+            try {
+                if (DocumentsContract.isDocumentUri(context, uri)) {
+                    val deleted = DocumentsContract.deleteDocument(context.contentResolver, uri)
+                    if (deleted) {
+                        historyDao.deleteByUri(video.uri)
+                        metadataCache.remove(video.uri)
+                        succeeded++
+                    } else {
+                        failedReasons.add("${video.title}: Read-only or SAF write permission missing")
+                    }
+                } else {
+                    val rows = context.contentResolver.delete(uri, null, null)
+                    if (rows > 0) {
+                        historyDao.deleteByUri(video.uri)
+                        metadataCache.remove(video.uri)
+                        succeeded++
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        consentUris.add(uri)
+                        consentUriStrings.add(video.uri)
+                    } else {
+                        failedReasons.add("${video.title}: Restricted by storage permissions")
+                    }
+                }
+            } catch (sec: SecurityException) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !DocumentsContract.isDocumentUri(context, uri)) {
+                    consentUris.add(uri)
+                    consentUriStrings.add(video.uri)
+                } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && sec is RecoverableSecurityException && api29Consent == null) {
+                    api29Consent = sec
+                    api29TargetUri = video.uri
+                } else {
+                    failedReasons.add("${video.title}: Permission denied")
+                }
+            } catch (e: Exception) {
+                failedReasons.add("${video.title}: ${e.localizedMessage ?: "Delete failed"}")
+            }
+        }
+
+        if (consentUris.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val pi = MediaStore.createDeleteRequest(context.contentResolver, consentUris)
+                return@withContext FileActionResult.RequiresUserConsent(
+                    intentSender = pi.intentSender,
+                    actionType = "DELETE_VIDEOS",
+                    targetUri = consentUriStrings.first(),
+                    targetUris = consentUriStrings,
+                    completedCountBeforeConsent = succeeded,
+                    failedCountBeforeConsent = failedReasons.size,
+                    operationLabel = "Delete ${consentUris.size} video(s)"
+                )
+            } catch (_: Exception) {
+                failedReasons.add("${consentUris.size} MediaStore file(s): Unable to request delete consent")
+            }
+        } else if (api29Consent != null && api29TargetUri != null) {
+            return@withContext FileActionResult.RequiresUserConsent(
+                intentSender = api29Consent.userAction.actionIntent.intentSender,
+                actionType = "DELETE_VIDEOS",
+                targetUri = api29TargetUri,
+                targetUris = listOf(api29TargetUri),
+                completedCountBeforeConsent = succeeded,
+                failedCountBeforeConsent = failedReasons.size,
+                operationLabel = "Delete video"
+            )
+        }
+
+        summarizeBatchResult(
+            succeeded = succeeded,
+            failed = failedReasons.size,
+            itemSingular = "video",
+            itemPlural = "videos",
+            verbPast = "Deleted",
+            failureDetails = failedReasons
+        )
+    }
+
+    suspend fun renameFolder(
+        folder: VideoFolder,
+        rawNewName: String,
+        siblingFolders: List<VideoFolder>
+    ): FileActionResult = withContext(Dispatchers.IO) {
+        val validation = FileManagementUtils.validateFolderRename(
+            rawInput = rawNewName,
+            currentFolderName = folder.name,
+            siblingFolderNames = siblingFolders.map { it.name }
+        )
+        if (validation is RenameValidationResult.Invalid) {
+            return@withContext FileActionResult.Error(validation.reason)
+        }
+        val valid = validation as RenameValidationResult.Valid
+
+        // Case 1: SAF Document Folder (root tree or subfolder)
+        if (folder.id.startsWith("saf:") || !folder.treeUri.isNullOrBlank()) {
+            val resolved = resolveSafFolderDocument(folder)
+                ?: return@withContext FileActionResult.Error(
+                    "Folder URI could not be resolved. Re-grant folder access via SAF."
+                )
+            return@withContext try {
+                val docFile = DocumentFile.fromSingleUri(context, resolved.docUri)
+                if (docFile != null && !docFile.canWrite()) {
+                    return@withContext FileActionResult.Error(
+                        "\"${folder.name}\" is read-only. Re-add this folder with write access."
+                    )
+                }
+                val renamedUri = DocumentsContract.renameDocument(
+                    context.contentResolver,
+                    resolved.docUri,
+                    valid.baseName
+                )
+                if (renamedUri != null) {
+                    if (resolved.isRootTree && resolved.persistedTreeUri != null) {
+                        safFolderDao.upsert(
+                            SafFolderEntity(
+                                treeUri = resolved.persistedTreeUri,
+                                displayName = valid.baseName
+                            )
+                        )
+                    }
+                    FileActionResult.Success("Renamed folder to \"${valid.baseName}\"")
+                } else {
+                    FileActionResult.Error(
+                        "Storage provider refused folder rename. Check SAF write permissions."
+                    )
+                }
+            } catch (sec: SecurityException) {
+                FileActionResult.Error(
+                    "Permission denied renaming \"${folder.name}\". Re-grant folder write access."
+                )
+            } catch (e: Exception) {
+                FileActionResult.Error(e.localizedMessage ?: "Folder rename failed.")
+            }
+        }
+
+        // Case 2: MediaStore Folder (API 29+ RELATIVE_PATH update for videos inside bucket)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return@withContext FileActionResult.Error(
+                "Renaming device MediaStore folders requires Android 10+ or SAF folder access."
+            )
+        }
+        if (folder.videos.isEmpty()) {
+            return@withContext FileActionResult.Error(
+                "Cannot rename empty MediaStore folder due to Android Scoped Storage restrictions."
+            )
+        }
+
+        val updates = LinkedHashMap<String, String>()
+        val targetUris = mutableListOf<Uri>()
+        for (video in folder.videos) {
+            val uri = runCatching { Uri.parse(video.uri) }.getOrNull() ?: continue
+            val currentRelPath = queryMediaStoreRelativePath(uri) ?: continue
+            val newRelPath = replaceLastRelativePathSegment(currentRelPath, valid.baseName)
+                ?: return@withContext FileActionResult.Error(
+                    "Top-level system folder \"$currentRelPath\" cannot be renamed under Android Scoped Storage."
+                )
+            updates[video.uri] = newRelPath
+            targetUris.add(uri)
+        }
+        if (updates.isEmpty()) {
+            return@withContext FileActionResult.Error(
+                "Folder path is read-only or unavailable for rename under Scoped Storage."
+            )
+        }
+
+        var succeeded = 0
+        val failedReasons = mutableListOf<String>()
+        val consentUris = mutableListOf<Uri>()
+        val consentUpdates = LinkedHashMap<String, String>()
+
+        for ((uriStr, newRelPath) in updates) {
+            val uri = Uri.parse(uriStr)
+            try {
+                val cv = ContentValues().apply {
+                    put(MediaStore.Video.Media.RELATIVE_PATH, newRelPath)
+                }
+                val rows = context.contentResolver.update(uri, cv, null, null)
+                if (rows > 0) {
+                    succeeded++
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    consentUris.add(uri)
+                    consentUpdates[uriStr] = newRelPath
+                } else {
+                    failedReasons.add("Restricted by storage permissions")
+                }
+            } catch (sec: SecurityException) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    consentUris.add(uri)
+                    consentUpdates[uriStr] = newRelPath
+                } else {
+                    failedReasons.add("Permission denied")
+                }
+            } catch (e: Exception) {
+                failedReasons.add(e.localizedMessage ?: "Update failed")
+            }
+        }
+
+        if (consentUris.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val pi = MediaStore.createWriteRequest(context.contentResolver, consentUris)
+                return@withContext FileActionResult.RequiresUserConsent(
+                    intentSender = pi.intentSender,
+                    actionType = "RENAME_FOLDER",
+                    targetUri = consentUpdates.keys.first(),
+                    pendingNewName = valid.baseName,
+                    targetUris = consentUpdates.keys.toList(),
+                    completedCountBeforeConsent = succeeded,
+                    failedCountBeforeConsent = failedReasons.size,
+                    targetFolderIds = listOf(folder.id),
+                    targetFolderCount = 1,
+                    folderRelativePathUpdates = consentUpdates,
+                    operationLabel = "Rename folder to ${valid.baseName}"
+                )
+            } catch (_: Exception) {
+                failedReasons.add("Unable to request MediaStore write consent")
+            }
+        }
+
+        when {
+            succeeded == updates.size -> FileActionResult.Success("Renamed folder to \"${valid.baseName}\"")
+            succeeded > 0 -> FileActionResult.PartialSuccess(
+                succeededCount = succeeded,
+                failedCount = failedReasons.size,
+                message = "Moved $succeeded of ${updates.size} videos to \"${valid.baseName}\" (${failedReasons.size} failed).",
+                failureDetails = failedReasons
+            )
+            else -> FileActionResult.Error(
+                "Unable to rename folder \"${folder.name}\": Android Scoped Storage denied write access."
+            )
+        }
+    }
+
+    suspend fun completeMediaStoreFolderRename(
+        relativePathUpdates: Map<String, String>,
+        newFolderName: String,
+        completedBefore: Int = 0,
+        failedBefore: Int = 0
+    ): FileActionResult = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return@withContext FileActionResult.Error("Folder rename requires Android 10+.")
+        }
+        var succeeded = completedBefore
+        var failed = failedBefore
+        val failureDetails = mutableListOf<String>()
+
+        for ((uriStr, newRelPath) in relativePathUpdates) {
+            try {
+                val uri = Uri.parse(uriStr)
+                val cv = ContentValues().apply {
+                    put(MediaStore.Video.Media.RELATIVE_PATH, newRelPath)
+                }
+                val rows = context.contentResolver.update(uri, cv, null, null)
+                if (rows > 0) {
+                    succeeded++
+                } else {
+                    failed++
+                    failureDetails.add("Storage provider declined update")
+                }
+            } catch (e: Exception) {
+                failed++
+                failureDetails.add(e.localizedMessage ?: "Rename failed")
+            }
+        }
+
+        val total = succeeded + failed
+        when {
+            succeeded > 0 && failed == 0 -> FileActionResult.Success("Renamed folder to \"$newFolderName\"")
+            succeeded > 0 -> FileActionResult.PartialSuccess(
+                succeededCount = succeeded,
+                failedCount = failed,
+                message = "Renamed $succeeded of $total items into \"$newFolderName\" ($failed failed).",
+                failureDetails = failureDetails
+            )
+            else -> FileActionResult.Error("Could not rename folder \"$newFolderName\".")
+        }
+    }
+
+    suspend fun deleteFolders(folders: List<VideoFolder>): FileActionResult = withContext(Dispatchers.IO) {
+        if (folders.isEmpty()) return@withContext FileActionResult.Error("No folders selected.")
+
+        var succeededFolders = 0
+        val failedReasons = mutableListOf<String>()
+        val pendingConsentUris = mutableListOf<Uri>()
+        val pendingConsentUriStrings = mutableListOf<String>()
+        val pendingConsentFolderIds = mutableListOf<String>()
+
+        for (folder in folders) {
+            if (folder.id.startsWith("saf:") || !folder.treeUri.isNullOrBlank()) {
+                val resolved = resolveSafFolderDocument(folder)
+                if (resolved == null) {
+                    failedReasons.add("${folder.name}: SAF folder permission missing or unavailable")
+                    continue
+                }
+                try {
+                    val docFile = DocumentFile.fromSingleUri(context, resolved.docUri)
+                    if (docFile != null && !docFile.canWrite()) {
+                        failedReasons.add("${folder.name}: Read-only location")
+                        continue
+                    }
+                    val deleted = DocumentsContract.deleteDocument(context.contentResolver, resolved.docUri)
+                    if (deleted) {
+                        folder.videos.forEach { v ->
+                            historyDao.deleteByUri(v.uri)
+                            synchronized(metadataCacheLock) { metadataCache.remove(v.uri) }
+                        }
+                        if (resolved.isRootTree && resolved.persistedTreeUri != null) {
+                            safFolderDao.deleteByUri(resolved.persistedTreeUri)
+                        }
+                        succeededFolders++
+                    } else {
+                        failedReasons.add("${folder.name}: SAF provider refused deletion")
+                    }
+                } catch (_: SecurityException) {
+                    failedReasons.add("${folder.name}: Storage permission denied")
+                } catch (e: Exception) {
+                    failedReasons.add("${folder.name}: ${e.localizedMessage ?: "Delete failed"}")
+                }
+            } else {
+                // MediaStore folder: delete all contained MediaStore videos in this bucket
+                if (folder.videos.isEmpty()) {
+                    failedReasons.add("${folder.name}: Empty MediaStore folder cannot be deleted directly")
+                    continue
+                }
+                var folderDeletedCount = 0
+                var folderFailedCount = 0
+                val folderConsentUris = mutableListOf<Uri>()
+                val folderConsentStrings = mutableListOf<String>()
+
+                for (video in folder.videos) {
+                    val uri = runCatching { Uri.parse(video.uri) }.getOrNull()
+                    if (uri == null || video.isOnline) {
+                        folderFailedCount++
+                        continue
+                    }
+                    try {
+                        val rows = context.contentResolver.delete(uri, null, null)
+                        if (rows > 0) {
+                            historyDao.deleteByUri(video.uri)
+                            metadataCache.remove(video.uri)
+                            folderDeletedCount++
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            folderConsentUris.add(uri)
+                            folderConsentStrings.add(video.uri)
+                        } else {
+                            folderFailedCount++
+                        }
+                    } catch (_: SecurityException) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            folderConsentUris.add(uri)
+                            folderConsentStrings.add(video.uri)
+                        } else {
+                            folderFailedCount++
+                        }
+                    } catch (_: Exception) {
+                        folderFailedCount++
+                    }
+                }
+
+                when {
+                    folderConsentUris.isNotEmpty() -> {
+                        pendingConsentUris.addAll(folderConsentUris)
+                        pendingConsentUriStrings.addAll(folderConsentStrings)
+                        pendingConsentFolderIds.add(folder.id)
+                    }
+                    folderDeletedCount == folder.videos.size && folderFailedCount == 0 -> {
+                        succeededFolders++
+                    }
+                    folderDeletedCount > 0 -> {
+                        failedReasons.add("${folder.name}: Partially deleted ($folderDeletedCount/${folder.videos.size} videos)")
+                    }
+                    else -> {
+                        failedReasons.add("${folder.name}: Storage permission denied or read-only")
+                    }
+                }
+            }
+        }
+
+        if (pendingConsentUris.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val pi = MediaStore.createDeleteRequest(context.contentResolver, pendingConsentUris)
+                return@withContext FileActionResult.RequiresUserConsent(
+                    intentSender = pi.intentSender,
+                    actionType = "DELETE_FOLDERS",
+                    targetUri = pendingConsentUriStrings.first(),
+                    targetUris = pendingConsentUriStrings,
+                    completedCountBeforeConsent = succeededFolders,
+                    failedCountBeforeConsent = failedReasons.size,
+                    targetFolderIds = pendingConsentFolderIds,
+                    targetFolderCount = pendingConsentFolderIds.size,
+                    operationLabel = "Delete ${pendingConsentFolderIds.size} folder(s)"
+                )
+            } catch (_: Exception) {
+                failedReasons.add("${pendingConsentFolderIds.size} folder(s): Unable to request system delete permission")
+            }
+        }
+
+        summarizeBatchResult(
+            succeeded = succeededFolders,
+            failed = failedReasons.size,
+            itemSingular = "folder",
+            itemPlural = "folders",
+            verbPast = "Deleted",
+            failureDetails = failedReasons
+        )
+    }
+
+    suspend fun cleanupDeletedUris(uris: Collection<String>) = withContext(Dispatchers.IO) {
+        uris.forEach { uri ->
+            historyDao.deleteByUri(uri)
+            synchronized(metadataCacheLock) { metadataCache.remove(uri) }
+        }
+    }
+
+    private data class ResolvedSafFolder(
+        val docUri: Uri,
+        val isRootTree: Boolean,
+        val persistedTreeUri: String?
+    )
+
+    private fun resolveSafFolderDocument(folder: VideoFolder): ResolvedSafFolder? {
+        val rawTree = folder.treeUri ?: folder.id.removePrefix("saf:").substringBefore(":content://").takeIf { it.startsWith("content://") }
+        val treeUriStr = rawTree ?: return null
+        val treeUri = runCatching { Uri.parse(treeUriStr) }.getOrNull() ?: return null
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return null
+        val rootPrefix = "saf:$treeUriStr"
+        val targetDocId = when {
+            folder.id == rootPrefix -> rootDocId
+            folder.id.startsWith("$rootPrefix:") -> folder.id.removePrefix("$rootPrefix:").ifBlank { rootDocId }
+            else -> rootDocId
+        }
+        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, targetDocId)
+        return ResolvedSafFolder(
+            docUri = docUri,
+            isRootTree = targetDocId == rootDocId,
+            persistedTreeUri = treeUriStr
+        )
+    }
+
+    private fun resolveFolderReadablePath(folder: VideoFolder): String {
+        if (folder.id.startsWith("saf:") || !folder.treeUri.isNullOrBlank()) {
+            val resolved = resolveSafFolderDocument(folder)
+            if (resolved != null) {
+                return FileManagementUtils.formatReadableLocation(resolved.docUri.toString(), folder.name)
+            }
+            return FileManagementUtils.formatReadableLocation(folder.treeUri.orEmpty(), folder.name)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val firstVideoUri = folder.videos.firstOrNull()?.uri
+            if (!firstVideoUri.isNullOrBlank()) {
+                val rel = queryMediaStoreRelativePath(Uri.parse(firstVideoUri))
+                if (!rel.isNullOrBlank()) {
+                    return "/Internal Storage/${rel.trimEnd('/')}"
+                }
+            }
+        }
+        return "Device Storage / ${folder.name}"
+    }
+
+    private fun queryMediaStoreRelativePath(uri: Uri): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        return runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.Video.Media.RELATIVE_PATH),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
+                    if (idx >= 0) cursor.getString(idx)?.takeIf { it.isNotBlank() } else null
+                } else null
+            }
+        }.getOrNull()
+    }
+
+    private fun replaceLastRelativePathSegment(currentRelPath: String, newFolderName: String): String? {
+        val normalized = currentRelPath.trim().trim('/')
+        val parts = normalized.split('/').filter { it.isNotBlank() }
+        // Require at least parent/child so we never attempt to rename a top-level system root (Movies, DCIM, etc.)
+        if (parts.size < 2) return null
+        val parent = parts.dropLast(1).joinToString("/")
+        return "$parent/$newFolderName/"
+    }
+
+    internal fun summarizeBatchResult(
+        succeeded: Int,
+        failed: Int,
+        itemSingular: String,
+        itemPlural: String,
+        verbPast: String,
+        failureDetails: List<String> = emptyList()
+    ): FileActionResult {
+        val total = succeeded + failed
+        val unit = if (succeeded == 1) itemSingular else itemPlural
+        return when {
+            succeeded > 0 && failed == 0 -> {
+                FileActionResult.Success("$verbPast $succeeded $unit.")
+            }
+            succeeded > 0 && failed > 0 -> {
+                val detailSuffix = failureDetails.firstOrNull()?.let { " ($it)" } ?: ""
+                FileActionResult.PartialSuccess(
+                    succeededCount = succeeded,
+                    failedCount = failed,
+                    message = "$verbPast $succeeded of $total $itemPlural; $failed failed$detailSuffix.",
+                    failureDetails = failureDetails
+                )
+            }
+            else -> {
+                val detail = failureDetails.firstOrNull() ?: "Operation failed due to storage or permission restrictions."
+                FileActionResult.Error(detail)
+            }
+        }
     }
 
     private fun buildFullFileName(title: String, extension: String): String {
@@ -931,6 +1716,332 @@ class MediaLibraryRepository(
             mimeType = context.contentResolver.getType(uri) ?: "audio/*",
             extension = ext
         )
+    }
+
+    suspend fun inspectAudioProperties(track: AudioItem): AudioPropertiesInfo = withContext(Dispatchers.IO) {
+        val uri = runCatching { Uri.parse(track.uri) }.getOrNull()
+        var audioCodec = "Unknown"
+        var bitrateLabel = "Unknown"
+        var sampleRateLabel = "Unknown"
+        var duration = track.durationMs
+
+        if (uri != null) {
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(context, uri, null)
+                for (i in 0 until extractor.trackCount) {
+                    val format = extractor.getTrackFormat(i)
+                    val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                    if (mime.startsWith("audio/")) {
+                        val codecName = FormatUtils.friendlyCodecName(mime)
+                        val ch = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            FormatUtils.formatChannels(format.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+                        } else ""
+                        audioCodec = if (ch.isNotBlank() && ch != "Unknown") "$codecName • $ch" else codecName
+                        if (format.containsKey(MediaFormat.KEY_BIT_RATE)) {
+                            val bps = format.getInteger(MediaFormat.KEY_BIT_RATE)
+                            if (bps > 0) bitrateLabel = "${bps / 1000} kbps"
+                        }
+                        if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            val hz = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                            if (hz > 0) {
+                                sampleRateLabel = if (hz % 1000 == 0) {
+                                    "${hz / 1000} kHz"
+                                } else {
+                                    String.format(Locale.US, "%.1f kHz", hz / 1000f)
+                                }
+                            }
+                        }
+                        if (duration <= 0L && format.containsKey(MediaFormat.KEY_DURATION)) {
+                            duration = format.getLong(MediaFormat.KEY_DURATION) / 1000L
+                        }
+                        break
+                    }
+                }
+            } catch (_: Exception) {
+                // Fall back to MediaStore / metadata fields below
+            } finally {
+                runCatching { extractor.release() }
+            }
+        }
+
+        if (bitrateLabel == "Unknown" && track.sizeBytes > 0L && duration > 1000L) {
+            val approxKbps = ((track.sizeBytes * 8L) / (duration / 1000L) / 1000L).toInt()
+            if (approxKbps > 0) bitrateLabel = "~$approxKbps kbps"
+        }
+
+        val fullName = buildFullFileName(track.title, track.extension)
+        val formatLabel = buildString {
+            if (track.extension.isNotBlank()) append(track.extension.uppercase(Locale.US))
+            if (track.mimeType.isNotBlank() && track.mimeType != "audio/*") {
+                if (isNotEmpty()) append(" • ")
+                append(track.mimeType)
+            }
+            if (isEmpty()) append("Audio")
+        }
+
+        AudioPropertiesInfo(
+            fileName = fullName,
+            title = track.title,
+            artist = track.artist.ifBlank { "Unknown Artist" },
+            album = track.album.ifBlank { "Unknown Album" },
+            formatLabel = formatLabel,
+            sizeBytes = track.sizeBytes,
+            durationMs = duration,
+            audioCodec = audioCodec,
+            bitrateLabel = bitrateLabel,
+            sampleRateLabel = sampleRateLabel,
+            location = FileManagementUtils.formatReadableLocation(track.uri, track.folderName),
+            dateModifiedSec = track.dateModifiedSec
+        )
+    }
+
+    suspend fun inspectMultipleAudioProperties(tracks: List<AudioItem>): MultiAudioPropertiesInfo =
+        withContext(Dispatchers.IO) {
+            val formatCounts = tracks
+                .map { it.extension.ifBlank { "AUDIO" }.uppercase(Locale.US) }
+                .groupingBy { it }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .take(4)
+                .joinToString(", ") { "${it.key} (${it.value})" }
+                .ifBlank { "Audio" }
+
+            val distinctFolders = tracks.map { it.folderName }.filter { it.isNotBlank() }.distinct()
+            val locations = when {
+                distinctFolders.isEmpty() -> "Device Storage"
+                distinctFolders.size == 1 -> "Device Storage / ${distinctFolders.first()}"
+                else -> "${distinctFolders.size} folders (${distinctFolders.take(3).joinToString(", ")})"
+            }
+
+            MultiAudioPropertiesInfo(
+                selectedCount = tracks.size,
+                totalSizeBytes = tracks.sumOf { it.sizeBytes.coerceAtLeast(0L) },
+                totalDurationMs = tracks.sumOf { it.durationMs.coerceAtLeast(0L) },
+                formatsSummary = formatCounts,
+                locationsSummary = locations,
+                latestModifiedSec = tracks.maxOfOrNull { it.dateModifiedSec } ?: 0L,
+                fileNamesPreview = tracks.take(6).map { buildFullFileName(it.title, it.extension) }
+            )
+        }
+
+    suspend fun renameAudio(
+        track: AudioItem,
+        rawNewBaseName: String,
+        siblingTracks: List<AudioItem>
+    ): FileActionResult = withContext(Dispatchers.IO) {
+        if (!track.uri.startsWith("content://", ignoreCase = true)) {
+            return@withContext FileActionResult.Error(
+                "Cannot rename \"${track.title}\": not a modifiable local audio file."
+            )
+        }
+        val currentFullName = buildFullFileName(track.title, track.extension)
+        val siblingFullNames = siblingTracks.map { buildFullFileName(it.title, it.extension) }
+        val validation = FileManagementUtils.validateRename(
+            rawInput = rawNewBaseName,
+            originalExtension = track.extension,
+            currentFullFileName = currentFullName,
+            siblingFullFileNames = siblingFullNames
+        )
+        if (validation is RenameValidationResult.Invalid) {
+            return@withContext FileActionResult.Error(validation.reason)
+        }
+        val valid = validation as RenameValidationResult.Valid
+        val uri = Uri.parse(track.uri)
+
+        try {
+            if (DocumentsContract.isDocumentUri(context, uri)) {
+                val docFile = DocumentFile.fromSingleUri(context, uri)
+                if (docFile != null && !docFile.canWrite()) {
+                    return@withContext FileActionResult.Error(
+                        "\"${track.title}\" is read-only. Re-grant folder write access to rename."
+                    )
+                }
+                val newDocUri = DocumentsContract.renameDocument(
+                    context.contentResolver,
+                    uri,
+                    valid.fullFileName
+                )
+                if (newDocUri != null) {
+                    val newUriStr = newDocUri.toString()
+                    migrateHistoryAfterRename(track.uri, newUriStr, valid.baseName)
+                    if (newUriStr != track.uri && favouriteTrackDao.isFavourite(track.uri)) {
+                        favouriteTrackDao.deleteByUri(track.uri)
+                        favouriteTrackDao.insert(FavouriteTrackEntity(uri = newUriStr))
+                    }
+                    return@withContext FileActionResult.Success("Renamed to ${valid.fullFileName}")
+                }
+                return@withContext FileActionResult.Error(
+                    "Storage provider refused rename. Re-add this folder with write access."
+                )
+            }
+
+            // MediaStore URI rename
+            val values = ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, valid.fullFileName)
+            }
+            val updated = context.contentResolver.update(uri, values, null, null)
+            if (updated > 0) {
+                migrateHistoryAfterRename(track.uri, track.uri, valid.baseName)
+                return@withContext FileActionResult.Success("Renamed to ${valid.fullFileName}")
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val pi = MediaStore.createWriteRequest(context.contentResolver, listOf(uri))
+                return@withContext FileActionResult.RequiresUserConsent(
+                    intentSender = pi.intentSender,
+                    actionType = "RENAME_AUDIO",
+                    targetUri = track.uri,
+                    pendingNewName = valid.fullFileName,
+                    operationLabel = "Rename song to ${valid.fullFileName}"
+                )
+            }
+            FileActionResult.Error("Unable to rename song due to storage restrictions.")
+        } catch (sec: SecurityException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !DocumentsContract.isDocumentUri(context, uri)) {
+                try {
+                    val pi = MediaStore.createWriteRequest(context.contentResolver, listOf(uri))
+                    return@withContext FileActionResult.RequiresUserConsent(
+                        intentSender = pi.intentSender,
+                        actionType = "RENAME_AUDIO",
+                        targetUri = track.uri,
+                        pendingNewName = valid.fullFileName,
+                        operationLabel = "Rename song to ${valid.fullFileName}"
+                    )
+                } catch (_: Exception) {
+                }
+            } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && sec is RecoverableSecurityException) {
+                return@withContext FileActionResult.RequiresUserConsent(
+                    intentSender = sec.userAction.actionIntent.intentSender,
+                    actionType = "RENAME_AUDIO",
+                    targetUri = track.uri,
+                    pendingNewName = valid.fullFileName,
+                    operationLabel = "Rename song to ${valid.fullFileName}"
+                )
+            }
+            FileActionResult.Error("Permission denied. Storage access is required to rename this song.")
+        } catch (e: Exception) {
+            FileActionResult.Error(e.localizedMessage ?: "Rename failed.")
+        }
+    }
+
+    suspend fun completeMediaStoreAudioRename(uriString: String, fullFileName: String): FileActionResult =
+        withContext(Dispatchers.IO) {
+            try {
+                val uri = Uri.parse(uriString)
+                val values = ContentValues().apply {
+                    put(MediaStore.Audio.Media.DISPLAY_NAME, fullFileName)
+                }
+                val updated = context.contentResolver.update(uri, values, null, null)
+                if (updated > 0) {
+                    val base = fullFileName.substringBeforeLast('.').ifBlank { fullFileName }
+                    migrateHistoryAfterRename(uriString, uriString, base)
+                    FileActionResult.Success("Renamed to $fullFileName")
+                } else {
+                    FileActionResult.Error("Rename could not be completed.")
+                }
+            } catch (e: Exception) {
+                FileActionResult.Error(e.localizedMessage ?: "Rename failed.")
+            }
+        }
+
+    suspend fun deleteAudioTracks(tracks: List<AudioItem>): FileActionResult = withContext(Dispatchers.IO) {
+        if (tracks.isEmpty()) return@withContext FileActionResult.Error("No songs selected.")
+
+        var succeeded = 0
+        val failedReasons = mutableListOf<String>()
+        val consentUris = mutableListOf<Uri>()
+        val consentUriStrings = mutableListOf<String>()
+        var api29Consent: RecoverableSecurityException? = null
+        var api29TargetUri: String? = null
+
+        for (track in tracks) {
+            val uri = runCatching { Uri.parse(track.uri) }.getOrNull()
+            if (uri == null || !track.uri.startsWith("content://", ignoreCase = true)) {
+                failedReasons.add("${track.title}: Not a deletable local audio file")
+                continue
+            }
+            try {
+                if (DocumentsContract.isDocumentUri(context, uri)) {
+                    val deleted = DocumentsContract.deleteDocument(context.contentResolver, uri)
+                    if (deleted) {
+                        historyDao.deleteByUri(track.uri)
+                        favouriteTrackDao.deleteByUri(track.uri)
+                        succeeded++
+                    } else {
+                        failedReasons.add("${track.title}: Read-only or SAF write permission missing")
+                    }
+                } else {
+                    val rows = context.contentResolver.delete(uri, null, null)
+                    if (rows > 0) {
+                        historyDao.deleteByUri(track.uri)
+                        favouriteTrackDao.deleteByUri(track.uri)
+                        succeeded++
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        consentUris.add(uri)
+                        consentUriStrings.add(track.uri)
+                    } else {
+                        failedReasons.add("${track.title}: Restricted by storage permissions")
+                    }
+                }
+            } catch (sec: SecurityException) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !DocumentsContract.isDocumentUri(context, uri)) {
+                    consentUris.add(uri)
+                    consentUriStrings.add(track.uri)
+                } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && sec is RecoverableSecurityException && api29Consent == null) {
+                    api29Consent = sec
+                    api29TargetUri = track.uri
+                } else {
+                    failedReasons.add("${track.title}: Permission denied")
+                }
+            } catch (e: Exception) {
+                failedReasons.add("${track.title}: ${e.localizedMessage ?: "Delete failed"}")
+            }
+        }
+
+        if (consentUris.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val pi = MediaStore.createDeleteRequest(context.contentResolver, consentUris)
+                return@withContext FileActionResult.RequiresUserConsent(
+                    intentSender = pi.intentSender,
+                    actionType = "DELETE_AUDIO",
+                    targetUri = consentUriStrings.first(),
+                    targetUris = consentUriStrings,
+                    completedCountBeforeConsent = succeeded,
+                    failedCountBeforeConsent = failedReasons.size,
+                    operationLabel = if (consentUris.size == 1) "Delete 1 song" else "Delete ${consentUris.size} songs"
+                )
+            } catch (_: Exception) {
+                failedReasons.add("${consentUris.size} MediaStore song(s): Unable to request delete consent")
+            }
+        } else if (api29Consent != null && api29TargetUri != null) {
+            return@withContext FileActionResult.RequiresUserConsent(
+                intentSender = api29Consent.userAction.actionIntent.intentSender,
+                actionType = "DELETE_AUDIO",
+                targetUri = api29TargetUri,
+                targetUris = listOf(api29TargetUri),
+                completedCountBeforeConsent = succeeded,
+                failedCountBeforeConsent = failedReasons.size,
+                operationLabel = "Delete song"
+            )
+        }
+
+        summarizeBatchResult(
+            succeeded = succeeded,
+            failed = failedReasons.size,
+            itemSingular = "song",
+            itemPlural = "songs",
+            verbPast = "Deleted",
+            failureDetails = failedReasons
+        )
+    }
+
+    suspend fun cleanupDeletedAudioUris(uris: Collection<String>) = withContext(Dispatchers.IO) {
+        uris.forEach { uri ->
+            historyDao.deleteByUri(uri)
+            favouriteTrackDao.deleteByUri(uri)
+        }
     }
 
     suspend fun recordStreamPlayed(url: String, title: String, protocol: String) =

@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import android.os.Looper
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
@@ -9,10 +10,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.PreferencesRepository
 import com.example.data.model.AccentPalettePreset
@@ -35,6 +38,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -210,6 +214,8 @@ class AmoledBlackThemeTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("settings_detail_appearance")
+            .performScrollToNode(hasTestTag("appearance_theme_mode_group"))
         composeRule.onNodeWithTag("appearance_theme_mode_group").assertIsDisplayed()
         composeRule.onNodeWithTag("theme_mode_light").assertIsDisplayed()
         composeRule.onNodeWithTag("theme_mode_dark").assertIsDisplayed()
@@ -227,6 +233,7 @@ class AmoledBlackThemeTest {
         runBlocking {
             kotlinx.coroutines.withTimeout(5_000) {
                 while (repo.preferencesFlow.first().themeMode != ThemeMode.AMOLED_BLACK) {
+                    Shadows.shadowOf(Looper.getMainLooper()).idle()
                     kotlinx.coroutines.delay(25)
                 }
             }
@@ -257,5 +264,110 @@ class AmoledBlackThemeTest {
         composeRule.waitForIdle()
         assertEquals(DockDestination.MUSIC_PLAYER, selected)
         assertFalse(selected == DockDestination.VIDEO_PLAYER)
+    }
+
+    @Test
+    fun `dark mode uses tonal dark grey surfaces never pure black across all presets and dynamic color`() {
+        val observedPresets = mutableListOf<Pair<AccentPalettePreset, ColorScheme>>()
+        var dynamicDarkSchemeObserved: ColorScheme? = null
+        var dynamicDarkFlag: Boolean? = null
+
+        composeRule.setContent {
+            AccentPalettePreset.entries.forEach { preset ->
+                VishPlayerTheme(
+                    darkTheme = true,
+                    dynamicColor = false,
+                    accentPreset = preset,
+                    amoledBlack = false
+                ) {
+                    observedPresets.add(preset to MaterialTheme.colorScheme)
+                }
+            }
+            VishPlayerTheme(
+                darkTheme = true,
+                dynamicColor = true,
+                accentPreset = AccentPalettePreset.EXPRESSIVE_SAGE,
+                amoledBlack = false
+            ) {
+                dynamicDarkSchemeObserved = MaterialTheme.colorScheme
+                dynamicDarkFlag = LocalIsAmoledBlack.current
+            }
+        }
+        composeRule.waitForIdle()
+
+        observedPresets.forEach { (preset, scheme) ->
+            assertNotEquals("Preset $preset Dark background must not be #000000", AmoledBlack, scheme.background)
+            assertNotEquals("Preset $preset Dark surface must not be #000000", AmoledBlack, scheme.surface)
+            assertNotEquals("Preset $preset Dark surfaceContainerLowest must not be #000000", AmoledBlack, scheme.surfaceContainerLowest)
+            assertTrue("Preset $preset Dark background must stay dark", scheme.background.red < 0.2f)
+        }
+
+        val dyn = requireNotNull(dynamicDarkSchemeObserved)
+        assertEquals(false, dynamicDarkFlag)
+        assertNotEquals("Dynamic Dark background must not be #000000", AmoledBlack, dyn.background)
+        assertNotEquals("Dynamic Dark surface must not be #000000", AmoledBlack, dyn.surface)
+        assertNotEquals("Dynamic Dark surfaceContainerLowest must not be #000000", AmoledBlack, dyn.surfaceContainerLowest)
+    }
+
+    @Test
+    fun `switching between dark amoled light and system immediately updates active color scheme`() {
+        var activeMode by mutableStateOf(ThemeMode.DARK)
+        var systemIsDark by mutableStateOf(false)
+        var observedBg: Color? = null
+        var observedSurface: Color? = null
+        var observedAmoledFlag: Boolean? = null
+
+        composeRule.setContent {
+            val useDark = when (activeMode) {
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+                ThemeMode.SYSTEM -> systemIsDark
+                ThemeMode.AMOLED_BLACK -> true
+            }
+            val useAmoled = activeMode == ThemeMode.AMOLED_BLACK
+            VishPlayerTheme(
+                darkTheme = useDark,
+                dynamicColor = false,
+                accentPreset = AccentPalettePreset.EXPRESSIVE_SAGE,
+                amoledBlack = useAmoled
+            ) {
+                observedBg = MaterialTheme.colorScheme.background
+                observedSurface = MaterialTheme.colorScheme.surface
+                observedAmoledFlag = LocalIsAmoledBlack.current
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Dark mode -> tonal dark grey, not #000000
+        assertEquals(false, observedAmoledFlag)
+        assertNotEquals(AmoledBlack, observedBg)
+        assertNotEquals(AmoledBlack, observedSurface)
+
+        // 2. Switch immediately to AMOLED Black -> #000000
+        activeMode = ThemeMode.AMOLED_BLACK
+        composeRule.waitForIdle()
+        assertEquals(true, observedAmoledFlag)
+        assertEquals(AmoledBlack, observedBg)
+        assertEquals(AmoledBlack, observedSurface)
+
+        // 3. Switch back to Dark -> tonal dark grey again (no sticky AMOLED bleed)
+        activeMode = ThemeMode.DARK
+        composeRule.waitForIdle()
+        assertEquals(false, observedAmoledFlag)
+        assertNotEquals(AmoledBlack, observedBg)
+        assertNotEquals(AmoledBlack, observedSurface)
+
+        // 4. Switch to System Default -> follows systemIsDark cleanly
+        activeMode = ThemeMode.SYSTEM
+        systemIsDark = false
+        composeRule.waitForIdle()
+        assertEquals(false, observedAmoledFlag)
+        assertTrue("System Light must be bright", (observedBg?.red ?: 0f) > 0.85f)
+
+        systemIsDark = true
+        composeRule.waitForIdle()
+        assertEquals(false, observedAmoledFlag)
+        assertNotEquals(AmoledBlack, observedBg)
+        assertTrue("System Dark must be tonal dark", (observedBg?.red ?: 1f) < 0.2f)
     }
 }

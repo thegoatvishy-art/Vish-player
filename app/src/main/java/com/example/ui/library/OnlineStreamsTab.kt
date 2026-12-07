@@ -1,5 +1,6 @@
 package com.example.ui.library
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +52,7 @@ import com.example.data.local.SavedStreamEntity
 import com.example.data.model.StreamUrlValidator
 import com.example.ui.components.MetadataChip
 import com.example.ui.icons.VishIcons
+import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.util.FormatUtils
 
 private data class SampleOnlineStream(val label: String, val url: String)
@@ -108,8 +110,16 @@ fun OnlineStreamsTab(
             .testTag("online_streams_tab")
     ) {
         item(key = "stream_entry_card") {
+            val isAmoledBlack = LocalIsAmoledBlack.current
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = if (isAmoledBlack) {
+                    MaterialTheme.colorScheme.surfaceContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                border = if (isAmoledBlack) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                } else null,
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -295,8 +305,16 @@ fun SavedStreamCard(
     onClick: () -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
+    val isAmoledBlack = LocalIsAmoledBlack.current
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = if (isAmoledBlack) {
+            MaterialTheme.colorScheme.surfaceContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = if (isAmoledBlack) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        } else null,
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()

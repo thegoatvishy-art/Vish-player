@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,12 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.PlayerPreferences
-import com.example.data.model.DockCustomizationConfig
-import com.example.data.model.DockDestination
-import com.example.data.model.DockIndicatorAnimation
-import com.example.data.model.DockIndicatorStyle
-import com.example.data.model.DockPillStyle
-import com.example.data.model.DockSearchButtonStyle
+import com.example.data.model.DockSurfaceAppearance
 import com.example.data.model.LyricsBackgroundStyle
 import com.example.data.model.LyricsConfig
 import com.example.data.model.LyricsFontStyle
@@ -62,9 +59,10 @@ import com.example.data.model.PopupSizePreset
 import com.example.data.model.SubtitleEdgeStyle
 import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleStyleConfig
+import com.example.ui.components.DockGlassBackdropLayer
 import com.example.ui.components.ExpressiveSectionHeader
-import com.example.ui.components.ScallopedShape
-import com.example.ui.components.VishFloatingBottomDock
+import com.example.ui.components.computeInterpolatedPillWidthDp
+import com.example.ui.components.rememberDockResolvedVisuals
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryViewModel
 import androidx.compose.ui.platform.testTag
@@ -254,159 +252,6 @@ private fun SubtitlePreviewLine(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun DockDetailSection(
-    prefs: PlayerPreferences,
-    viewModel: LibraryViewModel
-) {
-    val dock = prefs.dockConfig
-    var previewDest by remember { mutableStateOf(DockDestination.VIDEO_PLAYER) }
-
-    ExpressiveSectionHeader("Live Dock Preview")
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp)
-        ) {
-            if (dock.isVisible) {
-                VishFloatingBottomDock(
-                    selectedDestination = previewDest,
-                    onSelectDestination = { previewDest = it },
-                    reducedMotion = prefs.reducedMotion,
-                    dockConfig = dock,
-                    onReorderDestinations = { viewModel.setDockOrder(it) },
-                    isResumeActivePlaying = false,
-                    hasResumableMedia = true,
-                    onPlayResume = {}
-                )
-            } else {
-                Text(
-                    text = "Floating Dock Hidden (Top switcher active)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(20.dp)
-                )
-            }
-        }
-    }
-
-    DetailGroupCard {
-        Text(
-            text = "Destinations: ${dock.normalizedOrder.joinToString(" • ") { it.label }}",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Text(
-            text = "Tap any destination, swipe horizontally, or long-press and drag across the dock pill to switch views smoothly.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        DetailSwitchRow(
-            title = "Show Floating Bottom Dock",
-            subtitle = "Display the floating pill dock across library screens",
-            checked = dock.isVisible,
-            onCheckedChange = { viewModel.updateDockConfig(dock.copy(isVisible = it)) }
-        )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        DetailSwitchRow(
-            title = "Show Destination Labels",
-            subtitle = "Display compact text labels below dock icons",
-            checked = dock.showLabels,
-            onCheckedChange = { viewModel.updateDockConfig(dock.copy(showLabels = it)) }
-        )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        DetailSwitchRow(
-            title = "Show Play / Resume Circle",
-            subtitle = "Keep the standalone circular Play/Resume shortcut beside the dock pill",
-            checked = dock.showSearchButton,
-            onCheckedChange = { viewModel.updateDockConfig(dock.copy(showSearchButton = it)) }
-        )
-    }
-
-    DetailGroupCard {
-        Text("Dock Pill Style", style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DockPillStyle.entries.forEach { style ->
-                FilterChip(
-                    selected = dock.pillStyle == style,
-                    onClick = { viewModel.updateDockConfig(dock.copy(pillStyle = style)) },
-                    label = { Text(style.label) }
-                )
-            }
-        }
-
-        Text("Selection Indicator Style", style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DockIndicatorStyle.entries.forEach { style ->
-                FilterChip(
-                    selected = dock.indicatorStyle == style,
-                    onClick = { viewModel.updateDockConfig(dock.copy(indicatorStyle = style)) },
-                    label = { Text(style.label) }
-                )
-            }
-        }
-
-        Text("Indicator Motion", style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DockIndicatorAnimation.entries.forEach { anim ->
-                FilterChip(
-                    selected = dock.indicatorAnimation == anim,
-                    onClick = { viewModel.updateDockConfig(dock.copy(indicatorAnimation = anim)) },
-                    label = { Text(anim.label) }
-                )
-            }
-        }
-
-        Text("Play / Resume Button Style", style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DockSearchButtonStyle.entries.forEach { style ->
-                FilterChip(
-                    selected = dock.searchButtonStyle == style,
-                    onClick = { viewModel.updateDockConfig(dock.copy(searchButtonStyle = style)) },
-                    label = { Text(style.label) }
-                )
-            }
-        }
-
-        DetailSliderRow(
-            title = "Pill & Button Gap",
-            valueLabel = "${dock.dockSpacingDp} dp",
-            value = dock.dockSpacingDp.toFloat(),
-            valueRange = 6f..24f,
-            onValueChange = {
-                viewModel.updateDockConfig(dock.copy(dockSpacingDp = it.roundToInt()))
-            }
-        )
-
-        DetailSliderRow(
-            title = "Dock Icon Scale",
-            valueLabel = "${(dock.iconScale * 100).roundToInt()}%",
-            value = dock.iconScale,
-            valueRange = 0.85f..1.25f,
-            onValueChange = {
-                viewModel.updateDockConfig(dock.copy(iconScale = it))
-            }
-        )
-
-        OutlinedButton(
-            onClick = { viewModel.updateDockConfig(DockCustomizationConfig()) },
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Reset Dock Customization")
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
 internal fun MusicPlayerDetailSection(
     prefs: PlayerPreferences,
     viewModel: LibraryViewModel
@@ -415,7 +260,10 @@ internal fun MusicPlayerDetailSection(
     val lyrics = prefs.lyricsConfig
 
     ExpressiveSectionHeader("Popup Mini Player Preview")
-    PopupPreviewCard(popup = popup)
+    PopupPreviewCard(
+        popup = popup,
+        miniPillAppearance = prefs.effectiveMiniPlayerPillAppearance
+    )
 
     ExpressiveSectionHeader("Popup Mini Player")
     DetailGroupCard {
@@ -526,14 +374,10 @@ internal fun MusicPlayerDetailSection(
             }
         )
 
-        DetailSliderRow(
-            title = "Corner Radius",
-            valueLabel = "${popup.cornerRadiusDp} dp",
-            value = popup.cornerRadiusDp.toFloat(),
-            valueRange = 14f..36f,
-            onValueChange = {
-                viewModel.updatePopupPlayerConfig(popup.copy(cornerRadiusDp = it.roundToInt()))
-            }
+        Text(
+            text = "Mini player surface style, opacity, length, corner radius, and Glass blur are managed in Dock Customization.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         DetailSwitchRow(
@@ -824,7 +668,10 @@ internal fun LyricsSynchronisationSection(
 }
 
 @Composable
-private fun PopupPreviewCard(popup: PopupPlayerConfig) {
+private fun PopupPreviewCard(
+    popup: PopupPlayerConfig,
+    miniPillAppearance: DockSurfaceAppearance = DockSurfaceAppearance.DefaultMiniPlayerPill
+) {
     if (!popup.showPopupPlayer) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -841,6 +688,8 @@ private fun PopupPreviewCard(popup: PopupPlayerConfig) {
         return
     }
 
+    val normAppearance = miniPillAppearance.normalized()
+    val pillShape = RoundedCornerShape(normAppearance.cornerRadiusDp.dp)
     val remainingColor = when (popup.backgroundStyle) {
         PopupBackgroundStyle.ARTWORK_TINT -> MaterialTheme.colorScheme.surfaceContainerHigh
         PopupBackgroundStyle.SURFACE_TONAL -> MaterialTheme.colorScheme.surfaceContainerHigh
@@ -870,28 +719,60 @@ private fun PopupPreviewCard(popup: PopupPlayerConfig) {
         PopupSizePreset.STANDARD -> 8.dp
         PopupSizePreset.LARGE -> 10.dp
     }
+    val visuals = rememberDockResolvedVisuals(
+        appearance = normAppearance,
+        m3BaseColor = remainingColor,
+        m3BorderColor = MaterialTheme.colorScheme.outlineVariant,
+        m3ShadowElevation = 0.dp,
+        m3TonalElevation = 0.dp,
+        glassTintColor = MaterialTheme.colorScheme.primary,
+        isOnDarkMediaBackdrop = popup.backgroundStyle == PopupBackgroundStyle.HIGH_CONTRAST
+    )
 
-    Surface(
-        color = remainingColor,
-        contentColor = contentColor,
-        shape = CircleShape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(CircleShape)
+    BoxWithConstraints(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            if (popup.showProgress) {
-                com.example.ui.components.LiquidPillProgressBackground(
-                    progress = 0.48f,
-                    elapsedColor = elapsedColor,
-                    remainingColor = remainingColor,
-                    isPlaying = true,
-                    reducedMotion = false,
-                    clipShape = CircleShape,
-                    modifier = Modifier.matchParentSize()
-                )
-            }
+        val availableWidth = (maxWidth - 28.dp).coerceAtMost(560.dp).coerceAtLeast(184.dp)
+        val previewWidth = computeInterpolatedPillWidthDp(
+            availableWidth = availableWidth,
+            minSafeWidth = 184.dp,
+            lengthFraction = normAppearance.lengthFraction
+        )
+        Surface(
+            color = visuals.surfaceColor,
+            contentColor = contentColor,
+            shape = pillShape,
+            border = visuals.borderStroke,
+            modifier = Modifier
+                .width(previewWidth)
+                .clip(pillShape)
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (visuals.isGlass) {
+                    DockGlassBackdropLayer(
+                        visuals = visuals,
+                        shape = pillShape,
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
+                if (popup.showProgress) {
+                    com.example.ui.components.LiquidPillProgressBackground(
+                        progress = 0.48f,
+                        elapsedColor = elapsedColor.copy(
+                            alpha = if (visuals.isGlass) {
+                                (normAppearance.opacity * 0.34f).coerceIn(0.10f, 0.38f)
+                            } else {
+                                (normAppearance.opacity * 0.72f).coerceIn(0.16f, 0.86f)
+                            }
+                        ),
+                        remainingColor = Color.Transparent,
+                        isPlaying = true,
+                        reducedMotion = false,
+                        clipShape = pillShape,
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -962,6 +843,7 @@ private fun PopupPreviewCard(popup: PopupPlayerConfig) {
                 if (popup.controlOrder == PopupControlOrder.PLAY_THEN_NEXT && popup.showNext) {
                     Icon(VishIcons.SkipNext, contentDescription = null, modifier = Modifier.size(21.dp))
                 }
+            }
             }
         }
     }

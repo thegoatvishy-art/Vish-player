@@ -1,6 +1,11 @@
 package com.example.ui.library
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
+import android.os.Build
+import android.view.Window
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +28,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -69,6 +76,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -99,28 +107,50 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
+import androidx.compose.ui.graphics.luminance
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.R
 import com.example.data.model.AudioItem
+import com.example.data.model.DockSurfaceAppearance
+import com.example.data.model.DockVisualStyle
+import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.LyricsConfig
 import com.example.data.model.MusicRepeatMode
 import com.example.data.model.PopupBackgroundStyle
 import com.example.data.model.PopupControlOrder
 import com.example.data.model.PopupPlayerConfig
 import com.example.data.model.PopupSizePreset
+import com.example.data.model.SpeedGestureMath
+import com.example.player.MUSIC_PLAYBACK_SPEEDS
 import com.example.player.MusicUiState
 import com.example.ui.components.ArtworkColorExtractor
 import com.example.ui.components.ArtworkThemePalette
+import com.example.ui.components.DockGlassBackdropLayer
+import com.example.ui.components.GlassInteractionState
+import com.example.ui.components.GlassRenderTier
+import com.example.ui.components.LiquidGlassBackdropProvider
+import com.example.ui.components.LiquidGlassBackdropSource
 import com.example.ui.components.LiquidPillProgressBackground
 import com.example.ui.components.ScallopedShape
 import com.example.ui.components.VishMotion
 import com.example.ui.components.WavyArtworkRing
 import com.example.ui.components.WavySeekBar
+import com.example.ui.components.computeInterpolatedPillWidthDp
+import com.example.ui.components.liquidGlassAmbientShadow
+import com.example.ui.components.rememberDockResolvedVisuals
+import com.example.ui.components.rememberGlassSystemStatus
+import com.example.ui.components.rememberLiquidGlassBackdropState
 import com.example.ui.components.vishPressScale
 import com.example.ui.icons.VishIcons
 import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.LocalGlobalAppearanceMode
 import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.util.FormatUtils
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -144,10 +174,13 @@ fun MusicMiniPlayerBar(
     onMorphDragEnd: ((Float) -> Unit)? = null,
     onMorphDragEndWithVelocity: ((totalDy: Float, velocityY: Float, wasCancelled: Boolean) -> Unit)? = null,
     detailAlpha: () -> Float = { 1f },
-    embedInMorphContainer: Boolean = false
+    embedInMorphContainer: Boolean = false,
+    miniPillAppearance: DockSurfaceAppearance = DockSurfaceAppearance.DefaultMiniPlayerPill
 ) {
     if (!popupConfig.showPopupPlayer) return
     val track = musicState.currentTrack ?: return
+    val normMiniAppearance = miniPillAppearance.normalized()
+    val pillShape = RoundedCornerShape(normMiniAppearance.cornerRadiusDp.dp)
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val haptics = rememberVishPlayerHaptics(reducedMotion = reducedMotion)
@@ -317,30 +350,61 @@ fun MusicMiniPlayerBar(
         label = "mini_play_jelly_scale"
     )
 
-    val containerModifier = if (embedInMorphContainer) {
-        modifier.fillMaxSize()
+    val standaloneVisuals = rememberDockResolvedVisuals(
+        appearance = normMiniAppearance,
+        m3BaseColor = remainingColor,
+        m3BorderColor = borderColor,
+        m3ShadowElevation = if (isAmoledBlack) 0.dp else 10.dp,
+        m3TonalElevation = if (isAmoledBlack) 0.dp else 4.dp,
+        glassTintColor = accentBtnBg,
+        isOnDarkMediaBackdrop = hasArtPalette || popupConfig.backgroundStyle == PopupBackgroundStyle.HIGH_CONTRAST
+    )
+    val effectiveElapsedColor = if (normMiniAppearance.style == DockVisualStyle.GLASS) {
+        elapsedColor.copy(alpha = (normMiniAppearance.opacity * 0.34f).coerceIn(0.10f, 0.38f))
     } else {
-        modifier
-            .widthIn(max = 560.dp)
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp)
+        elapsedColor.copy(alpha = (normMiniAppearance.opacity * 0.72f).coerceIn(0.16f, 0.86f))
     }
 
-    Surface(
-        color = if (embedInMorphContainer) Color.Transparent else remainingColor,
-        contentColor = contentColor,
-        shape = CircleShape,
-        shadowElevation = if (embedInMorphContainer) 0.dp else 10.dp,
-        tonalElevation = if (embedInMorphContainer) 0.dp else 4.dp,
-        border = if (embedInMorphContainer) null else BorderStroke(1.dp, borderColor),
-        modifier = containerModifier
+    BoxWithConstraints(
+        contentAlignment = Alignment.Center,
+        modifier = if (embedInMorphContainer) modifier.fillMaxSize() else modifier.fillMaxWidth()
+    ) {
+        val standaloneWidth = computeInterpolatedPillWidthDp(
+            availableWidth = (maxWidth - 28.dp).coerceAtMost(560.dp).coerceAtLeast(184.dp),
+            minSafeWidth = 184.dp,
+            lengthFraction = normMiniAppearance.lengthFraction
+        )
+        val containerModifier = if (embedInMorphContainer) {
+            Modifier.fillMaxSize()
+        } else {
+            Modifier.width(standaloneWidth)
+        }
+
+        Surface(
+            color = if (embedInMorphContainer) Color.Transparent else standaloneVisuals.containerColor,
+            contentColor = contentColor,
+            shape = pillShape,
+            shadowElevation = if (embedInMorphContainer) 0.dp else standaloneVisuals.shadowElevation,
+            tonalElevation = if (embedInMorphContainer) 0.dp else standaloneVisuals.tonalElevation,
+            border = if (embedInMorphContainer) null else standaloneVisuals.borderStroke,
+            modifier = containerModifier
             .graphicsLayer {
                 translationY = dragOffsetY.value
                 val dragStretch = if (reducedMotion) 0f else (abs(dragOffsetY.value) / 900f).coerceIn(0f, 0.04f)
                 scaleX = cardPressScale * (1f - dragStretch * 0.4f)
                 scaleY = cardPressScale * (1f + dragStretch)
             }
-            .clip(CircleShape)
+            .then(
+                if (!embedInMorphContainer && standaloneVisuals.isGlass) {
+                    Modifier.liquidGlassAmbientShadow(
+                        visuals = standaloneVisuals,
+                        shape = pillShape
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .clip(pillShape)
             .pointerInput(
                 track.uri,
                 nextTrack?.uri,
@@ -455,26 +519,29 @@ fun MusicMiniPlayerBar(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(CircleShape)
+                .clip(pillShape)
         ) {
+            if (!embedInMorphContainer && standaloneVisuals.isGlass) {
+                DockGlassBackdropLayer(
+                    visuals = standaloneVisuals,
+                    shape = pillShape,
+                    reducedMotion = reducedMotion,
+                    interaction = GlassInteractionState(isPressed = isCardPressed),
+                    modifier = Modifier.matchParentSize()
+                )
+            }
             if (popupConfig.showProgress) {
                 LiquidPillProgressBackground(
                     progressProvider = progressNow,
-                    elapsedColor = elapsedColor,
-                    remainingColor = remainingColor,
+                    elapsedColor = effectiveElapsedColor,
+                    remainingColor = Color.Transparent,
                     isPlaying = musicState.isPlaying,
                     reducedMotion = reducedMotion,
-                    clipShape = CircleShape,
+                    clipShape = pillShape,
                     detailAlpha = detailAlpha,
                     modifier = Modifier
                         .matchParentSize()
                         .testTag("music_mini_progress")
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(remainingColor)
                 )
             }
 
@@ -488,17 +555,33 @@ fun MusicMiniPlayerBar(
                     )
             )
 
-            val isCompactWidth = maxWidth < 330.dp
-            val isUltraNarrow = maxWidth < 280.dp
-            val effectiveArtworkSize = if (isCompactWidth) artworkSize.coerceAtMost(40.dp) else artworkSize
+            val isCompactWidth = maxWidth < 320.dp
+            val isTightWidth = maxWidth < 252.dp
+            val isUltraNarrow = maxWidth < 216.dp
+            val isMinimalWidth = maxWidth < 196.dp
+            val effectiveArtworkSize = when {
+                isMinimalWidth -> artworkSize.coerceAtMost(36.dp)
+                isCompactWidth -> artworkSize.coerceAtMost(40.dp)
+                else -> artworkSize
+            }
+            val auxButtonSize = when {
+                isTightWidth -> 32.dp
+                isCompactWidth -> 34.dp
+                else -> 38.dp
+            }
 
-            val carouselSlotHeight = maxOf(effectiveArtworkSize, 40.dp)
+            val carouselSlotHeight = maxOf(effectiveArtworkSize, 38.dp)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (isCompactWidth) 8.dp else 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isTightWidth) 6.dp else if (isCompactWidth) 8.dp else 10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 8.dp, end = 8.dp, top = verticalPad, bottom = verticalPad)
+                    .padding(
+                        start = if (isTightWidth) 6.dp else 8.dp,
+                        end = if (isTightWidth) 6.dp else 8.dp,
+                        top = verticalPad,
+                        bottom = verticalPad
+                    )
             ) {
                 // Horizontal Song Skip Carousel (Koda MiniSkipCarousel): Pill stays put while active song + neighbour glide seamlessly
                 MiniSkipCarousel(
@@ -554,17 +637,17 @@ fun MusicMiniPlayerBar(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (isCompactWidth) 4.dp else 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isTightWidth) 2.dp else if (isCompactWidth) 4.dp else 6.dp),
                     modifier = Modifier.graphicsLayer { alpha = detailAlpha() }
                 ) {
-                    if (popupConfig.showFavourite && !isUltraNarrow) {
+                    if (popupConfig.showFavourite && !isMinimalWidth) {
                         IconButton(
                             onClick = {
                                 haptics.confirm()
                                 onToggleFavourite()
                             },
                             modifier = Modifier
-                                .size(if (isCompactWidth) 34.dp else 38.dp)
+                                .size(auxButtonSize)
                                 .testTag("music_mini_favourite")
                         ) {
                             LikeBurstIcon(
@@ -580,7 +663,7 @@ fun MusicMiniPlayerBar(
                         IconButton(
                             onClick = onOpenQueue,
                             modifier = Modifier
-                                .size(if (isCompactWidth) 34.dp else 38.dp)
+                                .size(auxButtonSize)
                                 .testTag("music_mini_queue")
                         ) {
                             Icon(
@@ -599,7 +682,7 @@ fun MusicMiniPlayerBar(
                                 onPlayPrevious()
                             },
                             modifier = Modifier
-                                .size(if (isCompactWidth) 34.dp else 38.dp)
+                                .size(auxButtonSize)
                                 .testTag("music_mini_previous")
                         ) {
                             Icon(
@@ -613,11 +696,46 @@ fun MusicMiniPlayerBar(
 
                     val playPauseControl: @Composable () -> Unit = {
                         if (popupConfig.showPlayPause) {
+                            val miniIsGlass = standaloneVisuals.isGlass
+                            val playSurfaceColor = if (miniIsGlass) {
+                                accentBtnBg.copy(alpha = 0.88f)
+                            } else {
+                                accentBtnBg
+                            }
+                            val playBorder = remember(miniIsGlass) {
+                                if (miniIsGlass) {
+                                    BorderStroke(
+                                        width = 0.85.dp,
+                                        brush = Brush.verticalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.55f),
+                                                Color.White.copy(alpha = 0.14f)
+                                            )
+                                        )
+                                    )
+                                } else {
+                                    null
+                                }
+                            }
+                            val miniPlayGlossBrush = remember(miniIsGlass) {
+                                if (miniIsGlass) {
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.24f),
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.10f)
+                                        )
+                                    )
+                                } else {
+                                    null
+                                }
+                            }
                             Surface(
-                                color = accentBtnBg,
+                                color = playSurfaceColor,
                                 contentColor = accentBtnFg,
                                 shape = CircleShape,
-                                shadowElevation = 2.dp,
+                                border = playBorder,
+                                shadowElevation = if (miniIsGlass) 0.dp else 2.dp,
                                 modifier = Modifier
                                     .size(40.dp)
                                     .graphicsLayer {
@@ -636,6 +754,13 @@ fun MusicMiniPlayerBar(
                                     .testTag("music_mini_play_pause")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
+                                    if (miniPlayGlossBrush != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(miniPlayGlossBrush)
+                                        )
+                                    }
                                     AnimatedContent(
                                         targetState = musicState.isPlaying,
                                         transitionSpec = {
@@ -698,6 +823,7 @@ fun MusicMiniPlayerBar(
                 }
             }
         }
+    }
     }
 }
 
@@ -809,16 +935,45 @@ fun MusicNowPlayingSheet(
     onClearLyrics: () -> Unit = {},
     onRemoveQueueItem: (Int) -> Unit = {},
     onRetryLyrics: (() -> Unit)? = null,
+    onRetryLyricsTranslation: (() -> Unit)? = null,
     onSelectLyricsSource: ((com.example.data.model.LyricsSource) -> Unit)? = null,
     onUpdateLyricsConfig: ((LyricsConfig) -> Unit)? = null,
     isInteractiveMorphControlled: Boolean = false,
     onInteractiveCollapseDrag: ((Float) -> Unit)? = null,
     onInteractiveCollapseEnd: ((Float) -> Unit)? = null,
     onInteractiveCollapseEndWithVelocity: ((totalDy: Float, velocityY: Float, wasCancelled: Boolean) -> Unit)? = null,
-    onQueueVisibilityChange: (Boolean) -> Unit = {}
+    onQueueVisibilityChange: (Boolean) -> Unit = {},
+    controlPillAppearance: DockSurfaceAppearance = DockSurfaceAppearance.DefaultMusicControlPill,
+    longPressBoostBaseSpeed: Float = 2.0f,
+    onStartLongPressBoost: (Float) -> Unit = {},
+    onUpdateLongPressBoostSpeed: (Float) -> Unit = {},
+    onEndLongPressBoost: () -> Unit = {},
+    isFullPlayerActive: Boolean = true
 ) {
     val track = musicState.currentTrack ?: return
     val context = LocalContext.current
+
+    val latestLongPressBaseSpeed by rememberUpdatedState(longPressBoostBaseSpeed.coerceIn(0.5f, 4.0f))
+    val latestOnStartLongPressBoost by rememberUpdatedState(onStartLongPressBoost)
+    val latestOnUpdateLongPressBoostSpeed by rememberUpdatedState(onUpdateLongPressBoostSpeed)
+    val latestOnEndLongPressBoost by rememberUpdatedState(onEndLongPressBoost)
+
+    LaunchedEffect(musicState.isLyricsExpanded) {
+        if (musicState.isLyricsExpanded) {
+            latestOnEndLongPressBoost()
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        latestOnEndLongPressBoost()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        latestOnEndLongPressBoost()
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            latestOnEndLongPressBoost()
+        }
+    }
 
     var palette by remember(track.albumArtUri) { mutableStateOf(ArtworkThemePalette()) }
     LaunchedEffect(track.albumArtUri, dynamicArtworkBackground) {
@@ -839,11 +994,16 @@ fun MusicNowPlayingSheet(
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
-    LaunchedEffect(showQueueSheet) {
-        onQueueVisibilityChange(showQueueSheet)
+    var showSpeedSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(showQueueSheet, showSpeedSheet) {
+        onQueueVisibilityChange(showQueueSheet || showSpeedSheet)
     }
-    BackHandler(enabled = showQueueSheet || musicState.isLyricsExpanded || !isInteractiveMorphControlled) {
+    BackHandler(enabled = showQueueSheet || showSpeedSheet || musicState.isLyricsExpanded || !isInteractiveMorphControlled) {
         when {
+            showSpeedSheet -> {
+                showSpeedSheet = false
+                onQueueVisibilityChange(showQueueSheet)
+            }
             showQueueSheet -> {
                 showQueueSheet = false
                 onQueueVisibilityChange(false)
@@ -905,12 +1065,14 @@ fun MusicNowPlayingSheet(
         (musicState.currentPositionMs.toFloat() / musicState.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
+    val isAmoledBlack = LocalIsAmoledBlack.current
     val backdropTop = if (dynamicArtworkBackground && palette.darkSurfaceArgb != null) {
         palette.darkSurfaceColor(MaterialTheme.colorScheme.surface)
+    } else if (isAmoledBlack) {
+        AmoledBlack
     } else {
         ArtworkColorExtractor.darken(MaterialTheme.colorScheme.primaryContainer, 0.58f)
     }
-    val isAmoledBlack = LocalIsAmoledBlack.current
     val backdropMain = if (dynamicArtworkBackground && palette.dominantArgb != null) {
         ArtworkColorExtractor.darken(palette.dominantColor(MaterialTheme.colorScheme.primaryContainer), 0.76f)
     } else if (isAmoledBlack) {
@@ -935,6 +1097,40 @@ fun MusicNowPlayingSheet(
     val onBackdrop = Color.White
     val onBackdropMuted = Color(0xFFD2D6DF)
 
+    val outerScheme = MaterialTheme.colorScheme
+    val outerIsLight = remember(outerScheme) { outerScheme.background.luminance() >= 0.5f }
+    val latestOuterIsLight by rememberUpdatedState(outerIsLight)
+    val latestLyricsExpanded by rememberUpdatedState(musicState.isLyricsExpanded)
+    val activity = remember(context) { context.findMusicPlayerActivity() }
+
+    LaunchedEffect(isFullPlayerActive, musicState.isLyricsExpanded, surfaceColor, outerIsLight, activity) {
+        val window = activity?.window ?: return@LaunchedEffect
+        if (musicState.isLyricsExpanded) return@LaunchedEffect
+        window.configureTransparentMusicSystemBars()
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        val useDarkIcons = if (isFullPlayerActive) {
+            surfaceColor.luminance() > 0.5f
+        } else {
+            outerIsLight
+        }
+        controller.isAppearanceLightStatusBars = useDarkIcons
+        controller.isAppearanceLightNavigationBars = useDarkIcons
+    }
+
+    DisposableEffect(activity) {
+        onDispose {
+            val window = activity?.window ?: return@onDispose
+            if (!latestLyricsExpanded) {
+                window.configureTransparentMusicSystemBars()
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.show(WindowInsetsCompat.Type.systemBars())
+                controller.isAppearanceLightStatusBars = latestOuterIsLight
+                controller.isAppearanceLightNavigationBars = latestOuterIsLight
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         Surface(
             color = surfaceColor,
@@ -949,8 +1145,6 @@ fun MusicNowPlayingSheet(
                         scaleY = 1f - shrink
                     }
                 }
-                .statusBarsPadding()
-                .navigationBarsPadding()
                 .pointerInput(popupConfig.swipeDownCollapse, reducedMotion, isInteractiveMorphControlled) {
                     if (!popupConfig.swipeDownCollapse) return@pointerInput
                     var dragTotalY = 0f
@@ -1018,18 +1212,89 @@ fun MusicNowPlayingSheet(
                 }
                 .testTag("music_now_playing_sheet")
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .widthIn(max = 560.dp)
-                        .fillMaxSize()
-                        .padding(horizontal = 22.dp, vertical = 14.dp)
+            val systemStatus = rememberGlassSystemStatus()
+            val isNowPlayingGlassActive = LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS ||
+                controlPillAppearance.normalized().style == DockVisualStyle.GLASS
+            val enableNowPlayingCapture = isNowPlayingGlassActive &&
+                systemStatus.renderTier != GlassRenderTier.LOW_RAM_1GB
+            val nowPlayingBackdropState = rememberLiquidGlassBackdropState(enabled = enableNowPlayingCapture)
+
+            LiquidGlassBackdropProvider(backdropState = nowPlayingBackdropState) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize()
                 ) {
+                    // Ambient dynamic artwork glow backdrop recorded for live Liquid Glass refraction
+                    LiquidGlassBackdropSource(
+                        state = nowPlayingBackdropState,
+                        enabled = enableNowPlayingCapture,
+                        backgroundColor = surfaceColor,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        if (enableNowPlayingCapture && !(isAmoledBlack && !dynamicArtworkBackground)) {
+                            val verticalGlowBrush = remember(backdropTop, surfaceColor) {
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to backdropTop,
+                                        0.45f to lerp(backdropTop, surfaceColor, 0.45f),
+                                        1.0f to surfaceColor
+                                    )
+                                )
+                            }
+                            val upperBloomBrush = remember(accentColor, backdropTop) {
+                                Brush.radialGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to accentColor.copy(alpha = 0.42f),
+                                        0.42f to lerp(accentColor, backdropTop, 0.5f).copy(alpha = 0.24f),
+                                        1.0f to Color.Transparent
+                                    ),
+                                    center = androidx.compose.ui.geometry.Offset(220f, 320f),
+                                    radius = 760f
+                                )
+                            }
+                            val lowerBloomBrush = remember(accentColor, backdropTop) {
+                                Brush.radialGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to accentColor.copy(alpha = 0.36f),
+                                        0.55f to lerp(backdropTop, accentColor, 0.35f).copy(alpha = 0.22f),
+                                        1.0f to Color.Transparent
+                                    ),
+                                    center = androidx.compose.ui.geometry.Offset(540f, 1680f),
+                                    radius = 680f
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(verticalGlowBrush)
+                            ) {
+                                // Upper & lower artwork-derived chromatic blooms so floating top buttons
+                                // and bottom control pill refract rich multi-tone color behind the glass
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(upperBloomBrush)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(lowerBloomBrush)
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .widthIn(max = 560.dp)
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 22.dp, vertical = 14.dp)
+                            .testTag("music_now_playing_foreground")
+                    ) {
                     // Top Bar matching Reference Image 3
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1049,15 +1314,14 @@ fun MusicNowPlayingSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TonalTopCircleButton(
-                                icon = VishIcons.Bedtime,
-                                contentDescription = stringResource(R.string.music_background_play),
-                                tint = if (musicState.isBackgroundPlayEnabled) accentColor else onBackdrop,
-                                containerColor = if (musicState.isBackgroundPlayEnabled) {
-                                    pillActiveBg
-                                } else pillContainerColor,
-                                onClick = onToggleBackgroundPlay,
-                                modifier = Modifier.testTag("music_bg_play_button")
+                            val isNonDefaultSpeed = abs(musicState.playbackSpeed - 1.0f) >= 0.02f
+                            TonalTopSpeedButton(
+                                speed = musicState.playbackSpeed,
+                                isActive = isNonDefaultSpeed,
+                                tint = if (isNonDefaultSpeed) accentColor else onBackdrop,
+                                containerColor = if (isNonDefaultSpeed) pillActiveBg else pillContainerColor,
+                                onClick = { showSpeedSheet = true },
+                                modifier = Modifier.testTag("music_speed_button")
                             )
 
                             TonalTopCircleButton(
@@ -1095,6 +1359,55 @@ fun MusicNowPlayingSheet(
                                     onDismissRequest = { showMoreMenu = false }
                                 ) {
                                     DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.music_background_play)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = VishIcons.Headphones,
+                                                contentDescription = null,
+                                                tint = if (musicState.isBackgroundPlayEnabled) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Text(
+                                                text = if (musicState.isBackgroundPlayEnabled) "On" else "Off",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = if (musicState.isBackgroundPlayEnabled) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            onToggleBackgroundPlay()
+                                        },
+                                        modifier = Modifier.testTag("music_bg_play_button")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.music_playback_speed)) },
+                                        leadingIcon = {
+                                            Icon(VishIcons.Speed, contentDescription = null)
+                                        },
+                                        trailingIcon = {
+                                            Text(
+                                                text = FormatUtils.formatSpeed(musicState.playbackSpeed),
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            showSpeedSheet = true
+                                        },
+                                        modifier = Modifier.testTag("music_more_speed_item")
+                                    )
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
                                         text = { Text(stringResource(R.string.music_load_lrc)) },
                                         leadingIcon = {
                                             Icon(VishIcons.Lyrics, contentDescription = null)
@@ -1115,26 +1428,6 @@ fun MusicNowPlayingSheet(
                                                 onClearLyrics()
                                             }
                                         )
-                                    }
-                                    HorizontalDivider()
-                                    Text(
-                                        text = "Playback Speed",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                    ) {
-                                        listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
-                                            val selected = abs(musicState.playbackSpeed - spd) < 0.05f
-                                            FilterChip(
-                                                selected = selected,
-                                                onClick = { onSelectSpeed(spd) },
-                                                label = { Text(FormatUtils.formatSpeed(spd)) }
-                                            )
-                                        }
                                     }
                                 }
                             }
@@ -1160,8 +1453,66 @@ fun MusicNowPlayingSheet(
                                     translationX = swipeToSkip.offset * SwipeToSkipDefaults.ArtFollow
                                     rotationZ = (swipeToSkip.offset / 60f).coerceIn(-6f, 6f)
                                 }
+                                .pointerInput(musicState.isLyricsExpanded) {
+                                    if (musicState.isLyricsExpanded) return@pointerInput
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val downPos = down.position
+                                        var movedBeforeHold = false
+                                        var isBoosting = false
+                                        var anchorX = downPos.x
+                                        var baseSpeed = latestLongPressBaseSpeed
+                                        var lastSpeed = baseSpeed
+
+                                        val holdJob = sheetScope.launch {
+                                            delay(360L)
+                                            if (!movedBeforeHold) {
+                                                isBoosting = true
+                                                anchorX = downPos.x
+                                                baseSpeed = latestLongPressBaseSpeed
+                                                lastSpeed = baseSpeed
+                                                latestOnStartLongPressBoost(baseSpeed)
+                                            }
+                                        }
+
+                                        try {
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val active = event.changes.firstOrNull { it.id == down.id }
+                                                if (active == null || !active.pressed) break
+
+                                                if (isBoosting) {
+                                                    val dragDeltaX = active.position.x - anchorX
+                                                    val stepPx = (size.width.toFloat() * 0.16f).coerceIn(40f, 88f)
+                                                    val nextSpeed = SpeedGestureMath.computeAdjustedSpeed(
+                                                        baseSpeed = baseSpeed,
+                                                        dragDeltaX = dragDeltaX,
+                                                        stepWidthPx = stepPx
+                                                    )
+                                                    if (abs(nextSpeed - lastSpeed) > 0.01f) {
+                                                        lastSpeed = nextSpeed
+                                                        latestOnUpdateLongPressBoostSpeed(nextSpeed)
+                                                    }
+                                                    active.consume()
+                                                } else if ((active.position - downPos).getDistance() > touchSlop) {
+                                                    movedBeforeHold = true
+                                                    holdJob.cancel()
+                                                }
+                                            }
+                                        } finally {
+                                            holdJob.cancel()
+                                            if (isBoosting) {
+                                                latestOnEndLongPressBoost()
+                                            }
+                                        }
+                                    }
+                                }
                                 .coverSeekOnly(activeCoverSeek)
-                                .swipeToSkip(swipeToSkip, enabled = !musicState.isLyricsExpanded)
+                                .swipeToSkip(
+                                    swipeToSkip,
+                                    enabled = !musicState.isLyricsExpanded && !musicState.isLongPressBoostActive
+                                )
                         ) {
                             WavyArtworkRing(
                                 isPlaying = musicState.isPlaying,
@@ -1197,6 +1548,44 @@ fun MusicNowPlayingSheet(
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = musicState.isLongPressBoostActive,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 6.dp)
+                            ) {
+                                com.example.ui.components.VishGlassSurface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    m3BaseColor = Color(0xE6151917),
+                                    m3BorderColor = accentColor.copy(alpha = 0.7f),
+                                    glassTintColor = accentColor,
+                                    activeHighlightColor = accentColor.copy(alpha = 0.65f),
+                                    isOnDarkMediaBackdrop = true,
+                                    reducedMotion = reducedMotion,
+                                    modifier = Modifier.testTag("now_playing_speed_boost_pill")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(
+                                            text = "« ${FormatUtils.formatSpeed(musicState.playbackSpeed)} »",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = accentColor
+                                        )
+                                        Icon(
+                                            imageVector = VishIcons.FastForward,
+                                            contentDescription = null,
+                                            tint = accentColor,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -1211,7 +1600,10 @@ fun MusicNowPlayingSheet(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .swipeToSkip(swipeToSkip, enabled = !musicState.isLyricsExpanded)
+                                .swipeToSkip(
+                                    swipeToSkip,
+                                    enabled = !musicState.isLyricsExpanded && !musicState.isLongPressBoostActive
+                                )
                                 .swipeToSkipFollow(swipeToSkip, SwipeToSkipDefaults.TextFollow)
                         ) {
                             AnimatedContent(
@@ -1305,171 +1697,47 @@ fun MusicNowPlayingSheet(
 
                         Spacer(Modifier.height(4.dp))
 
-                        // Bottom Transport Pill (with Koda MorphingPlayButton corner morph + press squish) + Favourite LikeBurstIcon
-                        val fullPlayInteraction = remember { MutableInteractionSource() }
-                        val prevInteraction = remember { MutableInteractionSource() }
-                        val nextInteraction = remember { MutableInteractionSource() }
-                        val fullPlayCorner by animateDpAsState(
-                            targetValue = if (musicState.isPlaying) 15.dp else 25.dp,
-                            animationSpec = if (reducedMotion) snap() else spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMediumLow
-                            ),
-                            label = "full_play_corner_morph"
+                        // Bottom Transport Pill + Favourite LikeBurstIcon
+                        MusicPlayerControlPillSection(
+                            isPlaying = musicState.isPlaying,
+                            isShuffleEnabled = musicState.isShuffleEnabled,
+                            hasNext = musicState.hasNext,
+                            repeatMode = musicState.repeatMode,
+                            isFavourite = musicState.isCurrentFavourite,
+                            reducedMotion = reducedMotion,
+                            pillContainerColor = pillContainerColor,
+                            pillOutlineColor = pillOutlineColor,
+                            accentColor = accentColor,
+                            onBackdropColor = onBackdrop,
+                            appearance = controlPillAppearance,
+                            onToggleShuffle = {
+                                haptics.tick()
+                                onToggleShuffle()
+                            },
+                            onPlayPrevious = {
+                                haptics.skip()
+                                onPlayPrevious()
+                            },
+                            onTogglePlayPause = {
+                                haptics.playPause(!musicState.isPlaying)
+                                onTogglePlayPause()
+                            },
+                            onPlayNext = {
+                                haptics.skip()
+                                onPlayNext()
+                            },
+                            onCycleRepeat = {
+                                haptics.tick()
+                                onCycleRepeat()
+                            },
+                            onToggleFavourite = {
+                                haptics.confirm()
+                                onToggleFavourite()
+                            }
                         )
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Surface(
-                                color = pillContainerColor,
-                                shape = RoundedCornerShape(34.dp),
-                                border = BorderStroke(1.dp, pillOutlineColor),
-                                modifier = Modifier.height(64.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp)
-                                ) {
-                                    IconButton(
-                                        onClick = {
-                                            haptics.tick()
-                                            onToggleShuffle()
-                                        },
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = VishIcons.Shuffle,
-                                            contentDescription = "Shuffle",
-                                            tint = if (musicState.isShuffleEnabled) accentColor else onBackdrop.copy(alpha = 0.85f),
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-
-                                    IconButton(
-                                        onClick = {
-                                            haptics.skip()
-                                            onPlayPrevious()
-                                        },
-                                        interactionSource = prevInteraction,
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .vishPressScale(prevInteraction, reducedMotion = reducedMotion, pressedScale = 0.90f)
-                                    ) {
-                                        Icon(
-                                            imageVector = VishIcons.SkipPrevious,
-                                            contentDescription = "Previous",
-                                            tint = onBackdrop,
-                                            modifier = Modifier.size(26.dp)
-                                        )
-                                    }
-
-                                    val playShape = RoundedCornerShape(fullPlayCorner.coerceIn(0.dp, 25.dp))
-                                    Surface(
-                                        color = accentColor,
-                                        contentColor = Color(0xFF1F1400),
-                                        shape = playShape,
-                                        modifier = Modifier
-                                            .size(50.dp)
-                                            .vishPressScale(fullPlayInteraction, reducedMotion = reducedMotion, pressedScale = 0.90f)
-                                            .clip(playShape)
-                                            .clickable(
-                                                interactionSource = fullPlayInteraction,
-                                                indication = LocalIndication.current,
-                                                onClick = {
-                                                    haptics.playPause(!musicState.isPlaying)
-                                                    onTogglePlayPause()
-                                                }
-                                            )
-                                            .testTag("music_now_playing_play_pause")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = if (musicState.isPlaying) VishIcons.Pause else Icons.Rounded.PlayArrow,
-                                                contentDescription = if (musicState.isPlaying) "Pause" else "Play",
-                                                tint = Color(0xFF1F1400),
-                                                modifier = Modifier.size(28.dp)
-                                            )
-                                        }
-                                    }
-
-                                    IconButton(
-                                        onClick = {
-                                            haptics.skip()
-                                            onPlayNext()
-                                        },
-                                        enabled = musicState.hasNext,
-                                        interactionSource = nextInteraction,
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .vishPressScale(nextInteraction, reducedMotion = reducedMotion, pressedScale = 0.90f)
-                                    ) {
-                                        Icon(
-                                            imageVector = VishIcons.SkipNext,
-                                            contentDescription = "Next",
-                                            tint = if (musicState.hasNext) onBackdrop else onBackdrop.copy(alpha = 0.35f),
-                                            modifier = Modifier.size(26.dp)
-                                        )
-                                    }
-
-                                    IconButton(
-                                        onClick = {
-                                            haptics.tick()
-                                            onCycleRepeat()
-                                        },
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (musicState.repeatMode == MusicRepeatMode.ONE) {
-                                                VishIcons.RepeatOne
-                                            } else {
-                                                VishIcons.Repeat
-                                            },
-                                            contentDescription = musicState.repeatMode.label,
-                                            tint = if (musicState.repeatMode != MusicRepeatMode.OFF) {
-                                                accentColor
-                                            } else {
-                                                onBackdrop.copy(alpha = 0.85f)
-                                            },
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            Surface(
-                                color = if (musicState.isCurrentFavourite) {
-                                    lerp(pillContainerColor, Color(0xFFFF6E8D), 0.28f)
-                                } else {
-                                    pillContainerColor
-                                },
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, pillOutlineColor),
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        haptics.confirm()
-                                        onToggleFavourite()
-                                    }
-                                    .testTag("music_favourite_button")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    LikeBurstIcon(
-                                        isFavorite = musicState.isCurrentFavourite,
-                                        tint = if (musicState.isCurrentFavourite) Color(0xFFFF8BA7) else onBackdrop,
-                                        iconSize = 25.dp,
-                                        reducedMotion = reducedMotion
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
+            }
             }
         }
 
@@ -1496,7 +1764,9 @@ fun MusicNowPlayingSheet(
                 activeSource = musicState.activeLyricsSource,
                 providerOutcomes = musicState.lyricsProviderOutcomes,
                 onSelectSource = onSelectLyricsSource,
-                onUpdateLyricsConfig = onUpdateLyricsConfig
+                onUpdateLyricsConfig = onUpdateLyricsConfig,
+                translationState = musicState.translationState,
+                onRetryTranslation = onRetryLyricsTranslation
             )
         }
     }
@@ -1609,6 +1879,185 @@ fun MusicNowPlayingSheet(
             }
         }
     }
+    if (showSpeedSheet) {
+        val speedSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val isAmoledBlackSheet = LocalIsAmoledBlack.current
+        ModalBottomSheet(
+            onDismissRequest = { showSpeedSheet = false },
+            sheetState = speedSheetState,
+            containerColor = if (isAmoledBlackSheet) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = if (isAmoledBlackSheet) 0.dp else 1.dp
+        ) {
+            MusicPlaybackSpeedSheetContent(
+                currentSpeed = musicState.playbackSpeed,
+                onSelectSpeed = { spd ->
+                    haptics.tick()
+                    onSelectSpeed(spd)
+                    showSpeedSheet = false
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MusicPlaybackSpeedSheetContent(
+    currentSpeed: Float,
+    onSelectSpeed: (Float) -> Unit
+) {
+    val isNonDefault = abs(currentSpeed - 1.0f) >= 0.02f
+    Column(
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .padding(bottom = 18.dp)
+            .testTag("music_speed_sheet")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.music_playback_speed),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+                Text(
+                    text = "Current: ${FormatUtils.formatSpeed(currentSpeed)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            if (isNonDefault) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shape = CircleShape,
+                    onClick = { onSelectSpeed(1.0f) },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("music_speed_reset_button")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.music_playback_speed_reset),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                    }
+                }
+            }
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            MUSIC_PLAYBACK_SPEEDS.forEach { spd ->
+                val selected = abs(currentSpeed - spd) < 0.02f
+                val speedText = FormatUtils.formatSpeed(spd)
+                val speedShape = RoundedCornerShape(16.dp)
+                val speedTextColor = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                }
+                Surface(
+                    shape = speedShape,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
+                    onClick = { onSelectSpeed(spd) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("music_speed_option_$speedText")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = speedText,
+                            color = speedTextColor,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TonalTopSpeedButton(
+    speed: Float,
+    isActive: Boolean,
+    tint: Color,
+    containerColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val speedLabel = FormatUtils.formatSpeed(speed)
+    com.example.ui.components.VishGlassSurface(
+        shape = CircleShape,
+        m3BaseColor = containerColor,
+        m3BorderColor = null,
+        glassTintColor = if (isActive) tint else MaterialTheme.colorScheme.primaryContainer,
+        activeHighlightColor = if (isActive) tint.copy(alpha = 0.55f) else null,
+        isOnDarkMediaBackdrop = true,
+        glassOpacity = if (isActive) 0.90f else 0.82f,
+        glassBlurDp = 12f,
+        onClick = onClick,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = if (isActive) 14.dp else 12.dp)
+        ) {
+            Icon(
+                imageVector = VishIcons.Speed,
+                contentDescription = stringResource(R.string.music_playback_speed),
+                tint = tint,
+                modifier = Modifier.size(21.dp)
+            )
+            if (isActive) {
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = speedLabel,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = tint,
+                    maxLines = 1
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1620,22 +2069,371 @@ private fun TonalTopCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        color = containerColor,
+    com.example.ui.components.VishGlassSurface(
         shape = CircleShape,
+        m3BaseColor = containerColor,
+        m3BorderColor = null,
+        glassTintColor = MaterialTheme.colorScheme.primaryContainer,
+        isOnDarkMediaBackdrop = true,
+        glassOpacity = 0.82f,
+        glassBlurDp = 12f,
+        onClick = onClick,
         modifier = modifier
             .size(48.dp)
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
-            .clickable(onClick = onClick)
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = tint,
-                modifier = Modifier.size(22.dp)
-            )
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
+internal fun MusicPlayerControlPillSection(
+    isPlaying: Boolean,
+    isShuffleEnabled: Boolean,
+    hasNext: Boolean,
+    repeatMode: MusicRepeatMode,
+    isFavourite: Boolean,
+    reducedMotion: Boolean,
+    pillContainerColor: Color,
+    pillOutlineColor: Color,
+    accentColor: Color,
+    onBackdropColor: Color,
+    appearance: DockSurfaceAppearance = DockSurfaceAppearance.DefaultMusicControlPill,
+    onToggleShuffle: () -> Unit,
+    onPlayPrevious: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onPlayNext: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onToggleFavourite: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val norm = appearance.normalized()
+    val pillShape = RoundedCornerShape(norm.cornerRadiusDp.dp)
+    val visuals = rememberDockResolvedVisuals(
+        appearance = norm,
+        m3BaseColor = pillContainerColor,
+        m3BorderColor = pillOutlineColor,
+        m3ShadowElevation = 0.dp,
+        m3TonalElevation = 0.dp,
+        glassTintColor = accentColor,
+        isOnDarkMediaBackdrop = true
+    )
+
+    val playInteraction = remember { MutableInteractionSource() }
+    val isPlayPressed by playInteraction.collectIsPressedAsState()
+    val playScale by animateFloatAsState(
+        targetValue = when {
+            isPlayPressed -> 0.88f
+            isPlaying && !reducedMotion -> 1.03f
+            else -> 1f
+        },
+        animationSpec = if (reducedMotion) snap() else VishMotion.bouncySpring(),
+        label = "now_playing_play_scale"
+    )
+    val playCorner by animateDpAsState(
+        targetValue = if (isPlaying) 15.dp else 25.dp,
+        animationSpec = if (reducedMotion) snap() else VishMotion.snappySpring(),
+        label = "now_playing_play_corner"
+    )
+    val accentForeground = if (ColorUtils.calculateLuminance(accentColor.toArgb()) > 0.46) {
+        Color(0xFF1A1404)
+    } else {
+        Color.White
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .widthIn(max = 560.dp)
+    ) {
+        val isCompactContainer = maxWidth < 330.dp
+        val favSize = if (isCompactContainer) 56.dp else 64.dp
+        val gap = if (isCompactContainer) 10.dp else 12.dp
+        val maxPillSpace = (maxWidth - favSize - gap).coerceAtLeast(168.dp)
+        val fractionRatio = (
+            (norm.lengthFraction - DockSurfaceAppearance.MIN_LENGTH) /
+                (DockSurfaceAppearance.MAX_LENGTH - DockSurfaceAppearance.MIN_LENGTH)
+            ).coerceIn(0f, 1f)
+        val minSafeWidth = maxOf(
+            minOf(maxPillSpace, 168.dp),
+            maxPillSpace * DockSurfaceAppearance.MIN_LENGTH
+        )
+        val targetPillWidth = minSafeWidth + (maxPillSpace - minSafeWidth) * fractionRatio
+
+        val sideBtnWidth = when {
+            targetPillWidth < 196.dp -> 31.dp
+            targetPillWidth < 224.dp -> 36.dp
+            targetPillWidth < 254.dp -> 40.dp
+            else -> 44.dp
+        }
+        val playBtnSize = when {
+            targetPillWidth < 196.dp -> 40.dp
+            targetPillWidth < 224.dp -> 44.dp
+            targetPillWidth < 254.dp -> 46.dp
+            else -> 50.dp
+        }
+        val sideIconSize = when {
+            targetPillWidth < 196.dp -> 17.dp
+            targetPillWidth < 224.dp -> 19.dp
+            else -> 21.dp
+        }
+        val skipIconSize = when {
+            targetPillWidth < 196.dp -> 20.dp
+            targetPillWidth < 224.dp -> 22.dp
+            else -> 24.dp
+        }
+        val pillHorizontalPad = when {
+            targetPillWidth < 196.dp -> 2.dp
+            targetPillWidth < 236.dp -> 4.dp
+            else -> 8.dp
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Surface(
+                color = visuals.surfaceColor,
+                contentColor = onBackdropColor,
+                shape = pillShape,
+                shadowElevation = visuals.shadowElevation,
+                tonalElevation = visuals.tonalElevation,
+                border = visuals.borderStroke,
+                modifier = Modifier
+                    .width(targetPillWidth)
+                    .height(64.dp)
+                    .liquidGlassAmbientShadow(
+                        visuals = visuals,
+                        shape = pillShape
+                    )
+                    .clip(pillShape)
+                    .testTag("music_player_control_pill")
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (visuals.isGlass) {
+                        DockGlassBackdropLayer(
+                            visuals = visuals,
+                            shape = pillShape,
+                            reducedMotion = reducedMotion,
+                            interaction = GlassInteractionState(isPressed = isPlayPressed),
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = pillHorizontalPad)
+                    ) {
+                        IconButton(
+                            onClick = onToggleShuffle,
+                            modifier = Modifier
+                                .size(width = sideBtnWidth, height = 48.dp)
+                                .testTag("music_shuffle_button")
+                        ) {
+                            Icon(
+                                imageVector = VishIcons.Shuffle,
+                                contentDescription = "Shuffle",
+                                tint = if (isShuffleEnabled) accentColor else onBackdropColor.copy(alpha = 0.72f),
+                                modifier = Modifier.size(sideIconSize)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onPlayPrevious,
+                            modifier = Modifier
+                                .size(width = sideBtnWidth, height = 48.dp)
+                                .testTag("music_previous_button")
+                        ) {
+                            Icon(
+                                imageVector = VishIcons.SkipPrevious,
+                                contentDescription = "Previous track",
+                                tint = onBackdropColor,
+                                modifier = Modifier.size(skipIconSize)
+                            )
+                        }
+
+                        val playBtnShape = RoundedCornerShape(playCorner)
+                        val fullPlayBorder = remember(visuals.isGlass) {
+                            if (visuals.isGlass) {
+                                BorderStroke(
+                                    width = 0.85.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.56f),
+                                            Color.White.copy(alpha = 0.14f)
+                                        )
+                                    )
+                                )
+                            } else null
+                        }
+                        val fullPlayGlossBrush = remember(visuals.isGlass) {
+                            if (visuals.isGlass) {
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.24f),
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.12f)
+                                    )
+                                )
+                            } else null
+                        }
+                        Surface(
+                            color = if (visuals.isGlass) accentColor.copy(alpha = 0.90f) else accentColor,
+                            contentColor = accentForeground,
+                            shape = playBtnShape,
+                            border = fullPlayBorder,
+                            modifier = Modifier
+                                .size(playBtnSize)
+                                .graphicsLayer {
+                                    scaleX = playScale
+                                    scaleY = playScale
+                                }
+                                .clip(playBtnShape)
+                                .clickable(
+                                    interactionSource = playInteraction,
+                                    indication = LocalIndication.current,
+                                    onClick = onTogglePlayPause
+                                )
+                                .testTag("music_now_playing_play_pause")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (fullPlayGlossBrush != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(fullPlayGlossBrush)
+                                    )
+                                }
+                                AnimatedContent(
+                                    targetState = isPlaying,
+                                    transitionSpec = {
+                                        if (reducedMotion) {
+                                            fadeIn(snap()) togetherWith fadeOut(snap())
+                                        } else {
+                                            (fadeIn(tween(150)) + scaleIn(initialScale = 0.72f)) togetherWith
+                                                (fadeOut(tween(100)) + scaleOut(targetScale = 0.72f))
+                                        }
+                                    },
+                                    label = "now_playing_play_icon"
+                                ) { playing ->
+                                    Icon(
+                                        imageVector = if (playing) VishIcons.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (playing) "Pause" else "Play",
+                                        tint = accentForeground,
+                                        modifier = Modifier.size(if (targetPillWidth < 218.dp) 24.dp else 28.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        IconButton(
+                            onClick = onPlayNext,
+                            enabled = hasNext,
+                            modifier = Modifier
+                                .size(width = sideBtnWidth, height = 48.dp)
+                                .testTag("music_next_button")
+                        ) {
+                            Icon(
+                                imageVector = VishIcons.SkipNext,
+                                contentDescription = "Next track",
+                                tint = if (hasNext) onBackdropColor else onBackdropColor.copy(alpha = 0.38f),
+                                modifier = Modifier.size(skipIconSize)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onCycleRepeat,
+                            modifier = Modifier
+                                .size(width = sideBtnWidth, height = 48.dp)
+                                .testTag("music_repeat_button")
+                        ) {
+                            val repeatIcon = if (repeatMode == MusicRepeatMode.ONE) {
+                                VishIcons.RepeatOne
+                            } else {
+                                VishIcons.Repeat
+                            }
+                            Icon(
+                                imageVector = repeatIcon,
+                                contentDescription = "Repeat mode",
+                                tint = if (repeatMode != MusicRepeatMode.OFF) {
+                                    accentColor
+                                } else {
+                                    onBackdropColor.copy(alpha = 0.72f)
+                                },
+                                modifier = Modifier.size(sideIconSize)
+                            )
+                        }
+                    }
+                }
+            }
+
+            val favInteraction = remember { MutableInteractionSource() }
+            val isFavPressed by favInteraction.collectIsPressedAsState()
+            Surface(
+                color = visuals.surfaceColor,
+                contentColor = onBackdropColor,
+                shape = CircleShape,
+                border = visuals.borderStroke,
+                shadowElevation = visuals.shadowElevation,
+                tonalElevation = visuals.tonalElevation,
+                interactionSource = favInteraction,
+                onClick = onToggleFavourite,
+                modifier = Modifier
+                    .size(favSize)
+                    .minimumInteractiveComponentSize()
+                    .liquidGlassAmbientShadow(
+                        visuals = visuals,
+                        shape = CircleShape,
+                        strength = 0.9f
+                    )
+                    .testTag("music_favourite_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (visuals.isGlass) {
+                        DockGlassBackdropLayer(
+                            visuals = visuals,
+                            shape = CircleShape,
+                            reducedMotion = reducedMotion,
+                            interaction = GlassInteractionState(
+                                isPressed = isFavPressed,
+                                isSelected = isFavourite
+                            ),
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
+                    LikeBurstIcon(
+                        isFavorite = isFavourite,
+                        tint = if (isFavourite) Color(0xFFFF6E8D) else onBackdropColor,
+                        iconSize = if (isCompactContainer) 23.dp else 25.dp,
+                        reducedMotion = reducedMotion
+                    )
+                }
+            }
         }
     }
 }
+
+private tailrec fun Context.findMusicPlayerActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findMusicPlayerActivity()
+    else -> null
+}
+
+@Suppress("DEPRECATION")
+private fun Window.configureTransparentMusicSystemBars() {
+    statusBarColor = android.graphics.Color.TRANSPARENT
+    navigationBarColor = android.graphics.Color.TRANSPARENT
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        isNavigationBarContrastEnforced = false
+    }
+}
+

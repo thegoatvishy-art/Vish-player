@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Translucent layered frosted glass tile inside 66dp safe zone (23..85) -->
+    <path android:pathData="M34,23 L74,23 C80.1,23 85,27.9 85,34 L85,74 C85,80.1 80.1,85 74,85 L34,85 C27.9,85 23,80.1 23,74 L23,34 C23,27.9 27.9,23 34,23 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="23"
+                android:startY="23"
+                android:endX="85"
+                android:endY="85"
+                android:type="linear">
+                <item android:color="#58DDFDFF" android:offset="0.0" />
+                <item android:color="#2E74E8E6" android:offset="0.48" />
+                <item android:color="#4634C7B2" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Upper specular glass reflection sweep -->
+    <path android:pathData="M34,23.8 L74,23.8 C79.5,23.8 84,28.1 84.2,33.6 L84.2,44 C68,51 44,53 23.8,47 L23.8,34 C23.8,28.4 28.4,23.8 34,23.8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="54"
+                android:startY="23.8"
+                android:endX="54"
+                android:endY="51"
+                android:type="linear">
+                <item android:color="#52FFFFFF" android:offset="0.0" />
+                <item android:color="#08FFFFFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle diagonal optical prism sheen -->
+    <path
+        android:fillColor="#26FFFFFF"
+        android:pathData="M24,42 L43,23 L57,23 L24,56 Z" />
+
+    <!-- Luminous glass edge rim -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="1.2"
+        android:pathData="M34,23.6 L74,23.6 C79.7,23.6 84.4,28.3 84.4,34 L84.4,74 C84.4,79.7 79.7,84.4 74,84.4 L34,84.4 C28.3,84.4 23.6,79.7 23.6,74 L23.6,34 C23.6,28.3 28.3,23.6 34,23.6 Z">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="54"
+                android:startY="23.6"
+                android:endX="54"
+                android:endY="84.4"
+                android:type="linear">
+                <item android:color="#C8FFFFFF" android:offset="0.0" />
+                <item android:color="#38A8F5F0" android:offset="0.52" />
+                <item android:color="#78C2FFF6" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Crisp luminous frosted V-Play mark -->
+    <path android:pathData="M35.5,48.0 L35.5,69.2 C35.5,73.5 40.1,75.9 43.8,73.8 L73.0,57.2 C76.8,55.0 76.8,51.0 73.0,48.8 L43.8,32.2 C40.1,30.1 35.5,32.5 35.5,36.8 L35.5,41.8 L45.3,56.0 L53.1,43.8 L55.6,45.4 L45.3,61.7 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="35"
+                android:startY="31"
+                android:endX="76"
+                android:endY="74"
+                android:type="linear">
+                <item android:color="#FFFFFF" android:offset="0.0" />
+                <item android:color="#D6FCFF" android:offset="0.55" />
+                <item android:color="#9CFFE9" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Crisp facet glint -->
+    <path
+        android:fillColor="#58FFFFFF"
+        android:pathData="M53.1,43.8 L73.0,53.0 L55.6,45.4 Z" />
+</vector>

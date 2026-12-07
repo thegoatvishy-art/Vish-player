@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Smoked translucent amethyst-sapphire glass disc inside 66dp safe zone -->
+    <path android:pathData="M54,23 A31,31 0 1,1 53.99,23 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="23"
+                android:startY="23"
+                android:endX="85"
+                android:endY="85"
+                android:type="linear">
+                <item android:color="#54E2D8FF" android:offset="0.0" />
+                <item android:color="#2E8FA8FF" android:offset="0.50" />
+                <item android:color="#486646C4" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Curved top glass reflection dome -->
+    <path android:pathData="M29,43 C34,29 45,24 54,24 C63,24 74,29 79,43 C66,49 42,49 29,43 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="54"
+                android:startY="24"
+                android:endX="54"
+                android:endY="48"
+                android:type="linear">
+                <item android:color="#54FFFFFF" android:offset="0.0" />
+                <item android:color="#06FFFFFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Luminous glass edge ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="1.2"
+        android:pathData="M54,23.6 A30.4,30.4 0 1,1 53.99,23.6 Z">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="54"
+                android:startY="23.6"
+                android:endX="54"
+                android:endY="84.4"
+                android:type="linear">
+                <item android:color="#CEFFFFFF" android:offset="0.0" />
+                <item android:color="#3AB4C8FF" android:offset="0.50" />
+                <item android:color="#7CE0C8FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Luminous pearl-ice V-Play emblem -->
+    <path android:pathData="M36.5,48.2 L36.5,68.8 C36.5,73.0 41.0,75.3 44.6,73.3 L72.8,57.2 C76.5,55.1 76.5,51.1 72.8,49.0 L44.6,32.9 C41.0,30.9 36.5,33.2 36.5,37.4 L36.5,42.2 L46.0,56.0 L53.5,44.1 L56.0,45.7 L46.0,61.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="36"
+                android:startY="31"
+                android:endX="76"
+                android:endY="74"
+                android:type="linear">
+                <item android:color="#FFFFFF" android:offset="0.0" />
+                <item android:color="#E5E4FF" android:offset="0.54" />
+                <item android:color="#B3D8FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Optical specular edge highlight -->
+    <path
+        android:fillColor="#55FFFFFF"
+        android:pathData="M53.5,44.1 L72.8,53.1 L56.0,45.7 Z" />
+</vector>

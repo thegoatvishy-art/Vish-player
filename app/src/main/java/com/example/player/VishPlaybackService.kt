@@ -127,6 +127,7 @@ class VishPlaybackService : MediaSessionService() {
 
     private fun buildReturnToPlayerPendingIntent(): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {
+            action = ACTION_RETURN_TO_PLAYER
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -166,6 +167,7 @@ class VishPlaybackService : MediaSessionService() {
     companion object {
         const val ACTION_START_BACKGROUND = "com.example.action.START_BACKGROUND_PLAY"
         const val ACTION_STOP_BACKGROUND = "com.example.action.STOP_BACKGROUND_PLAY"
+        const val ACTION_RETURN_TO_PLAYER = "com.example.action.RETURN_TO_PLAYER"
         private val sessionCounter = AtomicInteger(0)
     }
 }

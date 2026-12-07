@@ -14,13 +14,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AccentPalettePreset
+import com.example.data.model.GlobalAppearanceMode
 
 val LocalIsAmoledBlack = staticCompositionLocalOf { false }
 
-private fun expressiveDarkScheme(preset: AccentPalettePreset): ColorScheme = when (preset) {
+internal fun expressiveDarkScheme(preset: AccentPalettePreset): ColorScheme = when (preset) {
     AccentPalettePreset.EXPRESSIVE_SAGE -> darkColorScheme(
         primary = SagePrimary,
         onPrimary = OnSagePrimary,
@@ -32,13 +34,13 @@ private fun expressiveDarkScheme(preset: AccentPalettePreset): ColorScheme = whe
         onSecondaryContainer = OnSageSecondaryContainer,
         tertiary = SageTertiary,
         onTertiary = OnSageTertiary,
-        background = AmoledBlack,
+        background = SurfaceDarkBackground,
         onBackground = TextPrimary,
         surface = SurfaceDark,
         onSurface = TextPrimary,
         surfaceVariant = SurfaceVariantDark,
         onSurfaceVariant = TextSecondary,
-        surfaceContainerLowest = AmoledBlack,
+        surfaceContainerLowest = SurfaceLowest,
         surfaceContainerLow = SurfaceLow,
         surfaceContainer = SurfaceDark,
         surfaceContainerHigh = SurfaceHigh,
@@ -281,15 +283,6 @@ private fun expressiveLightScheme(preset: AccentPalettePreset): ColorScheme = wh
     )
 }
 
-/**
- * Enforces pure AMOLED #000000 background on dark dynamic color schemes while
- * preserving the system-generated Material You primary, secondary, tertiary,
- * container, and tonal surface colors.
- */
-fun ColorScheme.withAmoledBlackBackground(): ColorScheme = copy(
-    background = AmoledBlack,
-    surfaceContainerLowest = AmoledBlack
-)
 
 /**
  * Produces a genuine pure-black (#000000) AMOLED ColorScheme across primary chrome,
@@ -313,6 +306,25 @@ fun ColorScheme.toAmoledBlackScheme(): ColorScheme = copy(
     scrim = AmoledBlack
 )
 
+/**
+ * Returns a pure AMOLED (#000000) dark ColorScheme for the dedicated Lyrics experience
+ * regardless of whether the outer application theme is Light, Dark, System Default, or AMOLED Black.
+ */
+@Composable
+fun rememberAmoledLyricsColorScheme(
+    accentPreset: AccentPalettePreset = AccentPalettePreset.VIOLET_PULSE
+): ColorScheme {
+    val outerScheme = MaterialTheme.colorScheme
+    val outerIsDark = outerScheme.background.luminance() < 0.3f
+    return androidx.compose.runtime.remember(outerScheme, outerIsDark, accentPreset) {
+        if (outerIsDark) {
+            outerScheme.toAmoledBlackScheme()
+        } else {
+            expressiveDarkScheme(accentPreset).toAmoledBlackScheme()
+        }
+    }
+}
+
 val VishShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(14.dp),
@@ -321,12 +333,15 @@ val VishShapes = Shapes(
     extraLarge = RoundedCornerShape(32.dp)
 )
 
+val LocalGlobalAppearanceMode = staticCompositionLocalOf { GlobalAppearanceMode.MATERIAL_3 }
+
 @Composable
 fun VishPlayerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
-    accentPreset: AccentPalettePreset = AccentPalettePreset.EXPRESSIVE_SAGE,
+    dynamicColor: Boolean = false,
+    accentPreset: AccentPalettePreset = AccentPalettePreset.VIOLET_PULSE,
     amoledBlack: Boolean = false,
+    globalAppearanceMode: GlobalAppearanceMode = GlobalAppearanceMode.MATERIAL_3,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -335,7 +350,7 @@ fun VishPlayerTheme(
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             when {
                 amoledBlack -> dynamicDarkColorScheme(context).toAmoledBlackScheme()
-                effectiveDark -> dynamicDarkColorScheme(context).withAmoledBlackBackground()
+                effectiveDark -> dynamicDarkColorScheme(context)
                 else -> dynamicLightColorScheme(context)
             }
         }
@@ -344,7 +359,10 @@ fun VishPlayerTheme(
         else -> expressiveLightScheme(accentPreset)
     }
 
-    CompositionLocalProvider(LocalIsAmoledBlack provides amoledBlack) {
+    CompositionLocalProvider(
+        LocalIsAmoledBlack provides amoledBlack,
+        LocalGlobalAppearanceMode provides globalAppearanceMode
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = VishTypography,

@@ -82,7 +82,7 @@ object FormatUtils {
         else -> "Unknown"
     }
 
-    fun friendlyCodecName(mimeType: String?): String = when (mimeType?.lowercase(Locale.US)) {
+    fun friendlyCodecName(mimeType: String?): String = when (mimeType?.lowercase(Locale.US)?.substringBefore(';')?.trim()) {
         "video/avc" -> "H.264 / AVC"
         "video/hevc" -> "H.265 / HEVC"
         "video/av01" -> "AV1"
@@ -91,18 +91,29 @@ object FormatUtils {
         "video/mp4v-es" -> "MPEG-4"
         "video/mpeg2" -> "MPEG-2"
         "video/3gpp" -> "H.263"
-        "audio/mp4a-latm" -> "AAC"
+        "video/dolby-vision" -> "Dolby Vision"
+        "video/apv" -> "APV"
+        "video/vc1", "video/wvc1" -> "VC-1"
+        "video/x-ms-wmv" -> "WMV"
+        "video/divx" -> "DivX"
+        "audio/mp4a-latm", "audio/aac" -> "AAC"
         "audio/mpeg" -> "MP3"
+        "audio/mpeg-l1" -> "MP1"
+        "audio/mpeg-l2" -> "MP2"
         "audio/flac" -> "FLAC"
         "audio/raw" -> "PCM / WAV"
-        "audio/ac3" -> "AC3"
-        "audio/eac3", "audio/eac3-joc" -> "E-AC3"
-        "audio/vnd.dts", "audio/vnd.dts.hd" -> "DTS"
+        "audio/ac3" -> "AC-3"
+        "audio/eac3", "audio/eac3-joc" -> "E-AC-3"
+        "audio/ac4" -> "AC-4"
+        "audio/true-hd" -> "TrueHD"
+        "audio/vnd.dts", "audio/vnd.dts.hd", "audio/vnd.dts.uhd" -> "DTS"
         "audio/opus" -> "Opus"
         "audio/vorbis" -> "Vorbis"
         "audio/alac" -> "ALAC"
+        "audio/3gpp" -> "AMR-NB"
+        "audio/amr-wb" -> "AMR-WB"
         null, "" -> "Unknown"
-        else -> mimeType.substringAfter('/').uppercase(Locale.US)
+        else -> mimeType.substringAfter('/').substringBefore(';').uppercase(Locale.US)
     }
 
     fun friendlyLanguage(languageCode: String?): String {

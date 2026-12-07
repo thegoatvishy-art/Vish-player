@@ -3,8 +3,11 @@ package com.example.ui.settings
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -50,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.model.AppLauncherIcon
 import com.example.ui.components.ExpressiveIconBadge
 import com.example.ui.components.ExpressiveSectionHeader
 import com.example.ui.components.MetadataChip
@@ -65,6 +71,12 @@ import com.example.update.UpdateViewModel
 private const val CREATOR_INSTAGRAM_URL = "https://www.instagram.com/vishuuuu_6873"
 private const val CREATOR_GITHUB_URL = "https://github.com/thegoatvishy-art"
 private const val BUY_ME_A_COFFEE_URL = "https://buymeacoffee.com/Thegoatvishy"
+
+internal fun isValidSupportUrl(url: String): Boolean {
+    val trimmed = url.trim()
+    return trimmed.startsWith("https://", ignoreCase = true) &&
+        trimmed.removePrefix("https://").substringBefore('/').isNotBlank()
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -125,6 +137,7 @@ fun UpdatesScreen(
                 item(key = "updates_version_card") {
                     UpdatesSectionCard(
                         updateState = updateState,
+                        activeLauncherIcon = uiState.preferences.launcherIcon,
                         onCheckForUpdates = { updateViewModel?.checkForUpdatesManually() },
                         onOpenUpdatePopup = { updateViewModel?.openUpdateDialog() },
                         onOpenReadyInstall = { updateViewModel?.openReadyToInstallDialog() },
@@ -203,7 +216,7 @@ fun UpdatesScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         ExpressiveNavTile(
                             title = stringResource(R.string.creator_profile_title),
-                            subtitle = "vishay • Instagram & GitHub",
+                            subtitle = "VISHY • Instagram & GitHub",
                             icon = VishIcons.Person,
                             testTag = "updates_to_creator_button",
                             onClick = onOpenCreatorProfile
@@ -229,7 +242,8 @@ fun UpdatesSectionCard(
     onOpenUpdatePopup: () -> Unit,
     onOpenReadyInstall: () -> Unit,
     onToggleAutoCheck: (Boolean) -> Unit,
-    onOpenGitHubReleases: () -> Unit
+    onOpenGitHubReleases: () -> Unit,
+    activeLauncherIcon: AppLauncherIcon = AppLauncherIcon.MINIMAL_MATERIAL
 ) {
     val buildLabel = if (updateState.isDebugBuild) "Debug" else "Release"
     val isChecking = updateState.status == UpdateCheckStatus.CHECKING
@@ -275,18 +289,10 @@ fun UpdatesSectionCard(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier.size(54.dp)
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.vish_player_icon_1795979163720),
-                    contentDescription = stringResource(R.string.app_name),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            AppLauncherIconPreview(
+                icon = activeLauncherIcon,
+                size = 54.dp
+            )
             Column(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier.weight(1f)
@@ -476,9 +482,11 @@ fun UpdatesSectionCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CreatorProfileScreen(
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    @DrawableRes avatarResId: Int? = R.drawable.creator_profile_avatar
 ) {
     val context = LocalContext.current
 
@@ -534,14 +542,49 @@ fun CreatorProfileScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 24.dp, vertical = 28.dp)
                         ) {
-                            ExpressiveIconBadge(
-                                icon = VishIcons.Person,
-                                size = 84.dp,
-                                iconSize = 40.dp,
-                                lobes = 10,
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(108.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                                    .border(
+                                        width = 2.5.dp,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
+                                        shape = CircleShape
+                                    )
+                                    .padding(4.dp)
+                                    .testTag("creator_avatar_container")
+                            ) {
+                                if (avatarResId != null) {
+                                    Image(
+                                        painter = painterResource(avatarResId),
+                                        contentDescription = stringResource(R.string.creator_avatar_desc),
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                            .testTag("creator_avatar_image")
+                                    )
+                                } else {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                                            .testTag("creator_avatar_placeholder")
+                                    ) {
+                                        Icon(
+                                            imageVector = VishIcons.Person,
+                                            contentDescription = stringResource(R.string.creator_avatar_desc),
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(44.dp)
+                                        )
+                                    }
+                                }
+                            }
+
                             Text(
                                 text = stringResource(R.string.creator_display_name),
                                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
@@ -549,7 +592,7 @@ fun CreatorProfileScreen(
                                 modifier = Modifier.testTag("creator_display_name")
                             )
                             Text(
-                                text = "Creator & Lead Developer • VISH PLAYER",
+                                text = "${stringResource(R.string.settings_created_by_author)} • ${stringResource(R.string.brand_title)}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -559,12 +602,19 @@ fun CreatorProfileScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MetadataChip(text = "Material 3 Expressive", accent = true)
+                                MetadataChip(text = "Media3 ExoPlayer")
+                            }
                         }
                     }
                 }
 
                 item(key = "creator_socials_header") {
-                    ExpressiveSectionHeader("Connect")
+                    ExpressiveSectionHeader(stringResource(R.string.settings_connect_title))
                 }
 
                 item(key = "creator_instagram") {
@@ -595,9 +645,12 @@ fun CreatorProfileScreen(
 
 @Composable
 fun BuyMeACoffeeScreen(
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    donationUrl: String = BUY_ME_A_COFFEE_URL
 ) {
     val context = LocalContext.current
+    val trimmedUrl = donationUrl.trim()
+    val hasValidDonationUrl = isValidSupportUrl(trimmedUrl)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -672,40 +725,68 @@ fun BuyMeACoffeeScreen(
                                 textAlign = TextAlign.Center
                             )
                             Spacer(Modifier.height(4.dp))
-                            Button(
-                                onClick = { openExternalUrl(context, BUY_ME_A_COFFEE_URL) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                shape = RoundedCornerShape(24.dp),
-                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("coffee_support_button")
-                            ) {
-                                Icon(
-                                    imageVector = VishIcons.Coffee,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
+                            if (hasValidDonationUrl) {
+                                Button(
+                                    onClick = { openExternalUrl(context, trimmedUrl) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    shape = RoundedCornerShape(24.dp),
+                                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("coffee_support_button")
+                                ) {
+                                    Icon(
+                                        imageVector = VishIcons.Coffee,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.coffee_cta),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Icon(
+                                        imageVector = VishIcons.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                                 Text(
-                                    text = stringResource(R.string.coffee_cta),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                                    text = trimmedUrl,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                                Spacer(Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = VishIcons.OpenInNew,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                            } else {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("coffee_unavailable_card")
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(16.dp)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.coffee_unavailable_title),
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.coffee_unavailable_body),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
                             }
-                            Text(
-                                text = BUY_ME_A_COFFEE_URL,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
                         }
                     }
                 }

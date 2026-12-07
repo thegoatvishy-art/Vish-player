@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Clean Material tonal outer geometric play silhouette -->
+    <path
+        android:fillColor="#1F642E"
+        android:pathData="M33,47.5 L33,72.5 C33,77.2 38.0,79.8 42.1,77.6 L75.8,58.6 C80.1,56.2 80.1,51.8 75.8,49.4 L42.1,30.4 C38.0,28.2 33,30.8 33,35.5 L33,41.0 L43.8,57.5 L53.0,43.2 L55.8,45.0 L43.8,63.6 Z" />
+
+    <!-- Flat Material mint geometric V ribbon accent -->
+    <path
+        android:fillColor="#7CD088"
+        android:pathData="M33,41.0 L43.8,57.5 L53.0,43.2 L55.8,45.0 L43.8,63.6 L33,47.5 Z" />
+</vector>

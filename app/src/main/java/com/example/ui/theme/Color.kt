@@ -2,13 +2,14 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Vish Player — Pure AMOLED Dark + Soft Sage Green Palette
+// Vish Player — Material 3 Tonal Dark & Pure AMOLED Black Tokens
 val AmoledBlack = Color(0xFF000000)
-val SurfaceLowest = Color(0xFF0A0C0A)
-val SurfaceLow = Color(0xFF121512)
-val SurfaceDark = Color(0xFF191C19)
-val SurfaceHigh = Color(0xFF222622)
-val SurfaceVariantDark = Color(0xFF292D2A)
+val SurfaceDarkBackground = Color(0xFF111411)
+val SurfaceLowest = Color(0xFF0C0F0C)
+val SurfaceLow = Color(0xFF171B17)
+val SurfaceDark = Color(0xFF1B1F1B)
+val SurfaceHigh = Color(0xFF232823)
+val SurfaceVariantDark = Color(0xFF2C322C)
 
 // Dedicated AMOLED Black hierarchy & contrast tokens (#000000 primary chrome, near-black elevated containers)
 val AmoledSurfaceContainer = Color(0xFF080808)

@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AccentPalettePreset
+import com.example.data.model.AppLauncherIcon
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.AudioDecoderMode
 import com.example.data.model.DockCustomizationConfig
@@ -19,12 +20,17 @@ import com.example.data.model.DockIndicatorAnimation
 import com.example.data.model.DockIndicatorStyle
 import com.example.data.model.DockPillStyle
 import com.example.data.model.DockSearchButtonStyle
+import com.example.data.model.DockSurfaceAppearance
+import com.example.data.model.DockVisualStyle
 import com.example.data.model.DoubleTapCenterAction
 import com.example.data.model.GestureSettingsConfig
+import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.LyricsBackgroundStyle
 import com.example.data.model.LyricsConfig
 import com.example.data.model.LyricsFontStyle
 import com.example.data.model.LyricsHighlightStyle
+import com.example.data.model.LyricsTranslationCatalog
+import com.example.data.model.LyricsTranslationMode
 import com.example.data.model.NetworkBufferProfile
 import com.example.data.model.PlayerShortcutDefaults
 import com.example.data.model.PlayerShortcutId
@@ -37,6 +43,9 @@ import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.SubtitleEdgeStyle
 import com.example.data.model.SubtitleSlot
+import com.example.data.model.VideoPlayerButtonConfig
+import com.example.data.model.VideoPlayerControlButtonId
+import com.example.data.model.VideoPlayerControlButtonsConfig
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.ThemeMode
 import com.example.data.model.VideoDecoderMode
@@ -44,8 +53,11 @@ import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomMode
 import com.example.data.model.ZoomState
 import com.example.update.UpdatePreferences
+import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 
 private val Context.vishDataStore: DataStore<Preferences> by preferencesDataStore(name = "vish_player_prefs")
 
@@ -60,16 +72,19 @@ data class PlayerPreferences(
     val defaultAudioDecoder: AudioDecoderMode = AudioDecoderMode.SW,
     val primarySubtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig.DefaultPrimary,
     val secondarySubtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig.DefaultSecondary,
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val dynamicColor: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val globalAppearanceMode: GlobalAppearanceMode = GlobalAppearanceMode.MATERIAL_3,
+    val launcherIcon: AppLauncherIcon = AppLauncherIcon.MINIMAL_MATERIAL,
+    val dynamicColor: Boolean = false,
     val reducedMotion: Boolean = false,
-    val accentPreset: AccentPalettePreset = AccentPalettePreset.EXPRESSIVE_SAGE,
+    val accentPreset: AccentPalettePreset = AccentPalettePreset.VIOLET_PULSE,
     val dynamicArtworkBackground: Boolean = true,
     val musicArtworkAnimation: Boolean = true,
     val defaultOrientationMode: ScreenOrientationMode = ScreenOrientationMode.AUTO,
     val defaultAspectRatio: AspectRatioMode = AspectRatioMode.FIT,
     val defaultBackgroundPlayVideo: Boolean = false,
     val defaultBackgroundPlayMusic: Boolean = true,
+    val musicPlaybackSpeed: Float = 1.0f,
     val pipEnabled: Boolean = true,
     val rememberCustomZoom: Boolean = true,
     val savedZoomState: ZoomState = ZoomState(),
@@ -81,12 +96,51 @@ data class PlayerPreferences(
     val playerShortcuts: List<PlayerShortcutId> = PlayerShortcutDefaults.DEFAULT_ORDER,
     val gestureConfig: GestureSettingsConfig = GestureSettingsConfig(),
     val dockConfig: DockCustomizationConfig = DockCustomizationConfig(),
+    val mainDockAppearance: DockSurfaceAppearance = DockSurfaceAppearance.DefaultMainDock,
+    val musicControlPillAppearance: DockSurfaceAppearance = DockSurfaceAppearance.DefaultMusicControlPill,
+    val miniPlayerPillAppearance: DockSurfaceAppearance = DockSurfaceAppearance.DefaultMiniPlayerPill,
+    val playerControlsAppearance: DockSurfaceAppearance = DockSurfaceAppearance.DefaultPlayerControls,
+    val removePlayerControlsBackgroundPill: Boolean = true,
+    val playerControlButtonsConfig: VideoPlayerControlButtonsConfig = VideoPlayerControlButtonsConfig(),
     val popupPlayerConfig: PopupPlayerConfig = PopupPlayerConfig(),
     val lyricsConfig: LyricsConfig = LyricsConfig(),
     val updatePreferences: UpdatePreferences = UpdatePreferences()
-)
+) {
+    val isGlobalGlass: Boolean
+        get() = globalAppearanceMode == GlobalAppearanceMode.GLASS
 
-class PreferencesRepository(private val context: Context) {
+    /**
+     * Resolves the runtime visual style for a dock/pill surface:
+     * - If the surface follows Global Appearance (`followsGlobalAppearance == true`),
+     *   its visual style automatically synchronizes with [globalAppearanceMode].
+     * - If the user explicitly overrode the surface style (`followsGlobalAppearance == false`),
+     *   the per-component style override is preserved independently of [globalAppearanceMode].
+     * Independent opacity, length, corner radius, and blur preferences are always preserved.
+     */
+    fun resolveSurfaceAppearance(saved: DockSurfaceAppearance): DockSurfaceAppearance =
+        saved.resolveWith(globalAppearanceMode)
+
+    val effectiveMainDockAppearance: DockSurfaceAppearance
+        get() = resolveSurfaceAppearance(mainDockAppearance)
+
+    val effectiveMusicControlPillAppearance: DockSurfaceAppearance
+        get() = resolveSurfaceAppearance(musicControlPillAppearance)
+
+    val effectiveMiniPlayerPillAppearance: DockSurfaceAppearance
+        get() = resolveSurfaceAppearance(miniPlayerPillAppearance)
+
+    val effectivePlayerControlsAppearance: DockSurfaceAppearance
+        get() = resolveSurfaceAppearance(playerControlsAppearance)
+}
+
+class PreferencesRepository(context: Context) {
+
+    private val context: Context = context.applicationContext ?: context
+
+    @Volatile
+    private var cachedLatestPrefs: PlayerPreferences? = null
+
+    fun currentCachedPreferences(): PlayerPreferences? = cachedLatestPrefs
 
     private object Keys {
         val SORT_OPTION = stringPreferencesKey("sort_option")
@@ -116,6 +170,8 @@ class PreferencesRepository(private val context: Context) {
 
         // Appearance & Motion
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val GLOBAL_APPEARANCE_MODE = stringPreferencesKey("global_appearance_mode")
+        val APP_LAUNCHER_ICON = stringPreferencesKey("app_launcher_icon")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
         val ACCENT_PRESET = stringPreferencesKey("accent_preset")
@@ -127,6 +183,7 @@ class PreferencesRepository(private val context: Context) {
         val DEFAULT_ASPECT_RATIO = stringPreferencesKey("default_aspect_ratio")
         val DEFAULT_BG_PLAY_VIDEO = booleanPreferencesKey("default_bg_play_video")
         val DEFAULT_BG_PLAY_MUSIC = booleanPreferencesKey("default_bg_play_music")
+        val MUSIC_PLAYBACK_SPEED = floatPreferencesKey("music_playback_speed")
         val PIP_ENABLED = booleanPreferencesKey("pip_enabled")
         val REMEMBER_CUSTOM_ZOOM = booleanPreferencesKey("remember_custom_zoom")
         val SAVED_ZOOM_MODE = stringPreferencesKey("saved_zoom_mode")
@@ -139,6 +196,8 @@ class PreferencesRepository(private val context: Context) {
         val ALLOW_NON_IDR_KEYFRAMES = booleanPreferencesKey("allow_non_idr_keyframes")
         val HANDLE_AUDIO_FOCUS = booleanPreferencesKey("handle_audio_focus")
         val PLAYER_SHORTCUTS = stringPreferencesKey("player_shortcuts")
+        val PLAYER_CONTROL_BUTTONS_CONFIG = stringPreferencesKey("player_control_buttons_config")
+        val PLAYER_CTRL_REMOVE_BG_PILL = booleanPreferencesKey("player_controls_remove_background_pill")
 
         // Gestures
         val GESTURE_DOUBLE_TAP = booleanPreferencesKey("gesture_double_tap")
@@ -159,6 +218,39 @@ class PreferencesRepository(private val context: Context) {
         val DOCK_SEARCH_STYLE = stringPreferencesKey("dock_search_style")
         val DOCK_ICON_SCALE = floatPreferencesKey("dock_icon_scale")
         val DOCK_ORDER = stringPreferencesKey("dock_order")
+
+        // Independent Dock Surface Appearances (Main Bottom Dock, Music Control Pill, Mini Player Pill)
+        val MAIN_DOCK_STYLE = stringPreferencesKey("main_dock_visual_style")
+        val MAIN_DOCK_OPACITY = floatPreferencesKey("main_dock_opacity")
+        // First-install defaults & migration safety markers
+        val FIRST_INSTALL_DEFAULTS_VERSION = intPreferencesKey("first_install_defaults_version")
+        val IS_LEGACY_MIGRATED_USER = booleanPreferencesKey("is_legacy_migrated_user")
+
+        val MAIN_DOCK_FOLLOW_GLOBAL = booleanPreferencesKey("main_dock_follow_global_appearance")
+        val MAIN_DOCK_LENGTH = floatPreferencesKey("main_dock_length_fraction")
+        val MAIN_DOCK_CORNER_DP = intPreferencesKey("main_dock_corner_radius_dp")
+        val MAIN_DOCK_GLASS_BLUR_DP = floatPreferencesKey("main_dock_glass_blur_dp")
+
+        val MUSIC_CTRL_STYLE = stringPreferencesKey("music_control_pill_visual_style")
+        val MUSIC_CTRL_FOLLOW_GLOBAL = booleanPreferencesKey("music_control_pill_follow_global_appearance")
+        val MUSIC_CTRL_OPACITY = floatPreferencesKey("music_control_pill_opacity")
+        val MUSIC_CTRL_LENGTH = floatPreferencesKey("music_control_pill_length_fraction")
+        val MUSIC_CTRL_CORNER_DP = intPreferencesKey("music_control_pill_corner_radius_dp")
+        val MUSIC_CTRL_GLASS_BLUR_DP = floatPreferencesKey("music_control_pill_glass_blur_dp")
+
+        val MINI_PILL_STYLE = stringPreferencesKey("mini_player_pill_visual_style")
+        val MINI_PILL_FOLLOW_GLOBAL = booleanPreferencesKey("mini_player_pill_follow_global_appearance")
+        val MINI_PILL_OPACITY = floatPreferencesKey("mini_player_pill_opacity")
+        val MINI_PILL_LENGTH = floatPreferencesKey("mini_player_pill_length_fraction")
+        val MINI_PILL_CORNER_DP = intPreferencesKey("mini_player_pill_corner_radius_dp")
+        val MINI_PILL_GLASS_BLUR_DP = floatPreferencesKey("mini_player_pill_glass_blur_dp")
+
+        val PLAYER_CTRL_STYLE = stringPreferencesKey("player_controls_visual_style")
+        val PLAYER_CTRL_FOLLOW_GLOBAL = booleanPreferencesKey("player_controls_follow_global_appearance")
+        val PLAYER_CTRL_OPACITY = floatPreferencesKey("player_controls_opacity")
+        val PLAYER_CTRL_LENGTH = floatPreferencesKey("player_controls_length_fraction")
+        val PLAYER_CTRL_CORNER_DP = intPreferencesKey("player_controls_corner_radius_dp")
+        val PLAYER_CTRL_GLASS_BLUR_DP = floatPreferencesKey("player_controls_glass_blur_dp")
 
         // Popup Mini Player Customization
         val POPUP_SHOW = booleanPreferencesKey("popup_show")
@@ -199,6 +291,8 @@ class PreferencesRepository(private val context: Context) {
         val LYRICS_SYNC_OFFSET_MS = longPreferencesKey("lyrics_sync_offset_ms")
         val LYRICS_PREFER_WORD_SYNCED = booleanPreferencesKey("lyrics_prefer_word_synced")
         val LYRICS_AUTO_FALLBACK_LINE = booleanPreferencesKey("lyrics_auto_fallback_line")
+        val LYRICS_TRANSLATION_MODE = stringPreferencesKey("lyrics_translation_mode")
+        val LYRICS_TRANSLATION_LANG = stringPreferencesKey("lyrics_translation_language_code")
 
         // In-App Updates
         val UPDATE_AUTO_CHECK = booleanPreferencesKey("update_auto_check")
@@ -232,6 +326,58 @@ class PreferencesRepository(private val context: Context) {
         }
 
         val parsedDockOrder = DockDestination.DEFAULT_ORDER
+
+        val isLegacyFallback = prefs[Keys.IS_LEGACY_MIGRATED_USER] == true ||
+            (prefs.asMap().isNotEmpty() && prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] == null)
+        val isPhase1Fallback = !isLegacyFallback &&
+            prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] == 1
+
+        val fallbackThemeMode = if (isLegacyFallback) ThemeMode.SYSTEM else ThemeMode.DARK
+        val fallbackGlobalAppearance = when {
+            isLegacyFallback -> GlobalAppearanceMode.MATERIAL_3
+            isPhase1Fallback -> GlobalAppearanceMode.GLASS
+            else -> GlobalAppearanceMode.MATERIAL_3
+        }
+        val fallbackLauncherIcon = when {
+            isLegacyFallback -> AppLauncherIcon.ORIGINAL_PREMIUM
+            isPhase1Fallback -> AppLauncherIcon.GLASS_PREMIUM_2
+            else -> AppLauncherIcon.MINIMAL_MATERIAL
+        }
+        val fallbackDynamicColor = isLegacyFallback || isPhase1Fallback
+        val fallbackAccentPreset = if (isLegacyFallback || isPhase1Fallback) {
+            AccentPalettePreset.EXPRESSIVE_SAGE
+        } else {
+            AccentPalettePreset.VIOLET_PULSE
+        }
+        val fallbackPillStyle = if (isLegacyFallback || isPhase1Fallback) {
+            DockPillStyle.FLOATING_PILL
+        } else {
+            defDock.pillStyle
+        }
+        val fallbackDockSpacingDp = if (isLegacyFallback || isPhase1Fallback) 12 else defDock.dockSpacingDp
+        val fallbackIconScale = if (isLegacyFallback || isPhase1Fallback) 1.0f else defDock.iconScale
+        val fallbackRemovePlayerBgPill = !(isLegacyFallback || isPhase1Fallback)
+
+        val fallbackMainDock = when {
+            isLegacyFallback -> DockSurfaceAppearance.LegacyMainDock
+            isPhase1Fallback -> DockSurfaceAppearance.Phase1MainDock
+            else -> DockSurfaceAppearance.DefaultMainDock
+        }
+        val fallbackMusicCtrl = when {
+            isLegacyFallback -> DockSurfaceAppearance.LegacyMusicControlPill
+            isPhase1Fallback -> DockSurfaceAppearance.Phase1MusicControlPill
+            else -> DockSurfaceAppearance.DefaultMusicControlPill
+        }
+        val fallbackMiniPill = when {
+            isLegacyFallback -> DockSurfaceAppearance.LegacyMiniPlayerPill
+            isPhase1Fallback -> DockSurfaceAppearance.Phase1MiniPlayerPill
+            else -> DockSurfaceAppearance.DefaultMiniPlayerPill
+        }
+        val fallbackPlayerCtrl = when {
+            isLegacyFallback -> DockSurfaceAppearance.LegacyPlayerControls
+            isPhase1Fallback -> DockSurfaceAppearance.Phase1PlayerControls
+            else -> DockSurfaceAppearance.DefaultPlayerControls
+        }
 
         PlayerPreferences(
             sortOption = prefs[Keys.SORT_OPTION]?.let { n -> SortOption.entries.find { it.name == n } } ?: SortOption.DATE,
@@ -268,12 +414,18 @@ class PreferencesRepository(private val context: Context) {
                 } ?: def2.edgeStyle,
                 verticalPositionFraction = (prefs[Keys.SUB2_POS_Y] ?: def2.verticalPositionFraction).coerceIn(0.06f, 0.94f)
             ),
-            themeMode = prefs[Keys.THEME_MODE]?.let { n -> ThemeMode.entries.find { it.name == n } } ?: ThemeMode.SYSTEM,
-            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
+            themeMode = prefs[Keys.THEME_MODE]?.let { n -> ThemeMode.entries.find { it.name == n } } ?: fallbackThemeMode,
+            globalAppearanceMode = prefs[Keys.GLOBAL_APPEARANCE_MODE]?.let { n ->
+                GlobalAppearanceMode.entries.find { it.name == n }
+            } ?: fallbackGlobalAppearance,
+            launcherIcon = prefs[Keys.APP_LAUNCHER_ICON]?.let { n ->
+                AppLauncherIcon.entries.find { it.name == n }
+            } ?: fallbackLauncherIcon,
+            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: fallbackDynamicColor,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
             accentPreset = prefs[Keys.ACCENT_PRESET]?.let { n ->
                 AccentPalettePreset.entries.find { it.name == n }
-            } ?: AccentPalettePreset.EXPRESSIVE_SAGE,
+            } ?: fallbackAccentPreset,
             dynamicArtworkBackground = prefs[Keys.DYNAMIC_ARTWORK_BG] ?: true,
             musicArtworkAnimation = prefs[Keys.MUSIC_ARTWORK_ANIM] ?: true,
             defaultOrientationMode = prefs[Keys.DEFAULT_ORIENTATION]?.let { n ->
@@ -284,6 +436,7 @@ class PreferencesRepository(private val context: Context) {
             } ?: AspectRatioMode.FIT,
             defaultBackgroundPlayVideo = prefs[Keys.DEFAULT_BG_PLAY_VIDEO] ?: false,
             defaultBackgroundPlayMusic = prefs[Keys.DEFAULT_BG_PLAY_MUSIC] ?: true,
+            musicPlaybackSpeed = (prefs[Keys.MUSIC_PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 4.0f),
             pipEnabled = prefs[Keys.PIP_ENABLED] ?: true,
             rememberCustomZoom = prefs[Keys.REMEMBER_CUSTOM_ZOOM] ?: true,
             savedZoomState = ZoomState(
@@ -312,13 +465,57 @@ class PreferencesRepository(private val context: Context) {
                 isVisible = prefs[Keys.DOCK_VISIBLE] ?: defDock.isVisible,
                 showLabels = prefs[Keys.DOCK_SHOW_LABELS] ?: defDock.showLabels,
                 showSearchButton = prefs[Keys.DOCK_SHOW_SEARCH] ?: defDock.showSearchButton,
-                pillStyle = prefs[Keys.DOCK_PILL_STYLE]?.let { n -> DockPillStyle.entries.find { it.name == n } } ?: defDock.pillStyle,
+                pillStyle = prefs[Keys.DOCK_PILL_STYLE]?.let { n -> DockPillStyle.entries.find { it.name == n } } ?: fallbackPillStyle,
                 indicatorStyle = prefs[Keys.DOCK_INDICATOR_STYLE]?.let { n -> DockIndicatorStyle.entries.find { it.name == n } } ?: defDock.indicatorStyle,
                 indicatorAnimation = prefs[Keys.DOCK_INDICATOR_ANIM]?.let { n -> DockIndicatorAnimation.entries.find { it.name == n } } ?: defDock.indicatorAnimation,
-                dockSpacingDp = (prefs[Keys.DOCK_SPACING_DP] ?: defDock.dockSpacingDp).coerceIn(6, 24),
+                dockSpacingDp = (prefs[Keys.DOCK_SPACING_DP] ?: fallbackDockSpacingDp).coerceIn(6, 24),
                 searchButtonStyle = prefs[Keys.DOCK_SEARCH_STYLE]?.let { n -> DockSearchButtonStyle.entries.find { it.name == n } } ?: defDock.searchButtonStyle,
-                iconScale = (prefs[Keys.DOCK_ICON_SCALE] ?: defDock.iconScale).coerceIn(0.85f, 1.25f),
+                iconScale = (prefs[Keys.DOCK_ICON_SCALE] ?: fallbackIconScale).coerceIn(0.85f, 1.25f),
                 dockOrder = parsedDockOrder
+            ),
+            mainDockAppearance = readDockAppearance(
+                prefs = prefs,
+                styleKey = Keys.MAIN_DOCK_STYLE,
+                followGlobalKey = Keys.MAIN_DOCK_FOLLOW_GLOBAL,
+                opacityKey = Keys.MAIN_DOCK_OPACITY,
+                lengthKey = Keys.MAIN_DOCK_LENGTH,
+                cornerKey = Keys.MAIN_DOCK_CORNER_DP,
+                blurKey = Keys.MAIN_DOCK_GLASS_BLUR_DP,
+                defaults = fallbackMainDock
+            ),
+            musicControlPillAppearance = readDockAppearance(
+                prefs = prefs,
+                styleKey = Keys.MUSIC_CTRL_STYLE,
+                followGlobalKey = Keys.MUSIC_CTRL_FOLLOW_GLOBAL,
+                opacityKey = Keys.MUSIC_CTRL_OPACITY,
+                lengthKey = Keys.MUSIC_CTRL_LENGTH,
+                cornerKey = Keys.MUSIC_CTRL_CORNER_DP,
+                blurKey = Keys.MUSIC_CTRL_GLASS_BLUR_DP,
+                defaults = fallbackMusicCtrl
+            ),
+            miniPlayerPillAppearance = readDockAppearance(
+                prefs = prefs,
+                styleKey = Keys.MINI_PILL_STYLE,
+                followGlobalKey = Keys.MINI_PILL_FOLLOW_GLOBAL,
+                opacityKey = Keys.MINI_PILL_OPACITY,
+                lengthKey = Keys.MINI_PILL_LENGTH,
+                cornerKey = Keys.MINI_PILL_CORNER_DP,
+                blurKey = Keys.MINI_PILL_GLASS_BLUR_DP,
+                defaults = fallbackMiniPill
+            ),
+            playerControlsAppearance = readDockAppearance(
+                prefs = prefs,
+                styleKey = Keys.PLAYER_CTRL_STYLE,
+                followGlobalKey = Keys.PLAYER_CTRL_FOLLOW_GLOBAL,
+                opacityKey = Keys.PLAYER_CTRL_OPACITY,
+                lengthKey = Keys.PLAYER_CTRL_LENGTH,
+                cornerKey = Keys.PLAYER_CTRL_CORNER_DP,
+                blurKey = Keys.PLAYER_CTRL_GLASS_BLUR_DP,
+                defaults = fallbackPlayerCtrl
+            ),
+            removePlayerControlsBackgroundPill = prefs[Keys.PLAYER_CTRL_REMOVE_BG_PILL] ?: fallbackRemovePlayerBgPill,
+            playerControlButtonsConfig = VideoPlayerControlButtonsConfig.deserialize(
+                prefs[Keys.PLAYER_CONTROL_BUTTONS_CONFIG]
             ),
             popupPlayerConfig = PopupPlayerConfig(
                 showPopupPlayer = prefs[Keys.POPUP_SHOW] ?: defPopup.showPopupPlayer,
@@ -360,7 +557,13 @@ class PreferencesRepository(private val context: Context) {
                 } ?: defLyrics.selectedSource,
                 syncOffsetMs = (prefs[Keys.LYRICS_SYNC_OFFSET_MS] ?: defLyrics.syncOffsetMs).coerceIn(-10_000L, 10_000L),
                 preferWordSynced = prefs[Keys.LYRICS_PREFER_WORD_SYNCED] ?: defLyrics.preferWordSynced,
-                autoFallbackLineSynced = prefs[Keys.LYRICS_AUTO_FALLBACK_LINE] ?: defLyrics.autoFallbackLineSynced
+                autoFallbackLineSynced = prefs[Keys.LYRICS_AUTO_FALLBACK_LINE] ?: defLyrics.autoFallbackLineSynced,
+                translationMode = prefs[Keys.LYRICS_TRANSLATION_MODE]?.let { n ->
+                    LyricsTranslationMode.entries.find { it.name == n }
+                } ?: defLyrics.translationMode,
+                translationLanguageCode = prefs[Keys.LYRICS_TRANSLATION_LANG]?.let { raw ->
+                    LyricsTranslationCatalog.normalizeCode(raw).takeIf { it.isNotBlank() }
+                } ?: defLyrics.translationLanguageCode
             ),
             updatePreferences = UpdatePreferences(
                 autoCheckEnabled = prefs[Keys.UPDATE_AUTO_CHECK] ?: true,
@@ -374,7 +577,7 @@ class PreferencesRepository(private val context: Context) {
                 pendingDownloadedVersion = prefs[Keys.UPDATE_PENDING_APK_VERSION].orEmpty()
             )
         )
-    }
+    }.onEach { cachedLatestPrefs = it }
 
     suspend fun setSort(option: SortOption, order: SortOrder) {
         context.vishDataStore.edit {
@@ -431,6 +634,14 @@ class PreferencesRepository(private val context: Context) {
         context.vishDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
+    suspend fun setGlobalAppearanceMode(mode: GlobalAppearanceMode) {
+        context.vishDataStore.edit { it[Keys.GLOBAL_APPEARANCE_MODE] = mode.name }
+    }
+
+    suspend fun setLauncherIcon(icon: AppLauncherIcon) {
+        context.vishDataStore.edit { it[Keys.APP_LAUNCHER_ICON] = icon.name }
+    }
+
     suspend fun setDynamicColor(enabled: Boolean) {
         context.vishDataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
     }
@@ -465,6 +676,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setDefaultBackgroundPlayMusic(enabled: Boolean) {
         context.vishDataStore.edit { it[Keys.DEFAULT_BG_PLAY_MUSIC] = enabled }
+    }
+
+    suspend fun setMusicPlaybackSpeed(speed: Float) {
+        context.vishDataStore.edit { it[Keys.MUSIC_PLAYBACK_SPEED] = speed.coerceIn(0.5f, 4.0f) }
     }
 
     suspend fun setPipEnabled(enabled: Boolean) {
@@ -544,6 +759,388 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Atomically seeds Pre-Phase-2 first-install defaults ONLY when DataStore has zero saved keys.
+     * Existing installations (v0 legacy or v1 Phase 1-1.6) that already contain saved keys or a
+     * prior defaults version are preserved untouched without overwriting any user preferences, and
+     * missing keys continue resolving using their respective era fallbacks.
+     */
+    suspend fun ensureFirstInstallDefaultsInitialized(): PlayerPreferences {
+        val current = context.vishDataStore.data.first()
+        if (current[Keys.FIRST_INSTALL_DEFAULTS_VERSION] != null) {
+            return preferencesFlow.first()
+        }
+        context.vishDataStore.edit { prefs ->
+            if (prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] != null) return@edit
+            if (prefs.asMap().isEmpty()) {
+                val defDock = DockCustomizationConfig()
+                prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] = CURRENT_FIRST_INSTALL_DEFAULTS_VERSION
+                prefs[Keys.IS_LEGACY_MIGRATED_USER] = false
+                prefs[Keys.GLOBAL_APPEARANCE_MODE] = GlobalAppearanceMode.MATERIAL_3.name
+                prefs[Keys.THEME_MODE] = ThemeMode.DARK.name
+                prefs[Keys.ACCENT_PRESET] = AccentPalettePreset.VIOLET_PULSE.name
+                prefs[Keys.DYNAMIC_COLOR] = false
+                prefs[Keys.APP_LAUNCHER_ICON] = AppLauncherIcon.MINIMAL_MATERIAL.name
+                prefs[Keys.DOCK_PILL_STYLE] = defDock.pillStyle.name
+                prefs[Keys.DOCK_ICON_SCALE] = defDock.iconScale
+                prefs[Keys.DOCK_SPACING_DP] = defDock.dockSpacingDp
+                prefs[Keys.PLAYER_CTRL_REMOVE_BG_PILL] = true
+                writeDockAppearance(
+                    prefs = prefs,
+                    styleKey = Keys.MAIN_DOCK_STYLE,
+                    followGlobalKey = Keys.MAIN_DOCK_FOLLOW_GLOBAL,
+                    opacityKey = Keys.MAIN_DOCK_OPACITY,
+                    lengthKey = Keys.MAIN_DOCK_LENGTH,
+                    cornerKey = Keys.MAIN_DOCK_CORNER_DP,
+                    blurKey = Keys.MAIN_DOCK_GLASS_BLUR_DP,
+                    appearance = DockSurfaceAppearance.DefaultMainDock
+                )
+                writeDockAppearance(
+                    prefs = prefs,
+                    styleKey = Keys.MUSIC_CTRL_STYLE,
+                    followGlobalKey = Keys.MUSIC_CTRL_FOLLOW_GLOBAL,
+                    opacityKey = Keys.MUSIC_CTRL_OPACITY,
+                    lengthKey = Keys.MUSIC_CTRL_LENGTH,
+                    cornerKey = Keys.MUSIC_CTRL_CORNER_DP,
+                    blurKey = Keys.MUSIC_CTRL_GLASS_BLUR_DP,
+                    appearance = DockSurfaceAppearance.DefaultMusicControlPill
+                )
+                writeDockAppearance(
+                    prefs = prefs,
+                    styleKey = Keys.MINI_PILL_STYLE,
+                    followGlobalKey = Keys.MINI_PILL_FOLLOW_GLOBAL,
+                    opacityKey = Keys.MINI_PILL_OPACITY,
+                    lengthKey = Keys.MINI_PILL_LENGTH,
+                    cornerKey = Keys.MINI_PILL_CORNER_DP,
+                    blurKey = Keys.MINI_PILL_GLASS_BLUR_DP,
+                    appearance = DockSurfaceAppearance.DefaultMiniPlayerPill
+                )
+                writeDockAppearance(
+                    prefs = prefs,
+                    styleKey = Keys.PLAYER_CTRL_STYLE,
+                    followGlobalKey = Keys.PLAYER_CTRL_FOLLOW_GLOBAL,
+                    opacityKey = Keys.PLAYER_CTRL_OPACITY,
+                    lengthKey = Keys.PLAYER_CTRL_LENGTH,
+                    cornerKey = Keys.PLAYER_CTRL_CORNER_DP,
+                    blurKey = Keys.PLAYER_CTRL_GLASS_BLUR_DP,
+                    appearance = DockSurfaceAppearance.DefaultPlayerControls
+                )
+            } else {
+                prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] = CURRENT_FIRST_INSTALL_DEFAULTS_VERSION
+                prefs[Keys.IS_LEGACY_MIGRATED_USER] = true
+            }
+        }
+        return preferencesFlow.first()
+    }
+
+    /**
+     * Loads initial preferences synchronously on startup (with first-install seeding/migration)
+     * so frame 1 renders with the exact persisted theme and appearance mode (zero flicker).
+     */
+    fun initializeAndReadBlocking(): PlayerPreferences {
+        cachedLatestPrefs?.let { return it }
+        return kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { ensureFirstInstallDefaultsInitialized() }
+                .getOrElse { PlayerPreferences() }
+                .also { cachedLatestPrefs = it }
+        }
+    }
+
+    internal suspend fun clearAllPreferencesForTest() {
+        cachedLatestPrefs = null
+        context.vishDataStore.edit { it.clear() }
+    }
+
+    internal suspend fun seedPhase1InstallForTest(
+        savedThemeMode: ThemeMode? = ThemeMode.LIGHT,
+        savedMainDockOpacity: Float? = 0.8f
+    ) {
+        context.vishDataStore.edit { prefs ->
+            prefs.clear()
+            prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] = 1
+            prefs[Keys.IS_LEGACY_MIGRATED_USER] = false
+            if (savedThemeMode != null) {
+                prefs[Keys.THEME_MODE] = savedThemeMode.name
+            }
+            if (savedMainDockOpacity != null) {
+                prefs[Keys.MAIN_DOCK_OPACITY] = savedMainDockOpacity
+            }
+        }
+    }
+
+    internal suspend fun removeMainDockBlurKeyForTest() {
+        context.vishDataStore.edit { prefs ->
+            prefs.remove(Keys.MAIN_DOCK_GLASS_BLUR_DP)
+        }
+    }
+
+    suspend fun updateMainDockAppearance(appearance: DockSurfaceAppearance) {
+        val norm = appearance.normalized()
+        context.vishDataStore.edit {
+            writeDockAppearance(
+                prefs = it,
+                styleKey = Keys.MAIN_DOCK_STYLE,
+                followGlobalKey = Keys.MAIN_DOCK_FOLLOW_GLOBAL,
+                opacityKey = Keys.MAIN_DOCK_OPACITY,
+                lengthKey = Keys.MAIN_DOCK_LENGTH,
+                cornerKey = Keys.MAIN_DOCK_CORNER_DP,
+                blurKey = Keys.MAIN_DOCK_GLASS_BLUR_DP,
+                appearance = norm
+            )
+        }
+    }
+
+    suspend fun updateMusicControlPillAppearance(appearance: DockSurfaceAppearance) {
+        val norm = appearance.normalized()
+        context.vishDataStore.edit {
+            writeDockAppearance(
+                prefs = it,
+                styleKey = Keys.MUSIC_CTRL_STYLE,
+                followGlobalKey = Keys.MUSIC_CTRL_FOLLOW_GLOBAL,
+                opacityKey = Keys.MUSIC_CTRL_OPACITY,
+                lengthKey = Keys.MUSIC_CTRL_LENGTH,
+                cornerKey = Keys.MUSIC_CTRL_CORNER_DP,
+                blurKey = Keys.MUSIC_CTRL_GLASS_BLUR_DP,
+                appearance = norm
+            )
+        }
+    }
+
+    suspend fun updateMiniPlayerPillAppearance(appearance: DockSurfaceAppearance) {
+        val norm = appearance.normalized()
+        context.vishDataStore.edit {
+            writeDockAppearance(
+                prefs = it,
+                styleKey = Keys.MINI_PILL_STYLE,
+                followGlobalKey = Keys.MINI_PILL_FOLLOW_GLOBAL,
+                opacityKey = Keys.MINI_PILL_OPACITY,
+                lengthKey = Keys.MINI_PILL_LENGTH,
+                cornerKey = Keys.MINI_PILL_CORNER_DP,
+                blurKey = Keys.MINI_PILL_GLASS_BLUR_DP,
+                appearance = norm
+            )
+        }
+    }
+
+    suspend fun updatePlayerControlsAppearance(appearance: DockSurfaceAppearance) {
+        val norm = appearance.normalized()
+        context.vishDataStore.edit {
+            writeDockAppearance(
+                prefs = it,
+                styleKey = Keys.PLAYER_CTRL_STYLE,
+                followGlobalKey = Keys.PLAYER_CTRL_FOLLOW_GLOBAL,
+                opacityKey = Keys.PLAYER_CTRL_OPACITY,
+                lengthKey = Keys.PLAYER_CTRL_LENGTH,
+                cornerKey = Keys.PLAYER_CTRL_CORNER_DP,
+                blurKey = Keys.PLAYER_CTRL_GLASS_BLUR_DP,
+                appearance = norm
+            )
+        }
+    }
+
+    suspend fun resetMainDockSettings() {
+        val defDock = DockCustomizationConfig()
+        context.vishDataStore.edit {
+            it[Keys.DOCK_VISIBLE] = defDock.isVisible
+            it[Keys.DOCK_SHOW_LABELS] = defDock.showLabels
+            it[Keys.DOCK_SHOW_SEARCH] = defDock.showSearchButton
+            it[Keys.DOCK_PILL_STYLE] = defDock.pillStyle.name
+            it[Keys.DOCK_INDICATOR_STYLE] = defDock.indicatorStyle.name
+            it[Keys.DOCK_INDICATOR_ANIM] = defDock.indicatorAnimation.name
+            it[Keys.DOCK_SPACING_DP] = defDock.dockSpacingDp
+            it[Keys.DOCK_SEARCH_STYLE] = defDock.searchButtonStyle.name
+            it[Keys.DOCK_ICON_SCALE] = defDock.iconScale
+            it[Keys.DOCK_ORDER] = DockDestination.DEFAULT_ORDER.joinToString(",") { d -> d.name }
+            writeDockAppearance(
+                prefs = it,
+                styleKey = Keys.MAIN_DOCK_STYLE,
+                followGlobalKey = Keys.MAIN_DOCK_FOLLOW_GLOBAL,
+                opacityKey = Keys.MAIN_DOCK_OPACITY,
+                lengthKey = Keys.MAIN_DOCK_LENGTH,
+                cornerKey = Keys.MAIN_DOCK_CORNER_DP,
+                blurKey = Keys.MAIN_DOCK_GLASS_BLUR_DP,
+                appearance = DockSurfaceAppearance.DefaultMainDock
+            )
+        }
+    }
+
+    suspend fun resetMusicControlPillAppearance() {
+        updateMusicControlPillAppearance(DockSurfaceAppearance.DefaultMusicControlPill)
+    }
+
+    suspend fun resetMiniPlayerPillAppearance() {
+        updateMiniPlayerPillAppearance(DockSurfaceAppearance.DefaultMiniPlayerPill)
+    }
+
+    suspend fun resetPlayerControlsAppearance() {
+        updatePlayerControlsAppearance(DockSurfaceAppearance.DefaultPlayerControls)
+    }
+
+    suspend fun setRemovePlayerControlsBackgroundPill(remove: Boolean) {
+        context.vishDataStore.edit {
+            it[Keys.PLAYER_CTRL_REMOVE_BG_PILL] = remove
+        }
+    }
+
+    suspend fun updatePlayerControlButtonsConfig(config: VideoPlayerControlButtonsConfig) {
+        context.vishDataStore.edit {
+            it[Keys.PLAYER_CONTROL_BUTTONS_CONFIG] = config.serialize()
+        }
+    }
+
+    suspend fun updatePlayerControlButtonConfig(
+        id: VideoPlayerControlButtonId,
+        config: VideoPlayerButtonConfig
+    ) {
+        context.vishDataStore.edit { prefs ->
+            val current = VideoPlayerControlButtonsConfig.deserialize(prefs[Keys.PLAYER_CONTROL_BUTTONS_CONFIG])
+            prefs[Keys.PLAYER_CONTROL_BUTTONS_CONFIG] = current.withUpdated(id, config).serialize()
+        }
+    }
+
+    suspend fun resetPlayerControlButtonConfig(id: VideoPlayerControlButtonId) {
+        context.vishDataStore.edit { prefs ->
+            val current = VideoPlayerControlButtonsConfig.deserialize(prefs[Keys.PLAYER_CONTROL_BUTTONS_CONFIG])
+            prefs[Keys.PLAYER_CONTROL_BUTTONS_CONFIG] = current.withReset(id).serialize()
+        }
+    }
+
+    suspend fun resetAllPlayerControlButtonsConfig() {
+        context.vishDataStore.edit {
+            it.remove(Keys.PLAYER_CONTROL_BUTTONS_CONFIG)
+        }
+    }
+
+    suspend fun resetAllDockSettings() {
+        val defDock = DockCustomizationConfig()
+        context.vishDataStore.edit {
+            it[Keys.DOCK_VISIBLE] = defDock.isVisible
+            it[Keys.DOCK_SHOW_LABELS] = defDock.showLabels
+            it[Keys.DOCK_SHOW_SEARCH] = defDock.showSearchButton
+            it[Keys.DOCK_PILL_STYLE] = defDock.pillStyle.name
+            it[Keys.DOCK_INDICATOR_STYLE] = defDock.indicatorStyle.name
+            it[Keys.DOCK_INDICATOR_ANIM] = defDock.indicatorAnimation.name
+            it[Keys.DOCK_SPACING_DP] = defDock.dockSpacingDp
+            it[Keys.DOCK_SEARCH_STYLE] = defDock.searchButtonStyle.name
+            it[Keys.DOCK_ICON_SCALE] = defDock.iconScale
+            it[Keys.DOCK_ORDER] = DockDestination.DEFAULT_ORDER.joinToString(",") { d -> d.name }
+            writeDockAppearance(
+                prefs = it,
+                styleKey = Keys.MAIN_DOCK_STYLE,
+                followGlobalKey = Keys.MAIN_DOCK_FOLLOW_GLOBAL,
+                opacityKey = Keys.MAIN_DOCK_OPACITY,
+                lengthKey = Keys.MAIN_DOCK_LENGTH,
+                cornerKey = Keys.MAIN_DOCK_CORNER_DP,
+                blurKey = Keys.MAIN_DOCK_GLASS_BLUR_DP,
+                appearance = DockSurfaceAppearance.DefaultMainDock
+            )
+            writeDockAppearance(
+                prefs = it,
+                styleKey = Keys.MUSIC_CTRL_STYLE,
+                followGlobalKey = Keys.MUSIC_CTRL_FOLLOW_GLOBAL,
+                opacityKey = Keys.MUSIC_CTRL_OPACITY,
+                lengthKey = Keys.MUSIC_CTRL_LENGTH,
+                cornerKey = Keys.MUSIC_CTRL_CORNER_DP,
+                blurKey = Keys.MUSIC_CTRL_GLASS_BLUR_DP,
+                appearance = DockSurfaceAppearance.DefaultMusicControlPill
+            )
+            writeDockAppearance(
+                prefs = it,
+                styleKey = Keys.MINI_PILL_STYLE,
+                followGlobalKey = Keys.MINI_PILL_FOLLOW_GLOBAL,
+                opacityKey = Keys.MINI_PILL_OPACITY,
+                lengthKey = Keys.MINI_PILL_LENGTH,
+                cornerKey = Keys.MINI_PILL_CORNER_DP,
+                blurKey = Keys.MINI_PILL_GLASS_BLUR_DP,
+                appearance = DockSurfaceAppearance.DefaultMiniPlayerPill
+            )
+            writeDockAppearance(
+                prefs = it,
+                styleKey = Keys.PLAYER_CTRL_STYLE,
+                followGlobalKey = Keys.PLAYER_CTRL_FOLLOW_GLOBAL,
+                opacityKey = Keys.PLAYER_CTRL_OPACITY,
+                lengthKey = Keys.PLAYER_CTRL_LENGTH,
+                cornerKey = Keys.PLAYER_CTRL_CORNER_DP,
+                blurKey = Keys.PLAYER_CTRL_GLASS_BLUR_DP,
+                appearance = DockSurfaceAppearance.DefaultPlayerControls
+            )
+            it[Keys.PLAYER_CTRL_REMOVE_BG_PILL] = true
+            it.remove(Keys.PLAYER_CONTROL_BUTTONS_CONFIG)
+        }
+    }
+
+    private fun readDockAppearance(
+        prefs: Preferences,
+        styleKey: Preferences.Key<String>,
+        followGlobalKey: Preferences.Key<Boolean>,
+        opacityKey: Preferences.Key<Float>,
+        lengthKey: Preferences.Key<Float>,
+        cornerKey: Preferences.Key<Int>,
+        blurKey: Preferences.Key<Float>,
+        defaults: DockSurfaceAppearance
+    ): DockSurfaceAppearance = DockSurfaceAppearance(
+        style = prefs[styleKey]?.let { n -> DockVisualStyle.entries.find { it.name == n } } ?: defaults.style,
+        opacity = prefs[opacityKey] ?: defaults.opacity,
+        lengthFraction = prefs[lengthKey] ?: defaults.lengthFraction,
+        cornerRadiusDp = prefs[cornerKey] ?: defaults.cornerRadiusDp,
+        glassBlurDp = prefs[blurKey] ?: defaults.glassBlurDp,
+        followsGlobalAppearance = prefs[followGlobalKey] ?: defaults.followsGlobalAppearance
+    ).normalized()
+
+    private fun writeDockAppearance(
+        prefs: androidx.datastore.preferences.core.MutablePreferences,
+        styleKey: Preferences.Key<String>,
+        followGlobalKey: Preferences.Key<Boolean>,
+        opacityKey: Preferences.Key<Float>,
+        lengthKey: Preferences.Key<Float>,
+        cornerKey: Preferences.Key<Int>,
+        blurKey: Preferences.Key<Float>,
+        appearance: DockSurfaceAppearance
+    ) {
+        prefs[styleKey] = appearance.style.name
+        prefs[followGlobalKey] = appearance.followsGlobalAppearance
+        prefs[opacityKey] = appearance.opacity
+        prefs[lengthKey] = appearance.lengthFraction
+        prefs[cornerKey] = appearance.cornerRadiusDp
+        prefs[blurKey] = appearance.glassBlurDp
+    }
+
+    companion object {
+        internal const val CURRENT_FIRST_INSTALL_DEFAULTS_VERSION = 2
+
+        private val instanceLock = Any()
+        @Volatile
+        private var sharedInstance: PreferencesRepository? = null
+        @Volatile
+        private var sharedAppContext: Context? = null
+
+        fun getInstance(context: Context): PreferencesRepository {
+            val appCtx = context.applicationContext ?: context
+            sharedInstance?.let { existing ->
+                if (sharedAppContext === appCtx) return existing
+            }
+            return synchronized(instanceLock) {
+                val existing = sharedInstance
+                if (existing != null && sharedAppContext === appCtx) {
+                    existing
+                } else {
+                    PreferencesRepository(appCtx).also {
+                        sharedInstance = it
+                        sharedAppContext = appCtx
+                    }
+                }
+            }
+        }
+
+        @VisibleForTesting
+        fun resetInstanceForTest() {
+            synchronized(instanceLock) {
+                sharedInstance = null
+                sharedAppContext = null
+            }
+        }
+    }
+
     suspend fun updatePopupPlayerConfig(config: PopupPlayerConfig) {
         context.vishDataStore.edit {
             it[Keys.POPUP_SHOW] = config.showPopupPlayer
@@ -587,6 +1184,9 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.LYRICS_SYNC_OFFSET_MS] = config.syncOffsetMs.coerceIn(-10_000L, 10_000L)
             it[Keys.LYRICS_PREFER_WORD_SYNCED] = config.preferWordSynced
             it[Keys.LYRICS_AUTO_FALLBACK_LINE] = config.autoFallbackLineSynced
+            it[Keys.LYRICS_TRANSLATION_MODE] = config.translationMode.name
+            it[Keys.LYRICS_TRANSLATION_LANG] = LyricsTranslationCatalog.normalizeCode(config.translationLanguageCode)
+                .ifBlank { LyricsConfig().translationLanguageCode }
         }
     }
 

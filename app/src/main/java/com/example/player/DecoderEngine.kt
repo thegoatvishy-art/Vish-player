@@ -3,8 +3,12 @@ package com.example.player
 import android.content.Context
 import android.media.MediaCodecInfo as PlatformCodecInfo
 import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.os.Build
 import androidx.annotation.OptIn
+import androidx.compose.runtime.Immutable
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
@@ -12,6 +16,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
+import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import com.example.data.model.AudioDecoderMode
@@ -20,6 +25,27 @@ import com.example.data.model.VideoDecoderMode
 import com.example.util.FormatUtils
 import java.nio.ByteBuffer
 import java.util.Locale
+
+enum class ErrorTrackType {
+    VIDEO,
+    AUDIO,
+    UNKNOWN
+}
+
+@Immutable
+data class FormatCodecCapabilityReport(
+    val mimeType: String,
+    val isSupported: Boolean,
+    val decoderName: String? = null,
+    val isHardwareAccelerated: Boolean = false,
+    val isSoftwareOnly: Boolean = false,
+    val supportsRequestedProfile: Boolean = true,
+    val supportsTenBitOrHdr: Boolean = true,
+    val supportsResolutionAndRate: Boolean = true,
+    val supportedProfiles: List<Int> = emptyList(),
+    val maxAudioChannels: Int? = null,
+    val fallbackReason: String? = null
+)
 
 object DeviceDecoderInspector {
 
@@ -34,7 +60,10 @@ object DeviceDecoderInspector {
         } catch (_: Exception) {
             emptyArray()
         }
+        return inspectCodecInfos(codecInfos).also { cached = it }
+    }
 
+    internal fun inspectCodecInfos(codecInfos: Array<PlatformCodecInfo>): DecoderCapabilities {
         val videoHwNames = mutableSetOf<String>()
         val videoSwNames = mutableSetOf<String>()
         val audioHwNames = mutableSetOf<String>()
@@ -66,7 +95,7 @@ object DeviceDecoderInspector {
         val videoHwPlusAvail = videoHwAvail && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
         val videoSwAvail = videoSwNames.isNotEmpty()
         val audioHwAvail = audioHwNames.isNotEmpty()
-        val audioSwAvail = audioSwNames.isNotEmpty() || true // ExoPlayer always provides PCM/WAV software path
+        val audioSwAvail = true // ExoPlayer always provides PCM/WAV software path
 
         return DecoderCapabilities(
             videoHwAvailable = videoHwAvail,
@@ -80,7 +109,387 @@ object DeviceDecoderInspector {
             audioSwDecoderCount = audioSwNames.size,
             supportedVideoCodecs = videoMimes.sorted(),
             supportedAudioCodecs = audioMimes.sorted()
-        ).also { cached = it }
+        )
+    }
+
+    fun hasDecoderForMime(mimeType: String): Boolean {
+        val lower = mimeType.lowercase(Locale.US)
+        if (lower == "audio/raw") return true
+        return try {
+            MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.any { info ->
+                !info.isEncoder && info.supportedTypes.any { it.equals(lower, ignoreCase = true) }
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Inspects genuine [PlatformCodecInfo.CodecCapabilities] for a video track rather than inferring
+     * compatibility solely from MIME presence:
+     * - Checks hardware vs software decoder availability.
+     * - Checks [PlatformCodecInfo.CodecCapabilities.profileLevels] for 10-bit/HDR profiles
+     *   (e.g., HEVC Main10 / Main10HDR10, VP9 Profile 2/3, AV1 Main10) and requested profile.
+     * - Checks [PlatformCodecInfo.CodecCapabilities.getVideoCapabilities] size and frame-rate limits
+     *   as well as [PlatformCodecInfo.CodecCapabilities.isFormatSupported] when possible.
+     */
+    fun inspectVideoFormat(
+        mimeType: String,
+        width: Int = 0,
+        height: Int = 0,
+        frameRate: Float = 0f,
+        profile: Int? = null,
+        isTenBitOrHdr: Boolean = false,
+        preferHardware: Boolean = true
+    ): FormatCodecCapabilityReport {
+        val infos = try {
+            MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
+        } catch (_: Exception) {
+            emptyArray()
+        }
+        return inspectVideoFormatWithInfos(
+            codecInfos = infos,
+            mimeType = mimeType,
+            width = width,
+            height = height,
+            frameRate = frameRate,
+            profile = profile,
+            isTenBitOrHdr = isTenBitOrHdr,
+            preferHardware = preferHardware
+        )
+    }
+
+    internal fun inspectVideoFormatWithInfos(
+        codecInfos: Array<PlatformCodecInfo>,
+        mimeType: String,
+        width: Int = 0,
+        height: Int = 0,
+        frameRate: Float = 0f,
+        profile: Int? = null,
+        isTenBitOrHdr: Boolean = false,
+        preferHardware: Boolean = true
+    ): FormatCodecCapabilityReport {
+        val normalizedMime = mimeType.trim().lowercase(Locale.US)
+        if (normalizedMime.isEmpty()) {
+            return FormatCodecCapabilityReport(
+                mimeType = mimeType,
+                isSupported = false,
+                fallbackReason = "Missing video MIME type"
+            )
+        }
+
+        val matching = codecInfos.filter { info ->
+            !info.isEncoder && info.supportedTypes.any { it.equals(normalizedMime, ignoreCase = true) }
+        }
+        if (matching.isEmpty()) {
+            return FormatCodecCapabilityReport(
+                mimeType = normalizedMime,
+                isSupported = false,
+                supportsRequestedProfile = false,
+                supportsTenBitOrHdr = !isTenBitOrHdr,
+                supportsResolutionAndRate = false,
+                fallbackReason = "No decoder registered for $normalizedMime"
+            )
+        }
+
+        val ordered = if (preferHardware) {
+            matching.sortedByDescending { isHardwareCodec(it) && !isSoftwareCodec(it) }
+        } else {
+            matching.sortedByDescending { isSoftwareCodec(it) || !isHardwareCodec(it) }
+        }
+
+        var bestCandidate: FormatCodecCapabilityReport? = null
+        val testFormat = if (width > 0 && height > 0) {
+            runCatching {
+                MediaFormat.createVideoFormat(normalizedMime, width, height).apply {
+                    if (frameRate > 0f) setFloat(MediaFormat.KEY_FRAME_RATE, frameRate)
+                    if (profile != null) setInteger(MediaFormat.KEY_PROFILE, profile)
+                }
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        for (info in ordered) {
+            val isHw = isHardwareCodec(info) && !isSoftwareCodec(info)
+            val isSw = isSoftwareCodec(info)
+            val caps = runCatching { info.getCapabilitiesForType(normalizedMime) }.getOrNull()
+            val profiles = caps?.profileLevels?.map { it.profile }?.distinct().orEmpty()
+
+            val profileOk = if (profile == null) {
+                true
+            } else {
+                profiles.isEmpty() || profile in profiles
+            }
+
+            val tenBitOk = if (!isTenBitOrHdr) {
+                true
+            } else {
+                hasTenBitProfileSupport(normalizedMime, profiles)
+            }
+
+            val videoCaps = caps?.videoCapabilities
+            val sizeRateOk = when {
+                width <= 0 || height <= 0 || videoCaps == null -> true
+                frameRate > 0f -> videoCaps.areSizeAndRateSupported(width, height, frameRate.toDouble())
+                else -> videoCaps.isSizeSupported(width, height)
+            }
+
+            val platformFormatOk = if (testFormat != null && videoCaps != null) {
+                caps.isFormatSupported(testFormat)
+            } else {
+                true
+            }
+
+            val fullMatch = profileOk && tenBitOk && sizeRateOk && platformFormatOk
+            val reason = when {
+                fullMatch -> null
+                !tenBitOk -> "${FormatUtils.friendlyCodecName(normalizedMime)} 10-bit/HDR profile unsupported on ${info.name}"
+                !profileOk -> "Requested profile $profile unsupported on ${info.name}"
+                !sizeRateOk -> "${width}x${height} exceeds ${info.name} VideoCapabilities"
+                else -> "Format rejected by ${info.name}"
+            }
+
+            val report = FormatCodecCapabilityReport(
+                mimeType = normalizedMime,
+                isSupported = fullMatch,
+                decoderName = info.name,
+                isHardwareAccelerated = isHw,
+                isSoftwareOnly = isSw,
+                supportsRequestedProfile = profileOk,
+                supportsTenBitOrHdr = tenBitOk,
+                supportsResolutionAndRate = sizeRateOk,
+                supportedProfiles = profiles,
+                fallbackReason = reason
+            )
+
+            if (fullMatch) {
+                return report
+            }
+            if (bestCandidate == null) {
+                bestCandidate = report
+            }
+        }
+
+        return bestCandidate ?: FormatCodecCapabilityReport(
+            mimeType = normalizedMime,
+            isSupported = false,
+            fallbackReason = "No compatible decoder capabilities for $normalizedMime"
+        )
+    }
+
+    fun inspectAudioFormat(
+        mimeType: String,
+        channelCount: Int = 2,
+        sampleRateHz: Int = 48_000,
+        preferHardware: Boolean = false
+    ): FormatCodecCapabilityReport {
+        val infos = try {
+            MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
+        } catch (_: Exception) {
+            emptyArray()
+        }
+        return inspectAudioFormatWithInfos(
+            codecInfos = infos,
+            mimeType = mimeType,
+            channelCount = channelCount,
+            sampleRateHz = sampleRateHz,
+            preferHardware = preferHardware
+        )
+    }
+
+    internal fun inspectAudioFormatWithInfos(
+        codecInfos: Array<PlatformCodecInfo>,
+        mimeType: String,
+        channelCount: Int = 2,
+        sampleRateHz: Int = 48_000,
+        preferHardware: Boolean = false
+    ): FormatCodecCapabilityReport {
+        val normalizedMime = mimeType.trim().lowercase(Locale.US)
+        if (normalizedMime == MimeTypes.AUDIO_RAW || normalizedMime == "audio/raw") {
+            return FormatCodecCapabilityReport(
+                mimeType = normalizedMime,
+                isSupported = true,
+                decoderName = "Android.AudioSink.PCM",
+                isSoftwareOnly = true,
+                maxAudioChannels = 8
+            )
+        }
+
+        val matching = codecInfos.filter { info ->
+            !info.isEncoder && info.supportedTypes.any { it.equals(normalizedMime, ignoreCase = true) }
+        }
+        if (matching.isEmpty()) {
+            return FormatCodecCapabilityReport(
+                mimeType = normalizedMime,
+                isSupported = false,
+                fallbackReason = "No decoder registered for $normalizedMime"
+            )
+        }
+
+        val ordered = if (preferHardware) {
+            matching.sortedByDescending { isHardwareCodec(it) && !isSoftwareCodec(it) }
+        } else {
+            matching.sortedByDescending { isSoftwareCodec(it) || !isHardwareCodec(it) }
+        }
+
+        var bestCandidate: FormatCodecCapabilityReport? = null
+        for (info in ordered) {
+            val isHw = isHardwareCodec(info) && !isSoftwareCodec(info)
+            val isSw = isSoftwareCodec(info)
+            val caps = runCatching { info.getCapabilitiesForType(normalizedMime) }.getOrNull()
+            val audioCaps = caps?.audioCapabilities
+            val maxChannels = audioCaps?.maxInputChannelCount
+            val channelsOk = maxChannels == null || channelCount <= 0 || maxChannels >= channelCount
+            val sampleRateOk = audioCaps == null || sampleRateHz <= 0 || audioCaps.isSampleRateSupported(sampleRateHz)
+            val ok = channelsOk && sampleRateOk
+            val report = FormatCodecCapabilityReport(
+                mimeType = normalizedMime,
+                isSupported = ok,
+                decoderName = info.name,
+                isHardwareAccelerated = isHw,
+                isSoftwareOnly = isSw,
+                maxAudioChannels = maxChannels,
+                fallbackReason = when {
+                    ok -> null
+                    !channelsOk -> "${channelCount}ch exceeds max ${maxChannels}ch on ${info.name}"
+                    else -> "${sampleRateHz}Hz sample rate unsupported on ${info.name}"
+                }
+            )
+            if (ok) return report
+            if (bestCandidate == null) bestCandidate = report
+        }
+
+        return bestCandidate ?: FormatCodecCapabilityReport(
+            mimeType = normalizedMime,
+            isSupported = false,
+            fallbackReason = "No compatible audio decoder for $normalizedMime"
+        )
+    }
+
+    private fun hasTenBitProfileSupport(mimeType: String, profiles: List<Int>): Boolean {
+        if (profiles.isEmpty()) return false
+        return when (mimeType) {
+            MimeTypes.VIDEO_H265 -> profiles.any { p ->
+                p == PlatformCodecInfo.CodecProfileLevel.HEVCProfileMain10 ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                        p == PlatformCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10) ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        p == PlatformCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus)
+            }
+            MimeTypes.VIDEO_VP9 -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                profiles.any { p ->
+                    p == PlatformCodecInfo.CodecProfileLevel.VP9Profile2 ||
+                        p == PlatformCodecInfo.CodecProfileLevel.VP9Profile2HDR ||
+                        p == PlatformCodecInfo.CodecProfileLevel.VP9Profile3 ||
+                        p == PlatformCodecInfo.CodecProfileLevel.VP9Profile3HDR ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                            (p == PlatformCodecInfo.CodecProfileLevel.VP9Profile2HDR10Plus ||
+                                p == PlatformCodecInfo.CodecProfileLevel.VP9Profile3HDR10Plus))
+                }
+            } else false
+            MimeTypes.VIDEO_AV1 -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                profiles.any { p ->
+                    p == PlatformCodecInfo.CodecProfileLevel.AV1ProfileMain10 ||
+                        p == PlatformCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10 ||
+                        p == PlatformCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10Plus
+                }
+            } else false
+            MimeTypes.VIDEO_DOLBY_VISION -> true
+            else -> true
+        }
+    }
+
+    /**
+     * Guarded, loop-free video decoder fallback cascade:
+     * HW+ -> HW -> SW (and SW -> HW only if HW available & untried).
+     */
+    fun nextVideoFallbackMode(
+        currentMode: VideoDecoderMode,
+        capabilities: DecoderCapabilities,
+        attemptedModes: Set<VideoDecoderMode>
+    ): VideoDecoderMode? {
+        val candidates = when (currentMode) {
+            VideoDecoderMode.HW_PLUS -> listOf(VideoDecoderMode.HW, VideoDecoderMode.SW)
+            VideoDecoderMode.HW -> listOf(VideoDecoderMode.SW)
+            VideoDecoderMode.SW -> listOf(VideoDecoderMode.HW)
+        }
+        return candidates.firstOrNull { candidate ->
+            candidate !in attemptedModes && capabilities.isVideoModeAvailable(candidate)
+        }
+    }
+
+    /**
+     * Guarded, loop-free audio decoder fallback cascade:
+     * HW -> SW (and SW -> HW only if HW available & untried).
+     */
+    fun nextAudioFallbackMode(
+        currentMode: AudioDecoderMode,
+        capabilities: DecoderCapabilities,
+        attemptedModes: Set<AudioDecoderMode>
+    ): AudioDecoderMode? {
+        val candidates = when (currentMode) {
+            AudioDecoderMode.HW -> listOf(AudioDecoderMode.SW)
+            AudioDecoderMode.SW -> listOf(AudioDecoderMode.HW)
+        }
+        return candidates.firstOrNull { candidate ->
+            candidate !in attemptedModes && capabilities.isAudioModeAvailable(candidate)
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    fun classifyErrorTrackType(throwable: Throwable?): ErrorTrackType {
+        if (throwable is PlaybackException) {
+            when (throwable.errorCode) {
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED,
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_WRITE_FAILED -> return ErrorTrackType.AUDIO
+            }
+        }
+        var cur = throwable
+        while (cur != null) {
+            when (cur) {
+                is MediaCodecRenderer.DecoderInitializationException -> {
+                    val mime = cur.mimeType?.lowercase(Locale.US).orEmpty()
+                    if (mime.startsWith("audio/")) return ErrorTrackType.AUDIO
+                    if (mime.startsWith("video/")) return ErrorTrackType.VIDEO
+                }
+                is AudioSink.ConfigurationException,
+                is AudioSink.InitializationException,
+                is AudioSink.WriteException -> return ErrorTrackType.AUDIO
+            }
+            cur = cur.cause
+        }
+
+        val summary = generateSequence(throwable) { it.cause }
+            .mapNotNull { it.message }
+            .joinToString(" ")
+            .lowercase(Locale.US)
+        val mentionsVideo = summary.contains("video/") ||
+            summary.contains("hevc") ||
+            summary.contains("h265") ||
+            summary.contains("avc") ||
+            summary.contains("h264") ||
+            summary.contains("vp9") ||
+            summary.contains("vp8") ||
+            summary.contains("av1") ||
+            summary.contains("dolby-vision")
+        val mentionsAudio = summary.contains("audio/") ||
+            summary.contains("audiotrack") ||
+            summary.contains("audiosink") ||
+            summary.contains("eac3") ||
+            summary.contains("ac-3") ||
+            summary.contains("ac3") ||
+            summary.contains("dts") ||
+            summary.contains("truehd") ||
+            summary.contains("opus") ||
+            summary.contains("audio")
+        return when {
+            mentionsAudio && !mentionsVideo -> ErrorTrackType.AUDIO
+            mentionsVideo -> ErrorTrackType.VIDEO
+            else -> ErrorTrackType.UNKNOWN
+        }
     }
 
     private fun isHardwareCodec(info: PlatformCodecInfo): Boolean {
@@ -118,10 +527,24 @@ class AudioSyncDelayProcessor : BaseAudioProcessor() {
     private var pendingSilenceBytes: Long = 0L
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        // Zero-copy bypass whenever no delay alignment is requested (the vast majority of playback)
+        if (delayMs <= 0L) {
+            pendingSilenceBytes = 0L
+            return AudioProcessor.AudioFormat.NOT_SET
+        }
         return inputAudioFormat
     }
 
+    override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+        flushDelayState()
+    }
+
+    @Deprecated("Deprecated in Java")
     override fun onFlush() {
+        flushDelayState()
+    }
+
+    private fun flushDelayState() {
         val ms = delayMs.coerceAtLeast(0L)
         if (ms > 0L && inputAudioFormat.sampleRate > 0 && inputAudioFormat.bytesPerFrame > 0) {
             val frames = (inputAudioFormat.sampleRate.toLong() * ms) / 1000L
@@ -164,13 +587,23 @@ class VishRenderersFactory(
     private val onDecoderFallback: (trackType: String, fallbackReason: String) -> Unit
 ) : DefaultRenderersFactory(context) {
 
+    private val notifiedFallbacks = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     init {
         setEnableDecoderFallback(true)
         setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
-        if (videoDecoderMode == VideoDecoderMode.HW_PLUS) {
+        // Asynchronous MediaCodec queueing prevents stalls on API 31+ (Android 12+); forcing it
+        // on older HALs can fail HEVC B-frame configuration during HW+ playback.
+        if (videoDecoderMode == VideoDecoderMode.HW_PLUS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             forceEnableMediaCodecAsynchronousQueueing()
         }
         setMediaCodecSelector(buildCustomSelector())
+    }
+
+    private fun notifyFallbackOnce(trackType: String, fallbackReason: String) {
+        if (notifiedFallbacks.add("$trackType:$fallbackReason")) {
+            onDecoderFallback(trackType, fallbackReason)
+        }
     }
 
     override fun buildAudioSink(
@@ -180,17 +613,28 @@ class VishRenderersFactory(
     ): AudioSink {
         return DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
-            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
             .setAudioProcessors(arrayOf(audioSyncProcessor))
             .build()
     }
 
     private fun buildCustomSelector(): MediaCodecSelector {
         return MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
-            val allInfos: List<MediaCodecInfo> = try {
-                MediaCodecUtil.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
+            val lowerMime = mimeType.lowercase(Locale.US)
+            var effectiveMime = lowerMime
+            var allInfos: List<MediaCodecInfo> = try {
+                MediaCodecUtil.getDecoderInfos(lowerMime, requiresSecureDecoder, requiresTunnelingDecoder)
             } catch (_: Exception) {
                 emptyList()
+            }
+
+            if (allInfos.isEmpty() && lowerMime == MimeTypes.VIDEO_DOLBY_VISION) {
+                effectiveMime = MimeTypes.VIDEO_H265
+                allInfos = try {
+                    MediaCodecUtil.getDecoderInfos(MimeTypes.VIDEO_H265, requiresSecureDecoder, requiresTunnelingDecoder)
+                } catch (_: Exception) {
+                    emptyList()
+                }
             }
 
             if (allInfos.isEmpty()) {
@@ -200,16 +644,15 @@ class VishRenderersFactory(
             val hwInfos = allInfos.filter { it.hardwareAccelerated && !it.softwareOnly }
             val swInfos = allInfos.filter { it.softwareOnly || !it.hardwareAccelerated }
 
-            val lowerMime = mimeType.lowercase(Locale.US)
             when {
-                lowerMime.startsWith("video/") -> selectVideoDecoders(
-                    mimeType = lowerMime,
+                effectiveMime.startsWith("video/") -> selectVideoDecoders(
+                    mimeType = effectiveMime,
                     allInfos = allInfos,
                     hwInfos = hwInfos,
                     swInfos = swInfos
                 )
-                lowerMime.startsWith("audio/") -> selectAudioDecoders(
-                    mimeType = lowerMime,
+                effectiveMime.startsWith("audio/") -> selectAudioDecoders(
+                    mimeType = effectiveMime,
                     allInfos = allInfos,
                     hwInfos = hwInfos,
                     swInfos = swInfos
@@ -219,7 +662,7 @@ class VishRenderersFactory(
         }
     }
 
-    private fun selectVideoDecoders(
+    internal fun selectVideoDecoders(
         mimeType: String,
         allInfos: List<MediaCodecInfo>,
         hwInfos: List<MediaCodecInfo>,
@@ -230,18 +673,16 @@ class VishRenderersFactory(
                 if (hwInfos.isNotEmpty()) {
                     hwInfos + swInfos
                 } else {
-                    onDecoderFallback("Video", "HW unavailable for ${FormatUtils.friendlyCodecName(mimeType)}, using SW")
+                    notifyFallbackOnce("Video", "HW unavailable for ${FormatUtils.friendlyCodecName(mimeType)}, using SW")
                     allInfos
                 }
             }
             VideoDecoderMode.HW_PLUS -> {
-                if (hwInfos.size > 1) {
-                    // Alternate hardware path first, then primary HW, then SW fallback
-                    hwInfos.drop(1) + hwInfos.first() + swInfos
-                } else if (hwInfos.isNotEmpty()) {
+                if (hwInfos.isNotEmpty()) {
+                    // Keep primary platform HW decoder first (never demote it behind low-latency/secure aliases)
                     hwInfos + swInfos
                 } else {
-                    onDecoderFallback("Video", "HW+ unavailable for ${FormatUtils.friendlyCodecName(mimeType)}, using SW")
+                    notifyFallbackOnce("Video", "HW+ unavailable for ${FormatUtils.friendlyCodecName(mimeType)}, using SW")
                     allInfos
                 }
             }
@@ -249,7 +690,7 @@ class VishRenderersFactory(
                 if (swInfos.isNotEmpty()) {
                     swInfos + hwInfos
                 } else {
-                    onDecoderFallback("Video", "SW unavailable for ${FormatUtils.friendlyCodecName(mimeType)}, using HW")
+                    notifyFallbackOnce("Video", "SW unavailable for ${FormatUtils.friendlyCodecName(mimeType)}, using HW")
                     allInfos
                 }
             }
@@ -267,7 +708,7 @@ class VishRenderersFactory(
                 if (hwInfos.isNotEmpty()) {
                     hwInfos + swInfos
                 } else {
-                    onDecoderFallback("Audio", "HW audio unavailable for ${FormatUtils.friendlyCodecName(mimeType)}, using SW")
+                    notifyFallbackOnce("Audio", "HW audio unavailable for ${FormatUtils.friendlyCodecName(mimeType)}, using SW")
                     allInfos
                 }
             }

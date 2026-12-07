@@ -47,6 +47,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +66,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.example.R
 import com.example.data.model.ActiveMediaInfo
 import com.example.data.model.AudioDecoderMode
@@ -77,6 +80,8 @@ import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.SubtitleTrackInfo
 import com.example.data.model.VideoDecoderMode
 import com.example.ui.components.MetadataChip
+import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.util.FormatUtils
 import kotlin.math.roundToInt
 
@@ -95,16 +100,27 @@ private fun CompactPlayerDialog(
     headerAction: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val isAmoledBlack = LocalIsAmoledBlack.current
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            applyFullscreenVideoStatusBarHidden(dialogWindow, isInPipMode = false)
+        }
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
             shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            tonalElevation = 6.dp,
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isAmoledBlack) 0.85f else 1f)
+            ),
+            tonalElevation = if (isAmoledBlack) 0.dp else 6.dp,
             modifier = Modifier
                 .padding(horizontal = 20.dp, vertical = 16.dp)
                 .widthIn(min = 272.dp, max = maxWidth)
@@ -252,16 +268,20 @@ fun AudioTracksBottomSheet(
                 )
             } else {
                 tracks.forEachIndexed { idx, track ->
-                    val selected = track.isSelected && !isAudioDisabled
+                    val supported = track.isSupported
+                    val selected = supported && track.isSelected && !isAudioDisabled
                     Surface(
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainer,
+                        color = when {
+                            !supported -> MaterialTheme.colorScheme.surfaceContainerLow
+                            selected -> MaterialTheme.colorScheme.primaryContainer
+                            else -> MaterialTheme.colorScheme.surfaceContainer
+                        },
                         shape = RoundedCornerShape(12.dp),
                         border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable {
+                            .clickable(enabled = supported) {
                                 onSelectTrack(track)
                                 onDismiss()
                             }
@@ -281,7 +301,11 @@ fun AudioTracksBottomSheet(
                                 Text(
                                     text = track.label,
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    color = when {
+                                        !supported -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        selected -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -290,6 +314,7 @@ fun AudioTracksBottomSheet(
                                     MetadataChip(text = track.codec, accent = selected)
                                     MetadataChip(text = track.channels)
                                     if (track.isExternal) MetadataChip(text = "EXT", accent = true)
+                                    if (!supported) MetadataChip(text = "Unsupported")
                                 }
                             }
                             if (selected) {
@@ -538,10 +563,7 @@ fun SubtitlesBottomSheet(
                         value = style.fontSizeSp,
                         onValueChange = { onUpdateStyle(editingStyleSlot, style.copy(fontSizeSp = it)) },
                         valueRange = 12f..36f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary
-                        ),
+                        colors = com.example.ui.components.vishAdaptiveSliderColors(),
                         modifier = Modifier.testTag("subtitle_font_size_slider")
                     )
 
@@ -571,10 +593,7 @@ fun SubtitlesBottomSheet(
                         value = style.backgroundOpacity,
                         onValueChange = { onUpdateStyle(editingStyleSlot, style.copy(backgroundOpacity = it)) },
                         valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary
-                        )
+                        colors = com.example.ui.components.vishAdaptiveSliderColors()
                     )
 
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -606,10 +625,7 @@ fun SubtitlesBottomSheet(
                         value = style.verticalPositionFraction,
                         onValueChange = { onUpdateStyle(editingStyleSlot, style.copy(verticalPositionFraction = it)) },
                         valueRange = 0.06f..0.94f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary
-                        )
+                        colors = com.example.ui.components.vishAdaptiveSliderColors()
                     )
 
                     OutlinedButton(
@@ -1063,13 +1079,11 @@ fun PlaybackSpeedBottomSheet(
                     onSelectSpeed(snapped.coerceIn(0.25f, 4.0f))
                 },
                 valueRange = 0.25f..3.0f,
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
-                )
+                colors = com.example.ui.components.vishAdaptiveSliderColors()
             )
 
+            val isGlassSpeed = com.example.ui.theme.LocalGlobalAppearanceMode.current ==
+                com.example.data.model.GlobalAppearanceMode.GLASS
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1077,20 +1091,50 @@ fun PlaybackSpeedBottomSheet(
             ) {
                 presets.forEach { preset ->
                     val selected = kotlin.math.abs(currentSpeed - preset) < 0.02f
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onSelectSpeed(preset) },
-                        label = {
+                    if (isGlassSpeed) {
+                        com.example.ui.components.VishGlassSurface(
+                            shape = RoundedCornerShape(10.dp),
+                            m3BaseColor = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            glassTintColor = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            },
+                            activeHighlightColor = if (selected) MaterialTheme.colorScheme.primary else null,
+                            forceGlass = true,
+                            onClick = { onSelectSpeed(preset) }
+                        ) {
                             Text(
                                 text = FormatUtils.formatSpeed(preset),
-                                style = MaterialTheme.typography.labelSmall
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                        }
+                    } else {
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectSpeed(preset) },
+                            label = {
+                                Text(
+                                    text = FormatUtils.formatSpeed(preset),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            )
                         )
-                    )
+                    }
                 }
             }
         }

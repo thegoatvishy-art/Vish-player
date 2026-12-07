@@ -75,32 +75,72 @@ import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.util.FormatUtils
 
+import com.example.util.VishMemoryTrimCoordinator
+import com.example.util.VishResourcePolicy
+
 object VishImageLoaderProvider {
     @Volatile
     private var loader: ImageLoader? = null
+    @Volatile
+    private var cachedAppContext: Context? = null
+
+    private val imageTrimListener = VishMemoryTrimCoordinator.TrimListener { retainFraction, level ->
+        val memCache = loader?.memoryCache ?: return@TrimListener
+        if (retainFraction <= 0f) {
+            memCache.clear()
+        } else {
+            memCache.trimMemory(level)
+        }
+    }
 
     fun get(context: Context): ImageLoader {
-        return loader ?: synchronized(this) {
-            val appCtx = context.applicationContext
-            loader ?: ImageLoader.Builder(appCtx)
-                .components {
-                    add(VideoFrameDecoder.Factory())
-                }
-                .memoryCache {
-                    // Capped to 15% of app RAM to stay lightweight on 1-3 GB devices
-                    MemoryCache.Builder(appCtx)
-                        .maxSizePercent(0.15)
-                        .build()
-                }
-                .diskCache {
-                    DiskCache.Builder()
-                        .directory(appCtx.cacheDir.resolve("vish_video_thumbs"))
-                        .maxSizeBytes(30L * 1024L * 1024L)
-                        .build()
-                }
-                .crossfade(150)
-                .build()
-                .also { loader = it }
+        val appCtx = context.applicationContext ?: context
+        loader?.let { existing ->
+            if (cachedAppContext === appCtx) return existing
+        }
+        return synchronized(this) {
+            val existing = loader
+            if (existing != null && cachedAppContext === appCtx) {
+                existing
+            } else {
+                val budget = VishResourcePolicy.currentBudget(appCtx)
+                ImageLoader.Builder(appCtx)
+                    .components {
+                        add(VideoFrameDecoder.Factory())
+                    }
+                    .allowRgb565(budget.allowRgb565Bitmaps)
+                    .memoryCache {
+                        MemoryCache.Builder(appCtx)
+                            .maxSizePercent(budget.imageMemoryCachePercent)
+                            .build()
+                    }
+                    .diskCache {
+                        DiskCache.Builder()
+                            .directory(appCtx.cacheDir.resolve("vish_video_thumbs"))
+                            .maxSizeBytes(budget.imageDiskCacheBytes)
+                            .build()
+                    }
+                    .crossfade(150)
+                    .build()
+                    .also { built ->
+                        loader = built
+                        cachedAppContext = appCtx
+                        VishMemoryTrimCoordinator.registerListener(
+                            context = appCtx,
+                            key = "vish_coil_image_cache",
+                            listener = imageTrimListener
+                        )
+                    }
+            }
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    fun resetForTest() {
+        synchronized(this) {
+            loader?.memoryCache?.clear()
+            loader = null
+            cachedAppContext = null
         }
     }
 }
@@ -248,7 +288,7 @@ fun SortBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surface,
+        containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = if (isAmoledBlack) 0.dp else 1.dp
     ) {
@@ -391,7 +431,7 @@ fun OpenLinkDialog(
     val isAmoledBlack = LocalIsAmoledBlack.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surface,
+        containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = if (isAmoledBlack) 0.dp else 6.dp,
         titleContentColor = MaterialTheme.colorScheme.onSurface,
         textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,

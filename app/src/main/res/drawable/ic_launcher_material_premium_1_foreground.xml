@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Sculpted Material 3 Expressive tonal tile inside 66dp safe zone (24..84) -->
+    <path android:pathData="M34,24 L74,24 C79.5,24 84,28.5 84,34 L84,74 C84,79.5 79.5,84 74,84 L34,84 C28.5,84 24,79.5 24,74 L24,34 C24,28.5 28.5,24 34,24 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="24"
+                android:startY="24"
+                android:endX="84"
+                android:endY="84"
+                android:type="linear">
+                <item android:color="#236E55" android:offset="0.0" />
+                <item android:color="#144535" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle inner tonal border -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#38A8F5D4"
+        android:strokeWidth="1.1"
+        android:pathData="M34,24.8 L74,24.8 C79.1,24.8 83.2,28.9 83.2,34 L83.2,74 C83.2,79.1 79.1,83.2 74,83.2 L34,83.2 C28.9,83.2 24.8,79.1 24.8,74 L24.8,34 C24.8,28.9 28.9,24.8 34,24.8 Z" />
+
+    <!-- Elevated shadow pass beneath V-Play emblem -->
+    <path
+        android:fillColor="#30061610"
+        android:pathData="M36,49.5 L36,70.5 C36,74.8 40.6,77.2 44.3,75.1 L73.2,58.6 C77.0,56.4 77.0,52.4 73.2,50.2 L44.3,33.7 C40.6,31.6 36,34.0 36,38.3 L36,43.2 L45.8,57.4 L53.6,45.2 L56.1,46.8 L45.8,63.0 Z" />
+
+    <!-- Sculpted VISH V-Play emblem -->
+    <path android:pathData="M35,48.0 L35,69.0 C35,73.3 39.6,75.7 43.3,73.6 L72.2,57.1 C76.0,54.9 76.0,50.9 72.2,48.7 L43.3,32.2 C39.6,30.1 35,32.5 35,36.8 L35,41.7 L44.8,55.9 L52.6,43.7 L55.1,45.3 L44.8,61.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="35"
+                android:startY="31"
+                android:endX="75"
+                android:endY="74"
+                android:type="linear">
+                <item android:color="#ECFFF7" android:offset="0.0" />
+                <item android:color="#8DF7C8" android:offset="0.58" />
+                <item android:color="#49DE9E" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Tonal accent facet on upper play wing -->
+    <path
+        android:fillColor="#38FFFFFF"
+        android:pathData="M52.6,43.7 L72.2,52.9 L55.1,45.3 Z" />
+</vector>

@@ -111,13 +111,17 @@ class VishPlayerRobolectricTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `theme preserves pure AMOLED black background in dark mode and light background in light mode`() {
+    fun `theme separates tonal dark background from pure AMOLED black and light background`() {
         var darkBg: Color? = null
+        var amoledBg: Color? = null
         var lightBg: Color? = null
 
         composeRule.setContent {
-            VishPlayerTheme(darkTheme = true, dynamicColor = true) {
+            VishPlayerTheme(darkTheme = true, dynamicColor = true, amoledBlack = false) {
                 darkBg = MaterialTheme.colorScheme.background
+            }
+            VishPlayerTheme(darkTheme = true, dynamicColor = true, amoledBlack = true) {
+                amoledBg = MaterialTheme.colorScheme.background
             }
             VishPlayerTheme(darkTheme = false, dynamicColor = false) {
                 lightBg = MaterialTheme.colorScheme.background
@@ -125,7 +129,10 @@ class VishPlayerRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        assertEquals(Color.Black, darkBg)
+        val resolvedDark = requireNotNull(darkBg)
+        assertTrue("Dark mode background must be dark grey/tonal, not pure black", resolvedDark != Color.Black)
+        assertTrue("Dark mode background must remain dark", resolvedDark.red < 0.25f && resolvedDark.green < 0.25f && resolvedDark.blue < 0.25f)
+        assertEquals(Color.Black, amoledBg)
         assertTrue("Light mode background must be bright", (lightBg?.red ?: 0f) > 0.85f)
     }
 
@@ -856,7 +863,7 @@ class VishPlayerRobolectricTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("creator_profile_screen").assertIsDisplayed()
-        composeRule.onNodeWithText("vishay").assertIsDisplayed()
+        composeRule.onNodeWithText("VISHY").assertIsDisplayed()
         composeRule.onNodeWithTag("creator_profile_screen")
             .performScrollToNode(hasText("https://www.instagram.com/vishuuuu_6873"))
         composeRule.onNodeWithText("https://www.instagram.com/vishuuuu_6873").assertIsDisplayed()

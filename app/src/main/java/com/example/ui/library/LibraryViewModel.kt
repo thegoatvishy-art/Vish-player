@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import com.example.data.local.PlaybackHistoryEntity
 import com.example.data.local.PlayerPreferences
 import com.example.data.local.PreferencesRepository
@@ -20,22 +21,30 @@ import com.example.data.local.SafFolderEntity
 import com.example.data.local.SavedStreamEntity
 import com.example.data.local.VishDatabase
 import com.example.data.model.AccentPalettePreset
+import com.example.data.model.AppLauncherIcon
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.AudioDecoderMode
 import com.example.data.model.AudioFolder
 import com.example.data.model.AudioItem
+import com.example.data.model.AudioPropertiesInfo
 import com.example.data.model.DecoderCapabilities
 import com.example.data.model.DockCustomizationConfig
 import com.example.data.model.DockDestination
+import com.example.data.model.DockSurfaceAppearance
 import com.example.data.model.DoubleTapCenterAction
 import com.example.data.model.FileActionResult
+import com.example.data.model.FolderPropertiesInfo
 import com.example.data.model.GestureSettingsConfig
 import com.example.data.model.HistoryFilter
 import com.example.data.model.LyricsConfig
+import com.example.data.model.MultiAudioPropertiesInfo
+import com.example.data.model.MultiVideoPropertiesInfo
 import com.example.data.model.NetworkBufferProfile
 import com.example.data.model.PlayerShortcutId
 import com.example.data.model.PlaylistEntry
 import com.example.data.model.PopupPlayerConfig
+import com.example.data.model.VideoPlayerButtonConfig
+import com.example.data.model.VideoPlayerControlButtonId
 import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SearchCategory
 import com.example.data.model.SortOption
@@ -51,16 +60,23 @@ import com.example.data.model.VideoPropertiesInfo
 import com.example.data.repository.MediaLibraryRepository
 import com.example.player.DeviceDecoderInspector
 import com.example.util.FormatUtils
+import com.example.util.LauncherIconManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 
 data class LibraryUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
+    val refreshingFolderId: String? = null,
     val hasCompletedInitialScan: Boolean = false,
     val folders: List<VideoFolder> = emptyList(),
     val allVideos: List<VideoItem> = emptyList(),
@@ -73,8 +89,16 @@ data class LibraryUiState(
     val statusMessage: String? = null,
     val pendingConsent: FileActionResult.RequiresUserConsent? = null,
     val inspectedProperties: VideoPropertiesInfo? = null,
+    val inspectedMultiVideoProperties: MultiVideoPropertiesInfo? = null,
+    val inspectedFolderProperties: FolderPropertiesInfo? = null,
+    val inspectedAudioProperties: AudioPropertiesInfo? = null,
+    val inspectedMultiAudioProperties: MultiAudioPropertiesInfo? = null,
     val isInspectingProperties: Boolean = false,
     val hasVideoPermission: Boolean = false,
+    val selectedFolderIds: Set<String> = emptySet(),
+    val selectedVideoUris: Set<String> = emptySet(),
+    val selectedAudioUris: Set<String> = emptySet(),
+    val isFileOperationInProgress: Boolean = false,
 
     // Unified Floating Dock & Tab States
     val selectedDockDestination: DockDestination = DockDestination.VIDEO_PLAYER,
@@ -89,6 +113,10 @@ data class LibraryUiState(
     val unifiedSearchQuery: String = "",
     val unifiedSearchCategory: SearchCategory = SearchCategory.ALL
 ) {
+    val isFolderSelectionMode: Boolean get() = selectedFolderIds.isNotEmpty()
+    val isVideoSelectionMode: Boolean get() = selectedVideoUris.isNotEmpty()
+    val isAudioSelectionMode: Boolean get() = selectedAudioUris.isNotEmpty()
+
     val filteredFolders: List<VideoFolder>
         get() {
             val q = searchQuery.trim()
@@ -123,22 +151,25 @@ data class LibraryUiState(
         }
 }
 
+private data class AuxLibraryMeta(
+    val recentHistory: List<PlaybackHistoryEntity>,
+    val safFolders: List<SafFolderEntity>,
+    val savedStreams: List<SavedStreamEntity>,
+    val favouriteUris: Set<String>,
+    val preferences: PlayerPreferences
+)
+
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
-    private val db = VishDatabase.getInstance(appContext)
-    private val repository = MediaLibraryRepository(
-        appContext,
-        db.playbackHistoryDao(),
-        db.safFolderDao(),
-        db.savedStreamDao(),
-        db.favouriteTrackDao()
-    )
-    private val prefsRepository = PreferencesRepository(appContext)
+    private val repository = MediaLibraryRepository.getInstance(appContext)
+    private val prefsRepository = PreferencesRepository.getInstance(appContext)
+    private val initialPreferences: PlayerPreferences = prefsRepository.initializeAndReadBlocking()
+    internal val librarySortRecomputeCountForTest = AtomicInteger(0)
 
     private val rawFoldersFlow = MutableStateFlow<List<VideoFolder>>(emptyList())
     private val rawAudioFlow = MutableStateFlow<List<AudioItem>>(emptyList())
-    private val _uiState = MutableStateFlow(LibraryUiState())
+    private val _uiState = MutableStateFlow(LibraryUiState(preferences = initialPreferences))
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
     private val _activePlaybackQueue = MutableStateFlow<List<PlaylistEntry>>(emptyList())
@@ -146,6 +177,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private val isScanning = AtomicBoolean(false)
     private val isAudioScanning = AtomicBoolean(false)
+    private val fileOpGuard = AtomicBoolean(false)
+    private val refreshingFolderGuard = AtomicReference<String?>(null)
+    @Volatile
+    private var testFoldersOverrideActive: Boolean = false
+    @Volatile
+    private var testAudioOverrideActive: Boolean = false
     private var mediaObserverDebounceJob: Job? = null
     private var audioObserverDebounceJob: Job? = null
 
@@ -177,13 +214,23 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(decoderCapabilities = caps) }
         }
         viewModelScope.launch {
-            val videoLibraryFlow = combine(
+            val initialIcon = initialPreferences.launcherIcon
+            withContext(Dispatchers.Default) {
+                LauncherIconManager.applyLauncherIcon(appContext, initialIcon)
+            }
+        }
+        viewModelScope.launch {
+            val distinctHistoryFlow = repository.allHistory.distinctUntilChanged()
+            val sortKeyFlow = prefsRepository.preferencesFlow
+                .map { it.sortOption to it.sortOrder }
+                .distinctUntilChanged()
+
+            val sortedVideoDataFlow = combine(
                 rawFoldersFlow,
-                repository.allHistory,
-                repository.recentHistory,
-                repository.safFolders,
-                prefsRepository.preferencesFlow
-            ) { rawFolders, allHist, recentHist, safList, prefs ->
+                distinctHistoryFlow,
+                sortKeyFlow
+            ) { rawFolders, allHist, (sortOption, sortOrder) ->
+                librarySortRecomputeCountForTest.incrementAndGet()
                 val historyMap = allHist.associateBy { it.uri }
                 val enrichedFolders = rawFolders.map { folder ->
                     val enrichedVideos = folder.videos.map { video ->
@@ -198,25 +245,22 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         } else video
                     }
                     folder.copy(
-                        videos = sortVideos(enrichedVideos, prefs.sortOption, prefs.sortOrder)
+                        videos = sortVideos(enrichedVideos, sortOption, sortOrder)
                     )
                 }
-                val sortedFolders = sortFolders(enrichedFolders, prefs.sortOption, prefs.sortOrder)
+                val sortedFolders = sortFolders(enrichedFolders, sortOption, sortOrder)
                 val flatVideos = sortVideos(
                     sortedFolders.flatMap { it.videos },
-                    prefs.sortOption,
-                    prefs.sortOrder
+                    sortOption,
+                    sortOrder
                 )
-                Triple(sortedFolders, flatVideos, Triple(recentHist, safList, prefs))
-            }
+                sortedFolders to flatVideos
+            }.flowOn(Dispatchers.Default)
 
-            combine(
-                videoLibraryFlow,
+            val sortedAudioDataFlow = combine(
                 rawAudioFlow,
-                repository.allHistory,
-                repository.savedStreams,
-                repository.favouriteUris
-            ) { videoBundle, rawAudio, allHist, savedStreams, favUris ->
+                distinctHistoryFlow
+            ) { rawAudio, allHist ->
                 val historyMap = allHist.associateBy { it.uri }
                 val enrichedAudio = rawAudio.map { track ->
                     val saved = historyMap[track.uri]
@@ -235,23 +279,58 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                     .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-                Triple(videoBundle, Pair(enrichedAudio, audioFolders), Pair(savedStreams, favUris.toSet()))
-            }.collect { (videoBundle, audioPair, streamFavPair) ->
-                val (sortedFolders, flatVideos, extra) = videoBundle
-                val (recentHist, safList, prefs) = extra
+                enrichedAudio to audioFolders
+            }.flowOn(Dispatchers.Default)
+
+            val auxMetaFlow = combine(
+                repository.recentHistory,
+                repository.safFolders,
+                repository.savedStreams,
+                repository.favouriteUris,
+                prefsRepository.preferencesFlow
+            ) { recentHist, safList, savedStreams, favUris, prefs ->
+                AuxLibraryMeta(
+                    recentHistory = recentHist,
+                    safFolders = safList,
+                    savedStreams = savedStreams,
+                    favouriteUris = favUris.toSet(),
+                    preferences = prefs
+                )
+            }
+
+            combine(
+                sortedVideoDataFlow,
+                sortedAudioDataFlow,
+                auxMetaFlow
+            ) { videoPair, audioPair, aux ->
+                val (sortedFolders, flatVideos) = videoPair
                 val (enrichedAudio, audioFolders) = audioPair
-                val (savedStreams, favSet) = streamFavPair
+                val validFolderIds = sortedFolders.mapTo(HashSet()) { it.id }
+                val validVideoUris = flatVideos.mapTo(HashSet()) { it.uri }
+                val validAudioUris = enrichedAudio.mapTo(HashSet()) { it.uri }
+                Triple(
+                    Triple(sortedFolders, flatVideos, validFolderIds),
+                    Triple(enrichedAudio, audioFolders, validVideoUris to validAudioUris),
+                    aux
+                )
+            }.collect { (videoTriple, audioTriple, aux) ->
+                val (sortedFolders, flatVideos, validFolderIds) = videoTriple
+                val (enrichedAudio, audioFolders, validUrisPair) = audioTriple
+                val (validVideoUris, validAudioUris) = validUrisPair
                 _uiState.update { state ->
                     state.copy(
                         folders = sortedFolders,
                         allVideos = flatVideos,
-                        recentHistory = recentHist,
-                        safFolders = safList,
-                        preferences = prefs,
+                        recentHistory = aux.recentHistory,
+                        safFolders = aux.safFolders,
+                        preferences = aux.preferences,
                         audioTracks = enrichedAudio,
                         audioFolders = audioFolders,
-                        favouriteUris = favSet,
-                        savedStreams = savedStreams
+                        favouriteUris = aux.favouriteUris,
+                        savedStreams = aux.savedStreams,
+                        selectedFolderIds = state.selectedFolderIds.intersect(validFolderIds),
+                        selectedVideoUris = state.selectedVideoUris.intersect(validVideoUris),
+                        selectedAudioUris = state.selectedAudioUris.intersect(validAudioUris)
                     )
                 }
             }
@@ -295,6 +374,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshLibrary() {
+        if (testFoldersOverrideActive) return
         if (!isScanning.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
@@ -302,7 +382,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update { it.copy(isLoading = true) }
                 }
                 val scanned = repository.scanVideoFolders()
-                rawFoldersFlow.value = scanned
+                if (!testFoldersOverrideActive) {
+                    rawFoldersFlow.value = scanned
+                }
             } catch (_: Exception) {
                 _uiState.update { it.copy(statusMessage = "Unable to scan video library") }
             } finally {
@@ -323,10 +405,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
      * and always stops the refresh indicator cleanly on completion or failure.
      */
     fun pullToRefresh() {
-        if (!isScanning.compareAndSet(false, true)) {
-            _uiState.update { it.copy(isRefreshing = false) }
-            return
-        }
+        if (!isScanning.compareAndSet(false, true)) return
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true) }
             try {
@@ -347,7 +426,39 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun pullToRefreshFolder(folderId: String) {
+        if (folderId.isBlank()) return
+        if (!refreshingFolderGuard.compareAndSet(null, folderId)) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(refreshingFolderId = folderId) }
+            try {
+                val existingFolder = rawFoldersFlow.value.find { it.id == folderId }
+                val updatedFolder = repository.scanSingleVideoFolder(
+                    folderId = folderId,
+                    knownTreeUri = existingFolder?.treeUri
+                )
+                rawFoldersFlow.update { currentFolders ->
+                    val idx = currentFolders.indexOfFirst { it.id == folderId }
+                    when {
+                        updatedFolder != null && idx >= 0 -> currentFolders.toMutableList().apply { set(idx, updatedFolder) }
+                        updatedFolder != null -> currentFolders + updatedFolder
+                        idx >= 0 -> currentFolders.toMutableList().apply { removeAt(idx) }
+                        else -> currentFolders
+                    }
+                }
+            } catch (_: Exception) {
+                _uiState.update { it.copy(statusMessage = "Folder refresh failed. Try again.") }
+            } finally {
+                refreshingFolderGuard.compareAndSet(folderId, null)
+                _uiState.update {
+                    if (it.refreshingFolderId == folderId) it.copy(refreshingFolderId = null) else it
+                }
+            }
+        }
+    }
+
     fun refreshLibrarySilent() {
+        if (testFoldersOverrideActive) return
         if (!isScanning.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
@@ -387,42 +498,289 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- File Management Actions ---
+    // --- Contextual Multi-Selection State (Folders & Video Files) ---
+
+    fun enterFolderSelection(folderId: String) {
+        if (folderId.isBlank()) return
+        _uiState.update { it.copy(selectedFolderIds = it.selectedFolderIds + folderId) }
+    }
+
+    fun toggleFolderSelection(folderId: String) {
+        if (folderId.isBlank()) return
+        _uiState.update { state ->
+            val updated = if (folderId in state.selectedFolderIds) {
+                state.selectedFolderIds - folderId
+            } else {
+                state.selectedFolderIds + folderId
+            }
+            state.copy(selectedFolderIds = updated)
+        }
+    }
+
+    fun selectAllFolders(eligibleFolderIds: Collection<String>) {
+        val valid = eligibleFolderIds.filter { it.isNotBlank() }.toSet()
+        if (valid.isEmpty()) return
+        _uiState.update { it.copy(selectedFolderIds = valid) }
+    }
+
+    fun clearFolderSelection() {
+        _uiState.update {
+            if (it.selectedFolderIds.isEmpty()) it else it.copy(selectedFolderIds = emptySet())
+        }
+    }
+
+    fun enterVideoSelection(videoUri: String) {
+        if (videoUri.isBlank()) return
+        _uiState.update { it.copy(selectedVideoUris = it.selectedVideoUris + videoUri) }
+    }
+
+    fun toggleVideoSelection(videoUri: String) {
+        if (videoUri.isBlank()) return
+        _uiState.update { state ->
+            val updated = if (videoUri in state.selectedVideoUris) {
+                state.selectedVideoUris - videoUri
+            } else {
+                state.selectedVideoUris + videoUri
+            }
+            state.copy(selectedVideoUris = updated)
+        }
+    }
+
+    fun selectAllVideos(eligibleVideoUris: Collection<String>) {
+        val valid = eligibleVideoUris.filter { it.isNotBlank() }.toSet()
+        if (valid.isEmpty()) return
+        _uiState.update { it.copy(selectedVideoUris = valid) }
+    }
+
+    fun clearVideoSelection() {
+        _uiState.update {
+            if (it.selectedVideoUris.isEmpty()) it else it.copy(selectedVideoUris = emptySet())
+        }
+    }
+
+    fun enterAudioSelection(audioUri: String) {
+        if (audioUri.isBlank()) return
+        _uiState.update { it.copy(selectedAudioUris = it.selectedAudioUris + audioUri) }
+    }
+
+    fun toggleAudioSelection(audioUri: String) {
+        if (audioUri.isBlank()) return
+        _uiState.update { state ->
+            val updated = if (audioUri in state.selectedAudioUris) {
+                state.selectedAudioUris - audioUri
+            } else {
+                state.selectedAudioUris + audioUri
+            }
+            state.copy(selectedAudioUris = updated)
+        }
+    }
+
+    fun selectAllAudio(eligibleAudioUris: Collection<String>) {
+        val valid = eligibleAudioUris.filter { it.isNotBlank() }.toSet()
+        if (valid.isEmpty()) return
+        _uiState.update { it.copy(selectedAudioUris = valid) }
+    }
+
+    fun clearAudioSelection() {
+        _uiState.update {
+            if (it.selectedAudioUris.isEmpty()) it else it.copy(selectedAudioUris = emptySet())
+        }
+    }
+
+    fun postStatusMessage(message: String) {
+        if (message.isBlank()) return
+        _uiState.update { it.copy(statusMessage = message) }
+    }
+
+    internal fun setRawFoldersForTest(folders: List<VideoFolder>) {
+        testFoldersOverrideActive = true
+        rawFoldersFlow.value = folders
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                hasCompletedInitialScan = true
+            )
+        }
+    }
+
+    internal fun setRawAudioForTest(tracks: List<AudioItem>) {
+        testAudioOverrideActive = true
+        rawAudioFlow.value = tracks
+        _uiState.update {
+            it.copy(
+                hasCompletedAudioScan = true,
+                hasAudioPermission = true
+            )
+        }
+    }
+
+    internal fun clearForTest() {
+        onCleared()
+    }
+
+    // --- File & Folder Management Actions ---
 
     fun renameVideo(video: VideoItem, newBaseName: String) {
+        if (!fileOpGuard.compareAndSet(false, true)) return
         viewModelScope.launch {
-            val folderSiblings = _uiState.value.folders
-                .find { it.id == video.folderId }
-                ?.videos
-                ?: _uiState.value.allVideos
-            when (val result = repository.renameVideo(video, newBaseName, folderSiblings)) {
-                is FileActionResult.Success -> {
-                    _uiState.update { it.copy(statusMessage = result.message) }
-                    refreshLibrary()
+            _uiState.update { it.copy(isFileOperationInProgress = true) }
+            try {
+                val folderSiblings = _uiState.value.folders
+                    .find { it.id == video.folderId }
+                    ?.videos
+                    ?: _uiState.value.allVideos
+                when (val result = repository.renameVideo(video, newBaseName, folderSiblings)) {
+                    is FileActionResult.Success -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = result.message,
+                                selectedVideoUris = emptySet()
+                            )
+                        }
+                        refreshLibrary()
+                        if (video.folderId.isNotBlank()) pullToRefreshFolder(video.folderId)
+                    }
+                    is FileActionResult.PartialSuccess -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = result.message,
+                                selectedVideoUris = emptySet()
+                            )
+                        }
+                        refreshLibrary()
+                    }
+                    is FileActionResult.Error -> {
+                        _uiState.update { it.copy(statusMessage = result.message) }
+                    }
+                    is FileActionResult.RequiresUserConsent -> {
+                        _uiState.update { it.copy(pendingConsent = result) }
+                    }
                 }
-                is FileActionResult.Error -> {
-                    _uiState.update { it.copy(statusMessage = result.message) }
-                }
-                is FileActionResult.RequiresUserConsent -> {
-                    _uiState.update { it.copy(pendingConsent = result) }
-                }
+            } finally {
+                _uiState.update { it.copy(isFileOperationInProgress = false) }
+                fileOpGuard.set(false)
             }
         }
     }
 
     fun deleteVideo(video: VideoItem) {
+        deleteVideos(listOf(video), folderId = video.folderId)
+    }
+
+    fun deleteVideos(videos: List<VideoItem>, folderId: String? = null) {
+        if (videos.isEmpty()) return
+        if (!fileOpGuard.compareAndSet(false, true)) return
         viewModelScope.launch {
-            when (val result = repository.deleteVideo(video)) {
-                is FileActionResult.Success -> {
-                    _uiState.update { it.copy(statusMessage = result.message) }
-                    refreshLibrary()
+            _uiState.update { it.copy(isFileOperationInProgress = true) }
+            try {
+                when (val result = repository.deleteVideos(videos)) {
+                    is FileActionResult.Success -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = result.message,
+                                selectedVideoUris = emptySet()
+                            )
+                        }
+                        refreshLibrary()
+                        if (!folderId.isNullOrBlank()) pullToRefreshFolder(folderId)
+                    }
+                    is FileActionResult.PartialSuccess -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = result.message,
+                                selectedVideoUris = emptySet()
+                            )
+                        }
+                        refreshLibrary()
+                        if (!folderId.isNullOrBlank()) pullToRefreshFolder(folderId)
+                    }
+                    is FileActionResult.Error -> {
+                        _uiState.update { it.copy(statusMessage = result.message) }
+                    }
+                    is FileActionResult.RequiresUserConsent -> {
+                        _uiState.update { it.copy(pendingConsent = result) }
+                    }
                 }
-                is FileActionResult.Error -> {
-                    _uiState.update { it.copy(statusMessage = result.message) }
+            } finally {
+                _uiState.update { it.copy(isFileOperationInProgress = false) }
+                fileOpGuard.set(false)
+            }
+        }
+    }
+
+    fun renameFolder(folder: VideoFolder, newName: String) {
+        if (!fileOpGuard.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isFileOperationInProgress = true) }
+            try {
+                when (val result = repository.renameFolder(folder, newName, _uiState.value.folders)) {
+                    is FileActionResult.Success -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = result.message,
+                                selectedFolderIds = emptySet()
+                            )
+                        }
+                        refreshLibrary()
+                    }
+                    is FileActionResult.PartialSuccess -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = result.message,
+                                selectedFolderIds = emptySet()
+                            )
+                        }
+                        refreshLibrary()
+                    }
+                    is FileActionResult.Error -> {
+                        _uiState.update { it.copy(statusMessage = result.message) }
+                    }
+                    is FileActionResult.RequiresUserConsent -> {
+                        _uiState.update { it.copy(pendingConsent = result) }
+                    }
                 }
-                is FileActionResult.RequiresUserConsent -> {
-                    _uiState.update { it.copy(pendingConsent = result) }
+            } finally {
+                _uiState.update { it.copy(isFileOperationInProgress = false) }
+                fileOpGuard.set(false)
+            }
+        }
+    }
+
+    fun deleteFolders(folders: List<VideoFolder>) {
+        if (folders.isEmpty()) return
+        if (!fileOpGuard.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isFileOperationInProgress = true) }
+            try {
+                when (val result = repository.deleteFolders(folders)) {
+                    is FileActionResult.Success -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = result.message,
+                                selectedFolderIds = emptySet()
+                            )
+                        }
+                        refreshLibrary()
+                    }
+                    is FileActionResult.PartialSuccess -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = result.message,
+                                selectedFolderIds = emptySet()
+                            )
+                        }
+                        refreshLibrary()
+                    }
+                    is FileActionResult.Error -> {
+                        _uiState.update { it.copy(statusMessage = result.message) }
+                    }
+                    is FileActionResult.RequiresUserConsent -> {
+                        _uiState.update { it.copy(pendingConsent = result) }
+                    }
                 }
+            } finally {
+                _uiState.update { it.copy(isFileOperationInProgress = false) }
+                fileOpGuard.set(false)
             }
         }
     }
@@ -432,34 +790,307 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(pendingConsent = null) }
         if (pending == null) return
         if (!granted) {
-            _uiState.update { it.copy(statusMessage = "Permission denied by user.") }
+            val message = if (pending.completedCountBeforeConsent > 0) {
+                "Completed ${pending.completedCountBeforeConsent} item(s); remaining action was cancelled by user."
+            } else {
+                "Permission denied by user."
+            }
+            _uiState.update { it.copy(statusMessage = message) }
+            if (pending.completedCountBeforeConsent > 0) refreshLibrary()
             return
         }
         viewModelScope.launch {
-            if (pending.actionType == "RENAME" && pending.pendingNewName != null) {
-                when (val res = repository.completeMediaStoreRename(pending.targetUri, pending.pendingNewName)) {
-                    is FileActionResult.Success -> _uiState.update { it.copy(statusMessage = res.message) }
-                    is FileActionResult.Error -> _uiState.update { it.copy(statusMessage = res.message) }
-                    else -> Unit
+            when (pending.actionType) {
+                "RENAME" -> {
+                    if (pending.pendingNewName != null) {
+                        when (val res = repository.completeMediaStoreRename(pending.targetUri, pending.pendingNewName)) {
+                            is FileActionResult.Success -> _uiState.update {
+                                it.copy(statusMessage = res.message, selectedVideoUris = emptySet())
+                            }
+                            is FileActionResult.Error -> _uiState.update { it.copy(statusMessage = res.message) }
+                            else -> Unit
+                        }
+                    }
                 }
-            } else if (pending.actionType == "DELETE") {
-                repository.deleteHistoryItem(pending.targetUri)
-                _uiState.update { it.copy(statusMessage = "Video deleted.") }
+                "RENAME_FOLDER" -> {
+                    val newName = pending.pendingNewName
+                    if (!newName.isNullOrBlank() && pending.folderRelativePathUpdates.isNotEmpty()) {
+                        when (
+                            val res = repository.completeMediaStoreFolderRename(
+                                relativePathUpdates = pending.folderRelativePathUpdates,
+                                newFolderName = newName,
+                                completedBefore = pending.completedCountBeforeConsent,
+                                failedBefore = pending.failedCountBeforeConsent
+                            )
+                        ) {
+                            is FileActionResult.Success -> _uiState.update {
+                                it.copy(statusMessage = res.message, selectedFolderIds = emptySet())
+                            }
+                            is FileActionResult.PartialSuccess -> _uiState.update {
+                                it.copy(statusMessage = res.message, selectedFolderIds = emptySet())
+                            }
+                            is FileActionResult.Error -> _uiState.update { it.copy(statusMessage = res.message) }
+                            else -> Unit
+                        }
+                    }
+                }
+                "DELETE", "DELETE_VIDEOS" -> {
+                    val uris = pending.targetUris.ifEmpty { listOf(pending.targetUri) }
+                    repository.cleanupDeletedUris(uris)
+                    val totalSucceeded = pending.completedCountBeforeConsent + uris.size
+                    val totalFailed = pending.failedCountBeforeConsent
+                    val msg = if (totalFailed > 0) {
+                        "Deleted $totalSucceeded of ${totalSucceeded + totalFailed} videos; $totalFailed failed."
+                    } else {
+                        if (totalSucceeded == 1) "Deleted 1 video." else "Deleted $totalSucceeded videos."
+                    }
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = msg,
+                            selectedVideoUris = emptySet()
+                        )
+                    }
+                }
+                "DELETE_FOLDERS" -> {
+                    val uris = pending.targetUris.ifEmpty { listOf(pending.targetUri) }
+                    repository.cleanupDeletedUris(uris)
+                    val totalSucceeded = pending.completedCountBeforeConsent + pending.targetFolderCount.coerceAtLeast(1)
+                    val totalFailed = pending.failedCountBeforeConsent
+                    val msg = if (totalFailed > 0) {
+                        "Deleted $totalSucceeded of ${totalSucceeded + totalFailed} folders; $totalFailed failed."
+                    } else {
+                        if (totalSucceeded == 1) "Deleted 1 folder." else "Deleted $totalSucceeded folders."
+                    }
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = msg,
+                            selectedFolderIds = emptySet()
+                        )
+                    }
+                }
+                "RENAME_AUDIO" -> {
+                    if (pending.pendingNewName != null) {
+                        when (val res = repository.completeMediaStoreAudioRename(pending.targetUri, pending.pendingNewName)) {
+                            is FileActionResult.Success -> _uiState.update {
+                                it.copy(statusMessage = res.message, selectedAudioUris = emptySet())
+                            }
+                            is FileActionResult.Error -> _uiState.update { it.copy(statusMessage = res.message) }
+                            else -> Unit
+                        }
+                    }
+                    refreshAudioLibrary()
+                }
+                "DELETE_AUDIO" -> {
+                    val uris = pending.targetUris.ifEmpty { listOf(pending.targetUri) }
+                    repository.cleanupDeletedAudioUris(uris)
+                    val totalSucceeded = pending.completedCountBeforeConsent + uris.size
+                    val totalFailed = pending.failedCountBeforeConsent
+                    val msg = if (totalFailed > 0) {
+                        "Deleted $totalSucceeded of ${totalSucceeded + totalFailed} songs; $totalFailed failed."
+                    } else {
+                        if (totalSucceeded == 1) "Deleted 1 song." else "Deleted $totalSucceeded songs."
+                    }
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = msg,
+                            selectedAudioUris = emptySet()
+                        )
+                    }
+                    refreshAudioLibrary()
+                }
             }
             refreshLibrary()
         }
     }
 
+    fun renameAudio(track: AudioItem, newBaseName: String) {
+        if (!fileOpGuard.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isFileOperationInProgress = true) }
+            try {
+                val folderSiblings = _uiState.value.audioFolders
+                    .find { it.id == track.folderId }
+                    ?.tracks
+                    ?: _uiState.value.audioTracks
+                when (val result = repository.renameAudio(track, newBaseName, folderSiblings)) {
+                    is FileActionResult.Success -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = result.message,
+                                selectedAudioUris = emptySet()
+                            )
+                        }
+                        refreshAudioLibrary()
+                    }
+                    is FileActionResult.PartialSuccess -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = result.message,
+                                selectedAudioUris = emptySet()
+                            )
+                        }
+                        refreshAudioLibrary()
+                    }
+                    is FileActionResult.Error -> {
+                        _uiState.update { it.copy(statusMessage = result.message) }
+                    }
+                    is FileActionResult.RequiresUserConsent -> {
+                        _uiState.update { it.copy(pendingConsent = result) }
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(isFileOperationInProgress = false) }
+                fileOpGuard.set(false)
+            }
+        }
+    }
+
+    fun deleteAudioTracks(tracks: List<AudioItem>) {
+        if (tracks.isEmpty()) return
+        if (!fileOpGuard.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isFileOperationInProgress = true) }
+            try {
+                when (val result = repository.deleteAudioTracks(tracks)) {
+                    is FileActionResult.Success -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = result.message,
+                                selectedAudioUris = emptySet()
+                            )
+                        }
+                        refreshAudioLibrary()
+                    }
+                    is FileActionResult.PartialSuccess -> {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = result.message,
+                                selectedAudioUris = emptySet()
+                            )
+                        }
+                        refreshAudioLibrary()
+                    }
+                    is FileActionResult.Error -> {
+                        _uiState.update { it.copy(statusMessage = result.message) }
+                    }
+                    is FileActionResult.RequiresUserConsent -> {
+                        _uiState.update { it.copy(pendingConsent = result) }
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(isFileOperationInProgress = false) }
+                fileOpGuard.set(false)
+            }
+        }
+    }
+
     fun inspectVideoProperties(video: VideoItem) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isInspectingProperties = true, inspectedProperties = null) }
+            _uiState.update {
+                it.copy(
+                    isInspectingProperties = true,
+                    inspectedProperties = null,
+                    inspectedMultiVideoProperties = null,
+                    inspectedFolderProperties = null,
+                    inspectedAudioProperties = null,
+                    inspectedMultiAudioProperties = null
+                )
+            }
             val info = repository.inspectVideoProperties(video)
             _uiState.update { it.copy(isInspectingProperties = false, inspectedProperties = info) }
         }
     }
 
+    fun inspectMultipleVideoProperties(videos: List<VideoItem>) {
+        if (videos.isEmpty()) return
+        if (videos.size == 1) {
+            inspectVideoProperties(videos.first())
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInspectingProperties = true,
+                    inspectedProperties = null,
+                    inspectedMultiVideoProperties = null,
+                    inspectedFolderProperties = null,
+                    inspectedAudioProperties = null,
+                    inspectedMultiAudioProperties = null
+                )
+            }
+            val info = repository.inspectMultipleVideoProperties(videos)
+            _uiState.update { it.copy(isInspectingProperties = false, inspectedMultiVideoProperties = info) }
+        }
+    }
+
+    fun inspectFolderProperties(folders: List<VideoFolder>) {
+        if (folders.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInspectingProperties = true,
+                    inspectedProperties = null,
+                    inspectedMultiVideoProperties = null,
+                    inspectedFolderProperties = null,
+                    inspectedAudioProperties = null,
+                    inspectedMultiAudioProperties = null
+                )
+            }
+            val info = repository.inspectFoldersProperties(folders)
+            _uiState.update { it.copy(isInspectingProperties = false, inspectedFolderProperties = info) }
+        }
+    }
+
+    fun inspectAudioProperties(track: AudioItem) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInspectingProperties = true,
+                    inspectedProperties = null,
+                    inspectedMultiVideoProperties = null,
+                    inspectedFolderProperties = null,
+                    inspectedAudioProperties = null,
+                    inspectedMultiAudioProperties = null
+                )
+            }
+            val info = repository.inspectAudioProperties(track)
+            _uiState.update { it.copy(isInspectingProperties = false, inspectedAudioProperties = info) }
+        }
+    }
+
+    fun inspectMultipleAudioProperties(tracks: List<AudioItem>) {
+        if (tracks.isEmpty()) return
+        if (tracks.size == 1) {
+            inspectAudioProperties(tracks.first())
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isInspectingProperties = true,
+                    inspectedProperties = null,
+                    inspectedMultiVideoProperties = null,
+                    inspectedFolderProperties = null,
+                    inspectedAudioProperties = null,
+                    inspectedMultiAudioProperties = null
+                )
+            }
+            val info = repository.inspectMultipleAudioProperties(tracks)
+            _uiState.update { it.copy(isInspectingProperties = false, inspectedMultiAudioProperties = info) }
+        }
+    }
+
     fun clearInspectedProperties() {
-        _uiState.update { it.copy(inspectedProperties = null, isInspectingProperties = false) }
+        _uiState.update {
+            it.copy(
+                inspectedProperties = null,
+                inspectedMultiVideoProperties = null,
+                inspectedFolderProperties = null,
+                inspectedAudioProperties = null,
+                inspectedMultiAudioProperties = null,
+                isInspectingProperties = false
+            )
+        }
     }
 
     fun consumeStatusMessage() {
@@ -530,10 +1161,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshAudioLibrary() {
+        if (testAudioOverrideActive) return
         if (!isAudioScanning.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
-                rawAudioFlow.value = repository.scanAudioTracks()
+                val scanned = repository.scanAudioTracks()
+                if (!testAudioOverrideActive) {
+                    rawAudioFlow.value = scanned
+                }
             } catch (_: Exception) {
                 _uiState.update { it.copy(statusMessage = "Unable to scan music library") }
             } finally {
@@ -544,14 +1179,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun pullToRefreshAudio() {
-        if (!isAudioScanning.compareAndSet(false, true)) {
-            _uiState.update { it.copy(isAudioRefreshing = false) }
-            return
-        }
+        if (testAudioOverrideActive) return
+        if (!isAudioScanning.compareAndSet(false, true)) return
         viewModelScope.launch {
             _uiState.update { it.copy(isAudioRefreshing = true) }
             try {
-                rawAudioFlow.value = repository.scanAudioTracks()
+                val scanned = repository.scanAudioTracks()
+                if (!testAudioOverrideActive) {
+                    rawAudioFlow.value = scanned
+                }
             } catch (_: Exception) {
                 _uiState.update { it.copy(statusMessage = "Refresh failed. Try again.") }
             } finally {
@@ -567,10 +1203,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshAudioLibrarySilent() {
+        if (testAudioOverrideActive) return
         if (!isAudioScanning.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
-                rawAudioFlow.value = repository.scanAudioTracks()
+                val scanned = repository.scanAudioTracks()
+                if (!testAudioOverrideActive) {
+                    rawAudioFlow.value = scanned
+                }
             } catch (_: Exception) {
             } finally {
                 _uiState.update { it.copy(hasCompletedAudioScan = true) }
@@ -619,6 +1259,19 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { prefsRepository.setThemeMode(mode) }
+    }
+
+    fun setGlobalAppearanceMode(mode: com.example.data.model.GlobalAppearanceMode) {
+        viewModelScope.launch { prefsRepository.setGlobalAppearanceMode(mode) }
+    }
+
+    fun setLauncherIcon(icon: AppLauncherIcon) {
+        viewModelScope.launch {
+            prefsRepository.setLauncherIcon(icon)
+            withContext(Dispatchers.Default) {
+                LauncherIconManager.applyLauncherIcon(appContext, icon)
+            }
+        }
     }
 
     fun setDynamicColor(enabled: Boolean) {
@@ -702,7 +1355,62 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resetDockCustomization() {
-        viewModelScope.launch { prefsRepository.updateDockConfig(DockCustomizationConfig()) }
+        viewModelScope.launch { prefsRepository.resetMainDockSettings() }
+    }
+
+    fun updateMainDockAppearance(appearance: DockSurfaceAppearance) {
+        viewModelScope.launch { prefsRepository.updateMainDockAppearance(appearance) }
+    }
+
+    fun updateMusicControlPillAppearance(appearance: DockSurfaceAppearance) {
+        viewModelScope.launch { prefsRepository.updateMusicControlPillAppearance(appearance) }
+    }
+
+    fun updateMiniPlayerPillAppearance(appearance: DockSurfaceAppearance) {
+        viewModelScope.launch { prefsRepository.updateMiniPlayerPillAppearance(appearance) }
+    }
+
+    fun updatePlayerControlsAppearance(appearance: DockSurfaceAppearance) {
+        viewModelScope.launch { prefsRepository.updatePlayerControlsAppearance(appearance) }
+    }
+
+    fun resetMainDockSettings() {
+        viewModelScope.launch { prefsRepository.resetMainDockSettings() }
+    }
+
+    fun resetMusicControlPillAppearance() {
+        viewModelScope.launch { prefsRepository.resetMusicControlPillAppearance() }
+    }
+
+    fun resetMiniPlayerPillAppearance() {
+        viewModelScope.launch { prefsRepository.resetMiniPlayerPillAppearance() }
+    }
+
+    fun resetPlayerControlsAppearance() {
+        viewModelScope.launch { prefsRepository.resetPlayerControlsAppearance() }
+    }
+
+    fun setRemovePlayerControlsBackgroundPill(remove: Boolean) {
+        viewModelScope.launch { prefsRepository.setRemovePlayerControlsBackgroundPill(remove) }
+    }
+
+    fun updatePlayerControlButtonConfig(
+        id: VideoPlayerControlButtonId,
+        config: VideoPlayerButtonConfig
+    ) {
+        viewModelScope.launch { prefsRepository.updatePlayerControlButtonConfig(id, config) }
+    }
+
+    fun resetPlayerControlButtonConfig(id: VideoPlayerControlButtonId) {
+        viewModelScope.launch { prefsRepository.resetPlayerControlButtonConfig(id) }
+    }
+
+    fun resetAllPlayerControlButtonsConfig() {
+        viewModelScope.launch { prefsRepository.resetAllPlayerControlButtonsConfig() }
+    }
+
+    fun resetAllDockSettings() {
+        viewModelScope.launch { prefsRepository.resetAllDockSettings() }
     }
 
     fun updatePopupPlayerConfig(config: PopupPlayerConfig) {

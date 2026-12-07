@@ -9,8 +9,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,7 +49,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -70,18 +72,27 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import com.example.R
 import com.example.data.model.AudioFolder
 import com.example.data.model.AudioItem
+import com.example.data.model.GlobalAppearanceMode
 import com.example.player.MusicUiState
+import com.example.ui.components.ChromeGroupedLazyRowSurface
 import com.example.ui.components.EqualizerBarsIndicator
 import com.example.ui.components.MetadataChip
+import com.example.ui.components.SelectionStateIndicator
+import com.example.ui.components.VishGlassSurface
 import com.example.ui.components.VishImageLoaderProvider
 import com.example.ui.components.VishMotion
+import com.example.ui.components.VishPullToRefreshBox
+import com.example.ui.theme.LocalGlobalAppearanceMode
+import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.ui.icons.VishIcons
 import com.example.util.FormatUtils
 
-private enum class MusicBrowseMode {
+enum class MusicBrowseMode {
     SONGS, FOLDERS, FAVORITES
 }
 
@@ -99,11 +110,29 @@ fun MusicLibraryTab(
     onToggleFavourite: (AudioItem) -> Unit = {},
     onAddToQueue: (AudioItem) -> Unit = {},
     modifier: Modifier = Modifier,
-    reducedMotion: Boolean = false
+    reducedMotion: Boolean = false,
+    browseModeOverride: MusicBrowseMode? = null,
+    openedFolderIdOverride: String? = null,
+    onBrowseModeChanged: ((MusicBrowseMode) -> Unit)? = null,
+    onOpenedFolderIdChanged: ((String?) -> Unit)? = null,
+    selectedAudioUris: Set<String> = emptySet(),
+    isSelectionMode: Boolean = false,
+    onLongPressTrack: (AudioItem) -> Unit = {},
+    onToggleTrackSelection: (AudioItem) -> Unit = {}
 ) {
     val context = LocalContext.current
-    var browseMode by remember { mutableStateOf(MusicBrowseMode.SONGS) }
-    var openedFolderId by remember { mutableStateOf<String?>(null) }
+    var internalBrowseMode by remember { mutableStateOf(MusicBrowseMode.SONGS) }
+    var internalOpenedFolderId by remember { mutableStateOf<String?>(null) }
+    val browseMode = browseModeOverride ?: internalBrowseMode
+    val openedFolderId = if (onOpenedFolderIdChanged != null) openedFolderIdOverride else internalOpenedFolderId
+
+    fun setBrowseMode(next: MusicBrowseMode) {
+        if (onBrowseModeChanged != null) onBrowseModeChanged(next) else internalBrowseMode = next
+    }
+
+    fun setOpenedFolderId(next: String?) {
+        if (onOpenedFolderIdChanged != null) onOpenedFolderIdChanged(next) else internalOpenedFolderId = next
+    }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -148,9 +177,10 @@ fun MusicLibraryTab(
         }
     }
 
-    PullToRefreshBox(
+    VishPullToRefreshBox(
         isRefreshing = uiState.isAudioRefreshing,
         onRefresh = onPullToRefreshAudio,
+        reducedMotion = reducedMotion,
         modifier = modifier
             .fillMaxSize()
             .testTag("music_library_tab")
@@ -162,97 +192,52 @@ fun MusicLibraryTab(
                 top = 6.dp,
                 bottom = bottomInsetPadding
             ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             item(key = "music_header_controls") {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(bottom = 10.dp)
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState())
-                            .padding(end = 8.dp)
-                    ) {
-                        FilterChip(
-                            selected = browseMode == MusicBrowseMode.SONGS,
-                            onClick = {
-                                browseMode = MusicBrowseMode.SONGS
-                                openedFolderId = null
-                            },
-                            label = {
-                                Text(stringResource(R.string.music_tab_songs))
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            ),
-                            modifier = Modifier.testTag("music_mode_songs")
-                        )
-                        FilterChip(
-                            selected = browseMode == MusicBrowseMode.FOLDERS,
-                            onClick = { browseMode = MusicBrowseMode.FOLDERS },
-                            label = {
-                                Text(stringResource(R.string.music_tab_folders))
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            ),
-                            modifier = Modifier.testTag("music_mode_folders")
-                        )
-                        FilterChip(
-                            selected = browseMode == MusicBrowseMode.FAVORITES,
-                            onClick = {
-                                browseMode = MusicBrowseMode.FAVORITES
-                                openedFolderId = null
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (browseMode == MusicBrowseMode.FAVORITES) {
-                                        VishIcons.Favorite
-                                    } else {
-                                        VishIcons.FavoriteBorder
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = {
-                                val count = musicState.favouriteUris.size
-                                val base = stringResource(R.string.music_tab_favorites)
-                                Text(if (count > 0) "$base ($count)" else base)
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            ),
-                            modifier = Modifier.testTag("music_mode_favorites")
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = { audioFilePicker.launch(arrayOf("audio/*")) },
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("music_pick_file_button")
-                    ) {
-                        Icon(
-                            imageVector = VishIcons.FolderOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.music_pick_audio),
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
+                    AudioNavigationChip(
+                        label = stringResource(R.string.music_tab_songs),
+                        selected = browseMode == MusicBrowseMode.SONGS,
+                        reducedMotion = reducedMotion,
+                        onClick = {
+                            setBrowseMode(MusicBrowseMode.SONGS)
+                            setOpenedFolderId(null)
+                        },
+                        modifier = Modifier.testTag("music_mode_songs")
+                    )
+                    AudioNavigationChip(
+                        label = stringResource(R.string.music_tab_folders),
+                        selected = browseMode == MusicBrowseMode.FOLDERS,
+                        reducedMotion = reducedMotion,
+                        onClick = { setBrowseMode(MusicBrowseMode.FOLDERS) },
+                        modifier = Modifier.testTag("music_mode_folders")
+                    )
+                    val favCount = musicState.favouriteUris.size
+                    val favBase = stringResource(R.string.music_tab_favorites)
+                    AudioNavigationChip(
+                        label = if (favCount > 0) "$favBase ($favCount)" else favBase,
+                        selected = browseMode == MusicBrowseMode.FAVORITES,
+                        leadingIcon = if (browseMode == MusicBrowseMode.FAVORITES) {
+                            VishIcons.Favorite
+                        } else {
+                            VishIcons.FavoriteBorder
+                        },
+                        reducedMotion = reducedMotion,
+                        onClick = {
+                            setBrowseMode(MusicBrowseMode.FAVORITES)
+                            setOpenedFolderId(null)
+                        },
+                        modifier = Modifier.testTag("music_mode_favorites")
+                    )
                 }
             }
 
@@ -264,6 +249,7 @@ fun MusicLibraryTab(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(bottom = 10.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .clickable {
                                 audioPermissionLauncher.launch(requiredAudioScanPermission())
@@ -304,9 +290,11 @@ fun MusicLibraryTab(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(bottom = 8.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { openedFolderId = null }
+                            .clickable { setOpenedFolderId(null) }
                             .padding(vertical = 4.dp)
+                            .testTag("music_folder_back_header")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -322,16 +310,28 @@ fun MusicLibraryTab(
                         )
                     }
                 }
-                items(openedFolder.tracks, key = { it.uri }) { track ->
+                itemsIndexed(openedFolder.tracks, key = { _, track -> track.uri }) { index, track ->
+                    val isSelected = track.uri in selectedAudioUris
                     AudioTrackCard(
                         track = track,
                         isActive = musicState.currentTrack?.uri == track.uri,
                         isPlaying = musicState.currentTrack?.uri == track.uri && musicState.isPlaying,
                         isFavourite = track.uri in musicState.favouriteUris,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = isSelected,
                         reducedMotion = reducedMotion,
-                        onClick = { onPlayTrack(track, openedFolder.tracks) },
+                        onClick = {
+                            if (isSelectionMode) {
+                                onToggleTrackSelection(track)
+                            } else {
+                                onPlayTrack(track, openedFolder.tracks)
+                            }
+                        },
+                        onLongClick = { onLongPressTrack(track) },
                         onToggleFavourite = { onToggleFavourite(track) },
-                        onAddToQueue = { onAddToQueue(track) }
+                        onAddToQueue = { onAddToQueue(track) },
+                        groupIndex = index,
+                        groupCount = openedFolder.tracks.size
                     )
                 }
             } else if (browseMode == MusicBrowseMode.FOLDERS) {
@@ -344,10 +344,12 @@ fun MusicLibraryTab(
                         )
                     }
                 } else {
-                    items(uiState.audioFolders, key = { it.id }) { folder ->
+                    itemsIndexed(uiState.audioFolders, key = { _, folder -> folder.id }) { index, folder ->
                         AudioFolderCard(
                             folder = folder,
-                            onClick = { openedFolderId = folder.id }
+                            groupIndex = index,
+                            groupCount = uiState.audioFolders.size,
+                            onClick = { setOpenedFolderId(folder.id) }
                         )
                     }
                 }
@@ -390,16 +392,28 @@ fun MusicLibraryTab(
                         }
                     }
                 } else {
-                    items(favoriteTracks, key = { it.uri }) { track ->
+                    itemsIndexed(favoriteTracks, key = { _, track -> track.uri }) { index, track ->
+                        val isSelected = track.uri in selectedAudioUris
                         AudioTrackCard(
                             track = track,
                             isActive = musicState.currentTrack?.uri == track.uri,
                             isPlaying = musicState.currentTrack?.uri == track.uri && musicState.isPlaying,
                             isFavourite = true,
+                            isSelectionMode = isSelectionMode,
+                            isSelected = isSelected,
                             reducedMotion = reducedMotion,
-                            onClick = { onPlayTrack(track, favoriteTracks) },
+                            onClick = {
+                                if (isSelectionMode) {
+                                    onToggleTrackSelection(track)
+                                } else {
+                                    onPlayTrack(track, favoriteTracks)
+                                }
+                            },
+                            onLongClick = { onLongPressTrack(track) },
                             onToggleFavourite = { onToggleFavourite(track) },
-                            onAddToQueue = { onAddToQueue(track) }
+                            onAddToQueue = { onAddToQueue(track) },
+                            groupIndex = index,
+                            groupCount = favoriteTracks.size
                         )
                     }
                 }
@@ -413,16 +427,28 @@ fun MusicLibraryTab(
                         )
                     }
                 } else {
-                    items(uiState.audioTracks, key = { it.uri }) { track ->
+                    itemsIndexed(uiState.audioTracks, key = { _, track -> track.uri }) { index, track ->
+                        val isSelected = track.uri in selectedAudioUris
                         AudioTrackCard(
                             track = track,
                             isActive = musicState.currentTrack?.uri == track.uri,
                             isPlaying = musicState.currentTrack?.uri == track.uri && musicState.isPlaying,
                             isFavourite = track.uri in musicState.favouriteUris,
+                            isSelectionMode = isSelectionMode,
+                            isSelected = isSelected,
                             reducedMotion = reducedMotion,
-                            onClick = { onPlayTrack(track, uiState.audioTracks) },
+                            onClick = {
+                                if (isSelectionMode) {
+                                    onToggleTrackSelection(track)
+                                } else {
+                                    onPlayTrack(track, uiState.audioTracks)
+                                }
+                            },
+                            onLongClick = { onLongPressTrack(track) },
                             onToggleFavourite = { onToggleFavourite(track) },
-                            onAddToQueue = { onAddToQueue(track) }
+                            onAddToQueue = { onAddToQueue(track) },
+                            groupIndex = index,
+                            groupCount = uiState.audioTracks.size
                         )
                     }
                 }
@@ -487,7 +513,7 @@ fun AudioArtworkBox(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun AudioTrackCard(
     track: AudioItem,
@@ -496,31 +522,48 @@ fun AudioTrackCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isFavourite: Boolean = false,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     reducedMotion: Boolean = false,
     onToggleFavourite: (() -> Unit)? = null,
-    onAddToQueue: (() -> Unit)? = null
+    onAddToQueue: (() -> Unit)? = null,
+    groupIndex: Int = 0,
+    groupCount: Int = 1
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = null,
-        shape = RoundedCornerShape(18.dp),
+    ChromeGroupedLazyRowSurface(
+        index = groupIndex,
+        totalCount = groupCount,
+        dividerStartPadding = 76.dp,
+        isSelected = isSelected,
         modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .semantics { selected = isSelected }
             .testTag("audio_track_${track.title}")
     ) {
         val progressFraction = if (track.durationMs > 0L && track.lastPositionMs > 1000L) {
             (track.lastPositionMs.toFloat() / track.durationMs.toFloat()).coerceIn(0f, 1f)
         } else 0f
 
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (onLongClick != null) {
+                        Modifier.combinedClickable(
+                            onClick = onClick,
+                            onLongClick = onLongClick
+                        )
+                    } else {
+                        Modifier.clickable(onClick = onClick)
+                    }
+                )
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(10.dp)
+                    .padding(horizontal = 12.dp, vertical = 11.dp)
             ) {
                 AudioArtworkBox(
                     artUri = track.albumArtUri,
@@ -533,8 +576,12 @@ fun AudioTrackCard(
                 ) {
                     Text(
                         text = track.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                        color = if (isActive || isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -564,60 +611,67 @@ fun AudioTrackCard(
                     }
                 }
 
-                if (onToggleFavourite != null) {
-                    val heartScale by animateFloatAsState(
-                        targetValue = if (isFavourite) 1.15f else 1f,
-                        animationSpec = VishMotion.bouncySpring(),
-                        label = "audio_fav_scale_${track.uri}"
-                    )
-                    IconButton(
-                        onClick = onToggleFavourite,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isFavourite) VishIcons.Favorite else VishIcons.FavoriteBorder,
-                            contentDescription = "Favourite",
-                            tint = if (isFavourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .graphicsLayer {
-                                    scaleX = heartScale
-                                    scaleY = heartScale
-                                }
-                        )
-                    }
-                }
-
-                if (onAddToQueue != null) {
-                    IconButton(
-                        onClick = onAddToQueue,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = VishIcons.QueueAdd,
-                            contentDescription = "Add to queue",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
-
-                if (isActive) {
-                    EqualizerBarsIndicator(
-                        isPlaying = isPlaying,
-                        color = MaterialTheme.colorScheme.primary,
-                        reducedMotion = reducedMotion,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .testTag("audio_track_equalizer_${track.title}")
+                if (isSelectionMode) {
+                    SelectionStateIndicator(
+                        isSelected = isSelected,
+                        modifier = Modifier.testTag("audio_selection_indicator_${track.title}")
                     )
                 } else {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Play",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    if (onToggleFavourite != null) {
+                        val heartScale by animateFloatAsState(
+                            targetValue = if (isFavourite) 1.15f else 1f,
+                            animationSpec = VishMotion.bouncySpring(),
+                            label = "audio_fav_scale_${track.uri}"
+                        )
+                        IconButton(
+                            onClick = onToggleFavourite,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isFavourite) VishIcons.Favorite else VishIcons.FavoriteBorder,
+                                contentDescription = "Favourite",
+                                tint = if (isFavourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .graphicsLayer {
+                                        scaleX = heartScale
+                                        scaleY = heartScale
+                                    }
+                            )
+                        }
+                    }
+
+                    if (onAddToQueue != null) {
+                        IconButton(
+                            onClick = onAddToQueue,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = VishIcons.QueueAdd,
+                                contentDescription = "Add to queue",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+
+                    if (isActive) {
+                        EqualizerBarsIndicator(
+                            isPlaying = isPlaying,
+                            color = MaterialTheme.colorScheme.primary,
+                            reducedMotion = reducedMotion,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .testTag("audio_track_equalizer_${track.title}")
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Play",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
 
@@ -641,24 +695,25 @@ fun AudioTrackCard(
 }
 
 @Composable
-private fun AudioFolderCard(
+internal fun AudioFolderCard(
     folder: AudioFolder,
+    groupIndex: Int = 0,
+    groupCount: Int = 1,
     onClick: () -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+    ChromeGroupedLazyRowSurface(
+        index = groupIndex,
+        totalCount = groupCount,
+        dividerStartPadding = 80.dp,
+        modifier = Modifier.testTag("audio_folder_card_${folder.id}")
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
             AudioArtworkBox(
                 artUri = folder.previewArtUri,
@@ -670,7 +725,7 @@ private fun AudioFolderCard(
             ) {
                 Text(
                     text = folder.name,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -685,6 +740,12 @@ private fun AudioFolderCard(
                     }
                 }
             }
+            Icon(
+                imageVector = VishIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
@@ -739,6 +800,39 @@ private fun EmptyMusicState(
             }
         }
     }
+}
+
+@Composable
+private fun AudioNavigationChip(
+    label: String,
+    selected: Boolean,
+    reducedMotion: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null
+) {
+    // Inline scrolling filter chips belong to the content layer (not floating navigation chrome),
+    // so keep them lightweight tonal pills without heavy Glass blur stacking.
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        leadingIcon = leadingIcon?.let { icon ->
+            {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        },
+        label = { Text(label) },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+        ),
+        modifier = modifier
+    )
 }
 
 fun hasDeviceAudioPermission(context: Context): Boolean {

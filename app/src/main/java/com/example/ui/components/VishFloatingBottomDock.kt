@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -80,10 +82,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -97,12 +103,23 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.model.DockCustomizationConfig
 import com.example.data.model.DockDestination
@@ -110,6 +127,7 @@ import com.example.data.model.DockIndicatorAnimation
 import com.example.data.model.DockIndicatorStyle
 import com.example.data.model.DockPillStyle
 import com.example.data.model.DockSearchButtonStyle
+import com.example.data.model.DockSurfaceAppearance
 import com.example.ui.icons.VishIcons
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.LocalIsAmoledBlack
@@ -127,6 +145,70 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val DOCK_LONG_PRESS_ACTIVATE_MS = 260L
+
+/**
+ * Pure geometry and hit-testing math for the Separate Dock Play button's
+ * long-press circular Close popup positioned directly above the Play icon.
+ */
+internal object DockPlayPopupMath {
+    const val LONG_PRESS_THRESHOLD_MS: Long = 320L
+    val POPUP_CIRCLE_SIZE: Dp = 62.dp
+    val POPUP_SLOT_BOX_SIZE: Dp = 76.dp
+    val POPUP_OFFSET_X: Dp = 0.dp
+    val POPUP_OFFSET_Y: Dp = (-92).dp
+    val POPUP_ENTER_RADIUS: Dp = 46.dp
+    val POPUP_EXIT_RADIUS: Dp = 54.dp
+
+    fun popupCenterInButtonLocal(
+        buttonSize: IntSize,
+        popupOffsetPx: Offset
+    ): Offset = Offset(
+        x = (buttonSize.width / 2f) + popupOffsetPx.x,
+        y = (buttonSize.height / 2f) + popupOffsetPx.y
+    )
+
+    fun isPointerInActivationArea(
+        pointerPos: Offset,
+        buttonSize: IntSize,
+        popupOffsetPx: Offset,
+        enterRadiusPx: Float,
+        exitRadiusPx: Float,
+        wasHighlighted: Boolean
+    ): Boolean {
+        val center = popupCenterInButtonLocal(buttonSize, popupOffsetPx)
+        val distance = hypot(pointerPos.x - center.x, pointerPos.y - center.y)
+        val threshold = if (wasHighlighted) exitRadiusPx else enterRadiusPx
+        return distance <= threshold
+    }
+}
+
+/**
+ * Aligns the popup's exact center directly above the Separate Dock Play icon's center,
+ * recalculating automatically across dock size, screen width, and system inset changes.
+ */
+internal class CenteredAboveAnchorPopupPositionProvider(
+    private val centerOffsetPx: Offset
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize
+    ): IntOffset {
+        val anchorCenterX = anchorBounds.left + anchorBounds.width / 2f
+        val anchorCenterY = anchorBounds.top + anchorBounds.height / 2f
+        val desiredCenterX = anchorCenterX + centerOffsetPx.x
+        val desiredCenterY = anchorCenterY + centerOffsetPx.y
+        val rawX = (desiredCenterX - popupContentSize.width / 2f).roundToInt()
+        val rawY = (desiredCenterY - popupContentSize.height / 2f).roundToInt()
+        val maxX = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
+        val maxY = (windowSize.height - popupContentSize.height).coerceAtLeast(0)
+        return IntOffset(
+            x = rawX.coerceIn(0, maxX),
+            y = rawY.coerceIn(0, maxY)
+        )
+    }
+}
 
 /** Normalizes globe rotation angle cleanly so 360° and 0° project identically with no jump. */
 internal fun dockGlobeRotationDegrees(phase: Float): Float = ((phase % 360f + 360f) % 360f) - 135f
@@ -152,6 +234,8 @@ fun VishFloatingBottomDock(
     modifier: Modifier = Modifier,
     reducedMotion: Boolean = false,
     dockConfig: DockCustomizationConfig = DockCustomizationConfig(),
+    appearance: DockSurfaceAppearance = DockSurfaceAppearance.DefaultMainDock,
+    miniPlayerAppearance: DockSurfaceAppearance? = null,
     @Suppress("UNUSED_PARAMETER") onReorderDestinations: (List<DockDestination>) -> Unit = {},
     isResumeActivePlaying: Boolean = false,
     isDockedMusicActive: Boolean = false,
@@ -164,9 +248,12 @@ fun VishFloatingBottomDock(
     hasLoadedMusic: Boolean = isDockedMusicActive,
     onDockButtonBoundsChanged: ((Rect) -> Unit)? = null,
     onDockSwipeUpDrag: ((Float) -> Unit)? = null,
-    onDockSwipeUpEnd: ((totalDy: Float, velocityY: Float, wasCancelled: Boolean) -> Unit)? = null
+    onDockSwipeUpEnd: ((totalDy: Float, velocityY: Float, wasCancelled: Boolean) -> Unit)? = null,
+    onStopMusicAndCloseMiniPlayer: (() -> Unit)? = null
 ) {
     if (!dockConfig.isVisible) return
+
+    val normAppearance = appearance.normalized()
 
     val orderedDestinations = DockDestination.DEFAULT_ORDER
     val count = orderedDestinations.size
@@ -184,6 +271,9 @@ fun VishFloatingBottomDock(
 
     var isGestureNavigating by remember { mutableStateOf(false) }
     var isSettlingFromDrag by remember { mutableStateOf(false) }
+    var isDockTouched by remember { mutableStateOf(false) }
+    var touchPositionInPill by remember { mutableStateOf<Offset?>(null) }
+    var lensVelocityRatio by remember { mutableFloatStateOf(0f) }
     var hoveredDestination by remember { mutableStateOf<DockDestination?>(null) }
     var dragOverEdgeRatio by remember { mutableFloatStateOf(0f) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
@@ -197,6 +287,27 @@ fun VishFloatingBottomDock(
     val useInstantMotion = reducedMotion ||
         !animatorsEnabled ||
         dockConfig.indicatorAnimation == DockIndicatorAnimation.INSTANT
+
+    val navLensLift by animateFloatAsState(
+        targetValue = when {
+            isGestureNavigating -> 1f
+            isDockTouched -> 0.42f
+            else -> 0f
+        },
+        animationSpec = if (useInstantMotion) snap() else spring(
+            dampingRatio = 0.72f,
+            stiffness = 520f
+        ),
+        label = "dock_nav_lens_lift"
+    )
+    val smoothLensVelocity by animateFloatAsState(
+        targetValue = if (isGestureNavigating && !useInstantMotion) lensVelocityRatio else 0f,
+        animationSpec = if (useInstantMotion) snap() else spring(
+            dampingRatio = 0.78f,
+            stiffness = 420f
+        ),
+        label = "dock_nav_lens_velocity"
+    )
 
     // When no external pager drives pagePosition, smoothly spring the indicator between selections.
     LaunchedEffect(selectedPillIndex, useInstantMotion, dockConfig.indicatorAnimation, pagePosition == null) {
@@ -253,10 +364,8 @@ fun VishFloatingBottomDock(
 
     val isAmoledBlack = LocalIsAmoledBlack.current
     val pillHeight = dockPillHeightDp(dockConfig)
-    val pillCorner = when (dockConfig.pillStyle) {
-        DockPillStyle.SOFT_CAPSULE -> 24.dp
-        else -> 34.dp
-    }
+    val pillCorner = normAppearance.cornerRadiusDp.dp
+    val pillShape = RoundedCornerShape(pillCorner)
     val pillColor = when {
         isAmoledBlack -> AmoledBlack
         dockConfig.pillStyle == DockPillStyle.SOFT_CAPSULE -> MaterialTheme.colorScheme.surfaceContainerHighest
@@ -268,6 +377,15 @@ fun VishFloatingBottomDock(
         dockConfig.pillStyle == DockPillStyle.FLOATING_PILL -> 10.dp
         else -> 14.dp
     }
+    val resolvedVisuals = rememberDockResolvedVisuals(
+        appearance = normAppearance,
+        m3BaseColor = pillColor,
+        m3BorderColor = MaterialTheme.colorScheme.outlineVariant,
+        m3ShadowElevation = pillElevation,
+        m3TonalElevation = if (isAmoledBlack) 0.dp else 4.dp,
+        glassTintColor = MaterialTheme.colorScheme.primaryContainer,
+        activeHighlightColor = if (isGestureNavigating) MaterialTheme.colorScheme.primary else null
+    )
 
     Box(
         contentAlignment = Alignment.Center,
@@ -276,46 +394,75 @@ fun VishFloatingBottomDock(
             .navigationBarsPadding()
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
+        BoxWithConstraints(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
         ) {
-            // Left: Main 4-item floating pill supporting tap, pager sync, and long-press drag preview
-            Surface(
-                color = pillColor,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                shape = RoundedCornerShape(pillCorner),
-                shadowElevation = pillElevation,
-                tonalElevation = if (isAmoledBlack) 0.dp else 4.dp,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isGestureNavigating) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    }
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(pillHeight)
-                    .graphicsLayer {
-                        scaleX = pillElasticScaleX
-                        scaleY = pillElasticScaleY
-                        translationX = pillElasticOffsetDp.dp.toPx()
-                    }
-                    .testTag("vish_floating_bottom_dock")
+            val buttonReserve = if (dockConfig.showPlayResumeButton) {
+                pillHeight + dockConfig.dockSpacingDp.dp
+            } else {
+                0.dp
+            }
+            val availablePillWidth = (maxWidth - buttonReserve).coerceAtLeast(156.dp)
+            val targetPillWidth = computeInterpolatedPillWidthDp(
+                availableWidth = availablePillWidth,
+                minSafeWidth = 156.dp,
+                lengthFraction = normAppearance.lengthFraction
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                BoxWithConstraints(
+                // Left: Main 4-item floating pill supporting tap, pager sync, and long-press drag preview
+                Surface(
+                    color = resolvedVisuals.surfaceColor,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shape = pillShape,
+                    shadowElevation = resolvedVisuals.shadowElevation,
+                    tonalElevation = resolvedVisuals.tonalElevation,
+                    border = resolvedVisuals.borderStroke,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 6.dp, vertical = 5.dp)
+                        .width(targetPillWidth)
+                        .height(pillHeight)
+                        .graphicsLayer {
+                            scaleX = pillElasticScaleX
+                            scaleY = pillElasticScaleY
+                            translationX = pillElasticOffsetDp.dp.toPx()
+                        }
+                        .liquidGlassAmbientShadow(
+                            visuals = resolvedVisuals,
+                            shape = pillShape
+                        )
+                        .testTag("vish_floating_bottom_dock")
                 ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        DockGlassBackdropLayer(
+                            visuals = resolvedVisuals,
+                            shape = pillShape,
+                            reducedMotion = reducedMotion,
+                            interaction = GlassInteractionState(
+                                isPressed = isDockTouched || isGestureNavigating,
+                                pressPosition = touchPositionInPill,
+                                dragVelocityX = smoothLensVelocity,
+                                lensLift = navLensLift
+                            ),
+                            modifier = Modifier.matchParentSize()
+                        )
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    horizontal = if (targetPillWidth < 196.dp) 4.dp else 6.dp,
+                                    vertical = 5.dp
+                                )
+                        ) {
                     val slotWidthDp = maxWidth / count
                     val slotWidthPx = with(LocalDensity.current) { slotWidthDp.toPx() }.coerceAtLeast(1f)
-                    val isCompactWidth = maxWidth < 260.dp
+                    val isCompactWidth = maxWidth < 240.dp
 
                     val showIndicator = hasPillSelection || isGestureNavigating || isSettlingFromDrag
                     if (showIndicator) {
@@ -327,20 +474,30 @@ fun VishFloatingBottomDock(
                                 val nearestSlot = pos.roundToInt().toFloat()
                                 val distanceMid = abs(abs(pos - nearestSlot) - 0.5f)
                                 val midTransition = (1f - distanceMid * 2f).coerceIn(0f, 1f)
+                                val velocityStretch = if (resolvedVisuals.isGlass && !useInstantMotion) {
+                                    (abs(smoothLensVelocity) * 0.14f).coerceIn(0f, 0.14f)
+                                } else {
+                                    0f
+                                }
+                                val liftExpand = if (resolvedVisuals.isGlass && !useInstantMotion) {
+                                    navLensLift * 0.08f
+                                } else {
+                                    0f
+                                }
                                 val gestureBoost = if (isGestureNavigating) 0.06f else 0f
                                 val stretch = if (
                                     useInstantMotion ||
                                     dockConfig.indicatorAnimation != DockIndicatorAnimation.JELLY_SPRING
                                 ) {
-                                    0f
+                                    velocityStretch
                                 } else {
-                                    (midTransition * 0.22f + gestureBoost).coerceIn(0f, 0.28f)
+                                    (midTransition * 0.22f + gestureBoost + velocityStretch).coerceIn(0f, 0.34f)
                                 }
 
                                 translationX = pos * slotWidthPx
                                 if (dockConfig.indicatorStyle != DockIndicatorStyle.UNDERLINE) {
-                                    scaleX = 1f + stretch
-                                    scaleY = 1f - stretch * 0.32f
+                                    scaleX = 1f + stretch + liftExpand
+                                    scaleY = (1f - stretch * 0.28f + liftExpand * 0.85f).coerceIn(0.86f, 1.16f)
                                 } else {
                                     scaleX = 1f + stretch * 0.45f
                                 }
@@ -348,23 +505,51 @@ fun VishFloatingBottomDock(
 
                         when (dockConfig.indicatorStyle) {
                             DockIndicatorStyle.PILL -> {
-                                Box(
-                                    modifier = indicatorModifier
-                                        .clip(RoundedCornerShape(28.dp))
-                                        .background(MaterialTheme.colorScheme.primaryContainer)
-                                )
+                                if (resolvedVisuals.isGlass) {
+                                    LiquidGlassActiveLens(
+                                        shape = RoundedCornerShape(28.dp),
+                                        accentColor = MaterialTheme.colorScheme.primary,
+                                        isLightSurface = resolvedVisuals.isLightGlassSurface,
+                                        liftProgress = navLensLift,
+                                        velocityRatio = smoothLensVelocity,
+                                        reducedMotion = reducedMotion,
+                                        blurRadiusDp = (resolvedVisuals.blurRadiusDp.value * 0.35f).coerceIn(0f, 6f),
+                                        modifier = indicatorModifier.testTag("liquid_glass_active_lens")
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = indicatorModifier
+                                            .clip(RoundedCornerShape(28.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                    )
+                                }
                             }
                             DockIndicatorStyle.CIRCLE -> {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = indicatorModifier
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(pillHeight - 10.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primaryContainer)
-                                    )
+                                    if (resolvedVisuals.isGlass) {
+                                        LiquidGlassActiveLens(
+                                            shape = CircleShape,
+                                            accentColor = MaterialTheme.colorScheme.primary,
+                                            isLightSurface = resolvedVisuals.isLightGlassSurface,
+                                            liftProgress = navLensLift,
+                                            velocityRatio = smoothLensVelocity,
+                                            reducedMotion = reducedMotion,
+                                            blurRadiusDp = (resolvedVisuals.blurRadiusDp.value * 0.35f).coerceIn(0f, 6f),
+                                            modifier = Modifier
+                                                .size(pillHeight - 10.dp)
+                                                .testTag("liquid_glass_active_lens")
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(pillHeight - 10.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                        )
+                                    }
                                 }
                             }
                             DockIndicatorStyle.UNDERLINE -> {
@@ -388,8 +573,16 @@ fun VishFloatingBottomDock(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .pointerInput(orderedDestinations, slotWidthPx, count, useInstantMotion, dockConfig.indicatorAnimation) {
+                            .pointerInput(
+                                orderedDestinations,
+                                slotWidthPx,
+                                count,
+                                useInstantMotion,
+                                dockConfig.indicatorAnimation,
+                                resolvedVisuals.isGlass
+                            ) {
                                 val touchSlop = viewConfiguration.touchSlop
+                                val velocityTracker = VelocityTracker()
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
                                     val downPos = down.position
@@ -399,11 +592,18 @@ fun VishFloatingBottomDock(
                                         .coerceAtLeast(0)
                                         .toFloat()
 
+                                    isDockTouched = true
+                                    touchPositionInPill = downPos
+                                    lensVelocityRatio = 0f
+                                    velocityTracker.resetTracking()
+                                    velocityTracker.addPosition(down.uptimeMillis, downPos)
+
                                     var navigating = false
                                     var movedBeforeLongPress = false
                                     var completedWithUp = false
                                     var lastX = downPos.x
                                     var localPreview: DockDestination? = null
+                                    var dragAnimJob: Job? = null
 
                                     fun slotIndexForX(xPx: Float): Int =
                                         (xPx / slotWidthPx).toInt().coerceIn(0, count - 1)
@@ -418,7 +618,8 @@ fun VishFloatingBottomDock(
                                         }
 
                                         val continuous = unclamped.coerceIn(0f, maxSlotIndex)
-                                        scope.launch {
+                                        dragAnimJob?.cancel()
+                                        dragAnimJob = scope.launch {
                                             if (snapImmediately || useInstantMotion) {
                                                 dragSlotAnimatable.snapTo(continuous)
                                             } else {
@@ -443,7 +644,7 @@ fun VishFloatingBottomDock(
                                         }
                                     }
 
-                                    fun activateDrag(atXPx: Float) {
+                                    fun activateDrag(atXPx: Float, hapticLongPress: Boolean = true) {
                                         if (navigating) return
                                         navigating = true
                                         settleJob?.cancel()
@@ -452,14 +653,20 @@ fun VishFloatingBottomDock(
                                         scope.launch { dragSlotAnimatable.snapTo(startPos) }
                                         isGestureNavigating = true
                                         latestOnDragActiveChange(true)
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        haptic.performHapticFeedback(
+                                            if (hapticLongPress) {
+                                                HapticFeedbackType.LongPress
+                                            } else {
+                                                HapticFeedbackType.TextHandleMove
+                                            }
+                                        )
                                         updateDragFromX(atXPx, snapImmediately = false)
                                     }
 
                                     val longPressJob = scope.launch {
                                         delay(DOCK_LONG_PRESS_ACTIVATE_MS)
                                         if (!movedBeforeLongPress && !navigating) {
-                                            activateDrag(downPos.x)
+                                            activateDrag(downPos.x, hapticLongPress = true)
                                         }
                                     }
 
@@ -481,6 +688,9 @@ fun VishFloatingBottomDock(
                                                 break
                                             }
 
+                                            touchPositionInPill = change.position
+                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+
                                             val elapsedMs = change.uptimeMillis - down.uptimeMillis
                                             val totalDx = change.position.x - downPos.x
                                             val totalDy = change.position.y - downPos.y
@@ -488,15 +698,25 @@ fun VishFloatingBottomDock(
 
                                             if (!navigating && !movedBeforeLongPress && elapsedMs >= DOCK_LONG_PRESS_ACTIVATE_MS) {
                                                 longPressJob.cancel()
-                                                activateDrag(downPos.x)
+                                                activateDrag(downPos.x, hapticLongPress = true)
                                                 if (distance > 1f) {
                                                     updateDragFromX(change.position.x, snapImmediately = true)
                                                 }
                                                 if (change.positionChanged()) change.consume()
                                             } else if (!navigating && !movedBeforeLongPress && distance > touchSlop) {
-                                                movedBeforeLongPress = true
                                                 longPressJob.cancel()
+                                                if (resolvedVisuals.isGlass && abs(totalDx) > abs(totalDy) * 1.15f) {
+                                                    // Direct horizontal slide across Glass dock engages live NavLens smoothly
+                                                    activateDrag(change.position.x, hapticLongPress = false)
+                                                    val vx = velocityTracker.calculateVelocity().x
+                                                    lensVelocityRatio = (vx / 1400f).coerceIn(-1f, 1f)
+                                                    if (change.positionChanged()) change.consume()
+                                                } else {
+                                                    movedBeforeLongPress = true
+                                                }
                                             } else if (navigating) {
+                                                val vx = velocityTracker.calculateVelocity().x
+                                                lensVelocityRatio = (vx / 1400f).coerceIn(-1f, 1f)
                                                 updateDragFromX(change.position.x, snapImmediately = true)
                                                 if (change.positionChanged()) change.consume()
                                             }
@@ -506,6 +726,9 @@ fun VishFloatingBottomDock(
                                         throw cancelled
                                     } finally {
                                         longPressJob.cancel()
+                                        isDockTouched = false
+                                        touchPositionInPill = null
+                                        lensVelocityRatio = 0f
                                         if (navigating) {
                                             val previewTarget = localPreview ?: orderedDestinations[slotIndexForX(lastX)]
                                             isGestureNavigating = false
@@ -619,6 +842,7 @@ fun VishFloatingBottomDock(
                             }
                         }
                     }
+                    }
                 }
             }
 
@@ -641,14 +865,17 @@ fun VishFloatingBottomDock(
                         buttonSize = pillHeight,
                         iconScale = dockConfig.iconScale,
                         style = dockConfig.searchButtonStyle,
+                        appearance = miniPlayerAppearance ?: normAppearance,
                         reducedMotion = reducedMotion,
                         dockedMorphFraction = dockedMorphFraction,
                         onClick = onPlayResume,
                         onBoundsChanged = onDockButtonBoundsChanged,
                         onSwipeUpDrag = onDockSwipeUpDrag,
-                        onSwipeUpEnd = onDockSwipeUpEnd
+                        onSwipeUpEnd = onDockSwipeUpEnd,
+                        onStopMusicAndCloseMiniPlayer = onStopMusicAndCloseMiniPlayer
                     )
                 }
+            }
             }
         }
     }
@@ -663,25 +890,77 @@ private fun SeparateCircularPlayResumeButton(
     buttonSize: Dp,
     iconScale: Float,
     style: DockSearchButtonStyle,
+    appearance: DockSurfaceAppearance = DockSurfaceAppearance.DefaultMainDock,
     reducedMotion: Boolean,
     dockedMorphFraction: (() -> Float)?,
     onClick: () -> Unit,
     onBoundsChanged: ((Rect) -> Unit)? = null,
     onSwipeUpDrag: ((Float) -> Unit)? = null,
-    onSwipeUpEnd: ((totalDy: Float, velocityY: Float, wasCancelled: Boolean) -> Unit)? = null
+    onSwipeUpEnd: ((totalDy: Float, velocityY: Float, wasCancelled: Boolean) -> Unit)? = null,
+    onStopMusicAndCloseMiniPlayer: (() -> Unit)? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val latestOnClick by rememberUpdatedState(onClick)
     val latestOnBoundsChanged by rememberUpdatedState(onBoundsChanged)
     val latestOnSwipeUpDrag by rememberUpdatedState(onSwipeUpDrag)
     val latestOnSwipeUpEnd by rememberUpdatedState(onSwipeUpEnd)
+    val latestOnStopMusicAndCloseMiniPlayer by rememberUpdatedState(onStopMusicAndCloseMiniPlayer)
+
+    val canShowLongPressPopup = onStopMusicAndCloseMiniPlayer != null
+    var isLongPressPopupVisible by remember { mutableStateOf(false) }
+    var isPopupTargetHighlighted by remember { mutableStateOf(false) }
+    var gestureResetNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(canShowLongPressPopup) {
+        if (!canShowLongPressPopup) {
+            isLongPressPopupVisible = false
+            isPopupTargetHighlighted = false
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                isLongPressPopupVisible = false
+                isPopupTargetHighlighted = false
+                gestureResetNonce++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            isLongPressPopupVisible = false
+            isPopupTargetHighlighted = false
+        }
+    }
+
+    val popupOffsetPx = remember(density) {
+        with(density) {
+            Offset(
+                x = DockPlayPopupMath.POPUP_OFFSET_X.toPx(),
+                y = DockPlayPopupMath.POPUP_OFFSET_Y.toPx()
+            )
+        }
+    }
+    val popupEnterRadiusPx = remember(density) {
+        with(density) { DockPlayPopupMath.POPUP_ENTER_RADIUS.toPx() }
+    }
+    val popupExitRadiusPx = remember(density) {
+        with(density) { DockPlayPopupMath.POPUP_EXIT_RADIUS.toPx() }
+    }
+    val popupPositionProvider = remember(popupOffsetPx) {
+        CenteredAboveAnchorPopupPositionProvider(popupOffsetPx)
+    }
 
     val scale by animateFloatAsState(
         targetValue = when {
+            isLongPressPopupVisible -> 0.88f
             isPressed -> 0.90f
             isPlaying && !reducedMotion -> 1.03f
             else -> 1f
@@ -755,132 +1034,502 @@ private fun SeparateCircularPlayResumeButton(
     )
     val actionDesc = stringResource(R.string.dock_play_resume)
 
-    Surface(
-        color = animatedContainer,
-        contentColor = animatedContent,
-        shape = CircleShape,
-        shadowElevation = 10.dp,
-        tonalElevation = 4.dp,
-        border = borderStroke,
-        modifier = Modifier
-            .size(buttonSize)
-            .minimumInteractiveComponentSize()
-            .onGloballyPositioned { coords ->
-                latestOnBoundsChanged?.invoke(coords.boundsInRoot())
-            }
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                // Smoothly coordinate visibility while the unified morph container occupies the Dock circle bounds
-                val dockedFrac = dockedMorphFraction?.invoke()
-                alpha = if (hasLoadedMusic && dockedFrac != null) {
-                    val away = (1f - dockedFrac).coerceIn(0f, 1f)
-                    when {
-                        away <= 0.015f -> 1f
-                        away < 0.22f -> 0f
-                        away < 0.58f -> ((away - 0.22f) / 0.36f).coerceIn(0f, 1f)
-                        else -> 1f
-                    }
-                } else {
-                    1f
+    val buttonVisuals = rememberDockResolvedVisuals(
+        appearance = appearance,
+        m3BaseColor = animatedContainer,
+        m3BorderColor = null,
+        m3ShadowElevation = 10.dp,
+        m3TonalElevation = 4.dp,
+        glassTintColor = animatedContainer,
+        activeHighlightColor = if (isPlaying || isDockedMusicActive || hasLoadedMusic) {
+            MaterialTheme.colorScheme.primary
+        } else null
+    )
+    val effectiveSurfaceColor = if (buttonVisuals.isGlass) Color.Transparent else animatedContainer
+    val effectiveContentColor = if (buttonVisuals.isGlass) {
+        if (isPlaying || isDockedMusicActive || hasLoadedMusic) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
+    } else {
+        animatedContent
+    }
+    val effectiveBorder = if (buttonVisuals.isGlass) buttonVisuals.borderStroke else borderStroke
+
+    Box(contentAlignment = Alignment.Center) {
+        Surface(
+            color = effectiveSurfaceColor,
+            contentColor = effectiveContentColor,
+            shape = CircleShape,
+            shadowElevation = buttonVisuals.shadowElevation,
+            tonalElevation = buttonVisuals.tonalElevation,
+            border = effectiveBorder,
+            modifier = Modifier
+                .size(buttonSize)
+                .minimumInteractiveComponentSize()
+                .onGloballyPositioned { coords ->
+                    latestOnBoundsChanged?.invoke(coords.boundsInRoot())
                 }
-            }
-            .clip(CircleShape)
-            .indication(interactionSource, LocalIndication.current)
-            .pointerInput(hasLoadedMusic) {
-                val touchSlop = viewConfiguration.touchSlop.coerceAtLeast(10f)
-                val velocityTracker = VelocityTracker()
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val press = PressInteraction.Press(down.position)
-                    scope.launch { interactionSource.emit(press) }
-                    velocityTracker.resetTracking()
-                    velocityTracker.addPosition(down.uptimeMillis, down.position)
-
-                    var totalDx = 0f
-                    var totalDy = 0f
-                    var swipingUp = false
-                    var cancelled = false
-
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                        if (change == null) {
-                            cancelled = true
-                            break
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    // Smoothly coordinate visibility while the unified morph container occupies the Dock circle bounds
+                    val dockedFrac = dockedMorphFraction?.invoke()
+                    alpha = if (hasLoadedMusic && dockedFrac != null) {
+                        val away = (1f - dockedFrac).coerceIn(0f, 1f)
+                        when {
+                            away <= 0.015f -> 1f
+                            away < 0.22f -> 0f
+                            away < 0.58f -> ((away - 0.22f) / 0.36f).coerceIn(0f, 1f)
+                            else -> 1f
                         }
-                        if (change.changedToUpIgnoreConsumed()) {
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            break
-                        }
-                        if (!swipingUp && change.isConsumed) {
-                            cancelled = true
-                            break
-                        }
-                        val delta = change.positionChange()
-                        totalDx += delta.x
-                        totalDy += delta.y
+                    } else {
+                        1f
+                    }
+                }
+                .liquidGlassAmbientShadow(
+                    visuals = buttonVisuals,
+                    shape = CircleShape
+                )
+                .clip(CircleShape)
+                .indication(interactionSource, LocalIndication.current)
+                .pointerInput(hasLoadedMusic, canShowLongPressPopup, gestureResetNonce) {
+                    val touchSlop = viewConfiguration.touchSlop.coerceAtLeast(10f)
+                    val velocityTracker = VelocityTracker()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val press = PressInteraction.Press(down.position)
+                        scope.launch { interactionSource.emit(press) }
+                        velocityTracker.resetTracking()
+                        velocityTracker.addPosition(down.uptimeMillis, down.position)
 
-                        if (!swipingUp && latestOnSwipeUpDrag != null && (abs(totalDy) > touchSlop || abs(totalDx) > touchSlop)) {
-                            if (totalDy < -touchSlop && abs(totalDy) >= abs(totalDx) * 0.9f) {
-                                swipingUp = true
-                                scope.launch { interactionSource.emit(PressInteraction.Cancel(press)) }
-                                if (!reducedMotion) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        var totalDx = 0f
+                        var totalDy = 0f
+                        var swipingUp = false
+                        var longPressPopupActive = false
+                        var isPopupHighlighted = false
+                        var movedPastSlop = false
+                        var pointerReleased = false
+                        var cancelled = false
+                        val allowPopup = latestOnStopMusicAndCloseMiniPlayer != null
+
+                        try {
+                            // Phase 1: Distinguish normal tap, immediate swipe-up, and long-press popup
+                            var remainingMs = DockPlayPopupMath.LONG_PRESS_THRESHOLD_MS
+                            while (!swipingUp && !longPressPopupActive && !movedPastSlop && !pointerReleased && !cancelled) {
+                                val event = if (allowPopup) {
+                                    withTimeoutOrNull(remainingMs) { awaitPointerEvent() }
+                                } else {
+                                    awaitPointerEvent()
+                                }
+                                if (event == null) {
+                                    // Long-press threshold reached while holding steady on the Play button
+                                    longPressPopupActive = true
+                                    scope.launch { interactionSource.emit(PressInteraction.Cancel(press)) }
+                                    if (!reducedMotion) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                    isLongPressPopupVisible = true
+                                    isPopupTargetHighlighted = false
+                                    break
+                                }
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                if (change == null) {
+                                    cancelled = true
+                                    break
+                                }
+                                if (change.changedToUp()) {
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    pointerReleased = true
+                                    break
+                                }
+                                if (change.isConsumed || event.changes.none { it.pressed }) {
+                                    cancelled = true
+                                    break
+                                }
+                                val delta = change.positionChange()
+                                totalDx += delta.x
+                                totalDy += delta.y
+                                val elapsed = (change.uptimeMillis - down.uptimeMillis).coerceAtLeast(0L)
+                                remainingMs = (DockPlayPopupMath.LONG_PRESS_THRESHOLD_MS - elapsed).coerceAtLeast(1L)
+
+                                if (latestOnSwipeUpDrag != null && (abs(totalDy) > touchSlop || abs(totalDx) > touchSlop)) {
+                                    if (totalDy < -touchSlop && abs(totalDy) >= abs(totalDx) * 0.9f) {
+                                        swipingUp = true
+                                        scope.launch { interactionSource.emit(PressInteraction.Cancel(press)) }
+                                        if (!reducedMotion) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        change.consume()
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        latestOnSwipeUpDrag?.invoke(totalDy)
+                                        break
+                                    }
+                                }
+                                if (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop) {
+                                    movedPastSlop = true
+                                    scope.launch { interactionSource.emit(PressInteraction.Cancel(press)) }
+                                    break
+                                }
+                            }
+
+                            // Phase 2A: Long-press circular popup tracking (swipe into target & release)
+                            while (longPressPopupActive && !cancelled && !pointerReleased) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                if (change == null) {
+                                    cancelled = true
+                                    break
+                                }
+                                val nowHighlighted = DockPlayPopupMath.isPointerInActivationArea(
+                                    pointerPos = change.position,
+                                    buttonSize = size,
+                                    popupOffsetPx = popupOffsetPx,
+                                    enterRadiusPx = popupEnterRadiusPx,
+                                    exitRadiusPx = popupExitRadiusPx,
+                                    wasHighlighted = isPopupHighlighted
+                                )
+                                if (change.changedToUp()) {
+                                    isPopupHighlighted = nowHighlighted
+                                    change.consume()
+                                    pointerReleased = true
+                                    break
+                                }
+                                if (change.isConsumed || event.changes.none { it.pressed }) {
+                                    cancelled = true
+                                    break
                                 }
                                 change.consume()
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                latestOnSwipeUpDrag?.invoke(totalDy)
+                                if (nowHighlighted != isPopupHighlighted) {
+                                    isPopupHighlighted = nowHighlighted
+                                    isPopupTargetHighlighted = nowHighlighted
+                                    if (nowHighlighted && !reducedMotion) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
                             }
-                        } else if (swipingUp) {
-                            change.consume()
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            if (delta.y != 0f) {
-                                latestOnSwipeUpDrag?.invoke(delta.y)
-                            }
-                        }
-                    }
 
-                    if (swipingUp) {
-                        val vy = velocityTracker.calculateVelocity().y
-                        latestOnSwipeUpEnd?.invoke(totalDy, vy, cancelled)
-                    } else if (!cancelled) {
-                        scope.launch { interactionSource.emit(PressInteraction.Release(press)) }
-                        if (!reducedMotion) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            // Phase 2B: Existing swipe-up morph tracking
+                            while (swipingUp && !cancelled && !pointerReleased) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                if (change == null) {
+                                    cancelled = true
+                                    break
+                                }
+                                if (change.changedToUp()) {
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    pointerReleased = true
+                                    break
+                                }
+                                if (change.isConsumed || event.changes.none { it.pressed }) {
+                                    cancelled = true
+                                    break
+                                }
+                                val delta = change.positionChange()
+                                totalDx += delta.x
+                                totalDy += delta.y
+                                change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                if (delta.y != 0f) {
+                                    latestOnSwipeUpDrag?.invoke(delta.y)
+                                }
+                            }
+
+                            // Phase 2C: Pointer moved away without triggering swipe-up or popup -> drain cleanly
+                            while (movedPastSlop && !swipingUp && !longPressPopupActive && !cancelled && !pointerReleased) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                if (change == null) {
+                                    cancelled = true
+                                    break
+                                }
+                                if (change.changedToUp()) {
+                                    pointerReleased = true
+                                    break
+                                }
+                                if (change.isConsumed || event.changes.none { it.pressed }) {
+                                    cancelled = true
+                                    break
+                                }
+                            }
+
+                            when {
+                                longPressPopupActive -> {
+                                    isLongPressPopupVisible = false
+                                    isPopupTargetHighlighted = false
+                                    if (!cancelled && pointerReleased && isPopupHighlighted) {
+                                        if (!reducedMotion) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                        latestOnStopMusicAndCloseMiniPlayer?.invoke()
+                                    }
+                                }
+                                swipingUp -> {
+                                    val vy = velocityTracker.calculateVelocity().y
+                                    latestOnSwipeUpEnd?.invoke(totalDy, vy, cancelled)
+                                }
+                                !cancelled && pointerReleased && !movedPastSlop -> {
+                                    scope.launch { interactionSource.emit(PressInteraction.Release(press)) }
+                                    if (!reducedMotion) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    latestOnClick()
+                                }
+                                else -> {
+                                    scope.launch { interactionSource.emit(PressInteraction.Cancel(press)) }
+                                }
+                            }
+                        } finally {
+                            isLongPressPopupVisible = false
+                            isPopupTargetHighlighted = false
                         }
-                        latestOnClick()
-                    } else {
-                        scope.launch { interactionSource.emit(PressInteraction.Cancel(press)) }
                     }
                 }
-            }
-            .semantics {
-                role = Role.Button
-                contentDescription = actionDesc
-                onClick {
-                    latestOnClick()
-                    true
+                .semantics {
+                    role = Role.Button
+                    contentDescription = actionDesc
+                    onClick {
+                        latestOnClick()
+                        true
+                    }
+                }
+                .testTag("dock_play_resume_button")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                DockGlassBackdropLayer(
+                    visuals = buttonVisuals,
+                    shape = CircleShape,
+                    reducedMotion = reducedMotion,
+                    interaction = GlassInteractionState(
+                        isPressed = isPressed,
+                        isSelected = isPlaying || isDockedMusicActive
+                    ),
+                    modifier = Modifier.matchParentSize()
+                )
+                if (isPlaying || isDockedMusicActive || hasLoadedMusic) {
+                    EqualizerBarsIndicator(
+                        isPlaying = isPlaying,
+                        color = effectiveContentColor,
+                        reducedMotion = reducedMotion,
+                        modifier = Modifier
+                            .size((23f * iconScale).dp)
+                            .testTag("dock_music_equalizer")
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = effectiveContentColor,
+                        modifier = Modifier.size((25f * iconScale).dp)
+                    )
                 }
             }
-            .testTag("dock_play_resume_button")
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (isPlaying || isDockedMusicActive || hasLoadedMusic) {
-                EqualizerBarsIndicator(
-                    isPlaying = isPlaying,
-                    color = animatedContent,
-                    reducedMotion = reducedMotion,
-                    modifier = Modifier
-                        .size((23f * iconScale).dp)
-                        .testTag("dock_music_equalizer")
+        }
+
+        if (isLongPressPopupVisible) {
+            Popup(
+                popupPositionProvider = popupPositionProvider,
+                properties = PopupProperties(
+                    focusable = false,
+                    dismissOnBackPress = false,
+                    dismissOnClickOutside = false,
+                    clippingEnabled = true
                 )
-            } else {
+            ) {
+                // Separate Popup window must not share the main Window's RenderNode
+                LiquidGlassBackdropProvider(backdropState = null) {
+                    DockCloseMusicCircularPopup(
+                        appearance = appearance,
+                        isHighlighted = isPopupTargetHighlighted,
+                        reducedMotion = reducedMotion
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Immutable
+internal data class DockClosePopupStyle(
+    val visuals: DockResolvedVisuals,
+    val surfaceColor: Color,
+    val iconColor: Color,
+    val borderStroke: BorderStroke?,
+    val highlightGlowColor: Color,
+    val shadowElevation: Dp,
+    val tonalElevation: Dp
+)
+
+@Composable
+internal fun rememberDockClosePopupStyle(
+    appearance: DockSurfaceAppearance,
+    isHighlighted: Boolean
+): DockClosePopupStyle {
+    val isAmoledBlack = LocalIsAmoledBlack.current
+    val colorScheme = MaterialTheme.colorScheme
+    val m3BaseColor = if (isHighlighted) {
+        colorScheme.primary
+    } else {
+        colorScheme.surfaceContainerHighest
+    }
+    val m3BorderColor = if (isHighlighted) {
+        colorScheme.primary
+    } else {
+        colorScheme.outlineVariant
+    }
+    val glassTint = if (isHighlighted) {
+        colorScheme.primary
+    } else {
+        colorScheme.primaryContainer
+    }
+    val activeHighlight = if (isHighlighted) {
+        colorScheme.primary.copy(alpha = 0.85f)
+    } else {
+        null
+    }
+    val visuals = rememberDockResolvedVisuals(
+        appearance = appearance,
+        m3BaseColor = m3BaseColor,
+        m3BorderColor = m3BorderColor,
+        m3ShadowElevation = if (isHighlighted) 10.dp else 6.dp,
+        m3TonalElevation = if (isAmoledBlack) 0.dp else 6.dp,
+        glassTintColor = glassTint,
+        activeHighlightColor = activeHighlight
+    )
+    val iconColor = if (visuals.isGlass) {
+        if (isHighlighted) colorScheme.primary else colorScheme.onSurface
+    } else {
+        if (isHighlighted) colorScheme.onPrimary else colorScheme.onSurface
+    }
+    val glowAlpha = when {
+        isHighlighted && visuals.isGlass -> 0.30f
+        isHighlighted && isAmoledBlack -> 0.28f
+        isHighlighted -> 0.24f
+        visuals.isGlass -> 0.10f
+        else -> 0f
+    }
+    val borderStroke = when {
+        !visuals.isGlass && isHighlighted -> BorderStroke(
+            width = 1.5.dp,
+            color = colorScheme.primaryContainer.copy(alpha = 0.85f)
+        )
+        visuals.isGlass && isHighlighted -> BorderStroke(
+            width = 1.8.dp,
+            color = colorScheme.primary.copy(alpha = 0.85f)
+        )
+        else -> visuals.borderStroke
+    }
+    return DockClosePopupStyle(
+        visuals = visuals,
+        surfaceColor = visuals.containerColor,
+        iconColor = iconColor,
+        borderStroke = borderStroke,
+        highlightGlowColor = colorScheme.primary.copy(alpha = glowAlpha),
+        shadowElevation = visuals.shadowElevation,
+        tonalElevation = visuals.tonalElevation
+    )
+}
+
+@Composable
+private fun DockCloseMusicCircularPopup(
+    appearance: DockSurfaceAppearance,
+    isHighlighted: Boolean,
+    reducedMotion: Boolean
+) {
+    val closeActionDesc = stringResource(R.string.action_close)
+    val popupStyle = rememberDockClosePopupStyle(
+        appearance = appearance,
+        isHighlighted = isHighlighted
+    )
+
+    val circleScale by animateFloatAsState(
+        targetValue = if (isHighlighted) 1.15f else 1f,
+        animationSpec = if (reducedMotion) snap() else VishMotion.bouncySpring(),
+        label = "dock_close_music_popup_scale"
+    )
+    val animatedBg by animateColorAsState(
+        targetValue = popupStyle.surfaceColor,
+        animationSpec = if (reducedMotion) snap() else VishMotion.gentleTween(140),
+        label = "dock_close_music_popup_bg"
+    )
+    val animatedIconTint by animateColorAsState(
+        targetValue = popupStyle.iconColor,
+        animationSpec = if (reducedMotion) snap() else VishMotion.gentleTween(140),
+        label = "dock_close_music_popup_fg"
+    )
+    val animatedGlow by animateColorAsState(
+        targetValue = popupStyle.highlightGlowColor,
+        animationSpec = if (reducedMotion) snap() else VishMotion.gentleTween(150),
+        label = "dock_close_music_popup_glow"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(DockPlayPopupMath.POPUP_SLOT_BOX_SIZE)
+            .drawBehind {
+                if (animatedGlow.alpha > 0.005f) {
+                    val radius = size.minDimension * 0.5f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to animatedGlow,
+                                0.68f to animatedGlow.copy(alpha = animatedGlow.alpha * 0.45f),
+                                1.0f to Color.Transparent
+                            ),
+                            center = center,
+                            radius = radius
+                        ),
+                        radius = radius,
+                        center = center
+                    )
+                }
+            }
+    ) {
+        Surface(
+            color = if (popupStyle.visuals.isGlass) Color.Transparent else animatedBg,
+            contentColor = animatedIconTint,
+            shape = CircleShape,
+            shadowElevation = popupStyle.shadowElevation,
+            tonalElevation = popupStyle.tonalElevation,
+            border = popupStyle.borderStroke,
+            modifier = Modifier
+                .size(DockPlayPopupMath.POPUP_CIRCLE_SIZE)
+                .graphicsLayer {
+                    scaleX = circleScale
+                    scaleY = circleScale
+                }
+                .liquidGlassAmbientShadow(
+                    visuals = popupStyle.visuals,
+                    shape = CircleShape
+                )
+                .semantics {
+                    contentDescription = closeActionDesc
+                    selected = isHighlighted
+                    stateDescription = if (isHighlighted) "Highlighted" else "Idle"
+                }
+                .testTag("dock_close_music_popup")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (popupStyle.visuals.isGlass) {
+                    DockGlassBackdropLayer(
+                        visuals = popupStyle.visuals,
+                        shape = CircleShape,
+                        reducedMotion = reducedMotion,
+                        interaction = GlassInteractionState(
+                            isPressed = isHighlighted,
+                            isSelected = isHighlighted
+                        ),
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
                 Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
+                    imageVector = Icons.Rounded.Close,
                     contentDescription = null,
-                    tint = animatedContent,
-                    modifier = Modifier.size((25f * iconScale).dp)
+                    tint = animatedIconTint,
+                    modifier = Modifier.size(28.dp)
                 )
             }
         }
@@ -953,7 +1602,7 @@ private fun DockDestinationItem(
             while (isActive && (latestGlobeActive || globeVelocity.floatValue > 0.1f)) {
                 withInfiniteAnimationFrameNanos { frameNanos ->
                     if (lastNanos != 0L) {
-                        val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                        val dt = normalizeAnimationDeltaSeconds(frameNanos, lastNanos)
                         val targetVel = if (latestGlobeActive) 26f else 0f
                         val accelRate = if (latestGlobeActive) 5.0f else 4.2f
                         globeVelocity.floatValue += (targetVel - globeVelocity.floatValue) * (dt * accelRate).coerceAtMost(1f)
@@ -1038,7 +1687,8 @@ private fun DockDestinationItem(
         label = "dock_label_tint_${destination.name}"
     )
 
-    val baseIconSize = if (isCompactWidth) 20f else 22f
+    val effectiveIconScale = if (isCompactWidth) iconScale.coerceAtMost(1.06f) else iconScale
+    val baseIconSize = if (isCompactWidth) 19f else 22f
     val label = destinationLabel(destination)
 
     Column(
@@ -1079,7 +1729,7 @@ private fun DockDestinationItem(
             .padding(horizontal = 2.dp, vertical = 2.dp)
             .testTag("dock_item_${destination.name.lowercase()}")
     ) {
-        val iconSizeModifier = Modifier.size((baseIconSize * iconScale).dp)
+        val iconSizeModifier = Modifier.size((baseIconSize * effectiveIconScale).dp)
 
         when (destination) {
             DockDestination.HISTORY -> {
@@ -1165,24 +1815,26 @@ private fun DockDestinationItem(
     }
 }
 
-private data class GlobePoint3D(val x: Float, val y: Float, val z: Float)
+private const val GLOBE_MAX_CONTINENT_VERTICES = 12
+private const val GLOBE_MAX_FRONT_VERTICES = 24
+private const val GLOBE_DEG_TO_RAD = (PI / 180.0).toFloat()
 
-private val globeContinents = listOf(
-    listOf(-168f to 65f, -130f to 70f, -55f to 50f, -65f to 20f, -85f to 10f, -105f to 25f, -125f to 50f),
-    listOf(-80f to 10f, -50f to 0f, -35f to -10f, -65f to -55f, -75f to -20f),
-    listOf(-15f to 35f, 15f to 37f, 50f to 12f, 35f to -5f, 20f to -35f, 5f to -30f, -18f to 10f),
-    listOf(
-        -10f to 36f, -10f to 60f, 25f to 70f, 80f to 75f, 170f to 60f, 145f to 35f,
-        120f to 20f, 110f to 0f, 90f to 22f, 75f to 5f, 55f to 25f, 25f to 35f
+// Packed [lon0, lat0, lon1, lat1, ...] per continent to avoid per-frame object/list allocations
+private val globeContinentsPacked = arrayOf(
+    floatArrayOf(-168f, 65f, -130f, 70f, -55f, 50f, -65f, 20f, -85f, 10f, -105f, 25f, -125f, 50f),
+    floatArrayOf(-80f, 10f, -50f, 0f, -35f, -10f, -65f, -55f, -75f, -20f),
+    floatArrayOf(-15f, 35f, 15f, 37f, 50f, 12f, 35f, -5f, 20f, -35f, 5f, -30f, -18f, 10f),
+    floatArrayOf(
+        -10f, 36f, -10f, 60f, 25f, 70f, 80f, 75f, 170f, 60f, 145f, 35f,
+        120f, 20f, 110f, 0f, 90f, 22f, 75f, 5f, 55f, 25f, 25f, 35f
     ),
-    listOf(112f to -12f, 145f to -10f, 155f to -25f, 135f to -40f, 115f to -30f),
-    listOf(-55f to 60f, -25f to 75f, -45f to 84f, -65f to 75f),
+    floatArrayOf(112f, -12f, 145f, -10f, 155f, -25f, 135f, -40f, 115f, -30f),
+    floatArrayOf(-55f, 60f, -25f, 75f, -45f, 84f, -65f, 75f)
 )
 
 /**
  * Orthographic 3D rotating Earth globe matching VISH PLAYER's 24-unit icon stroke weight.
- * Landmasses rotate smoothly around the vertical axis and clip cleanly at the horizon
- * (never flipping flat like a card).
+ * Pre-allocates Path and primitive vertex buffers so 60–144Hz rotation allocates zero heap objects.
  */
 @Composable
 private fun OnlineStreamsGlobeIcon(
@@ -1190,70 +1842,78 @@ private fun OnlineStreamsGlobeIcon(
     tintProvider: () -> Color,
     modifier: Modifier = Modifier
 ) {
+    val landPath = remember { Path() }
+    val continentPath = remember { Path() }
+    val vx = remember { FloatArray(GLOBE_MAX_CONTINENT_VERTICES) }
+    val vy = remember { FloatArray(GLOBE_MAX_CONTINENT_VERTICES) }
+    val vz = remember { FloatArray(GLOBE_MAX_CONTINENT_VERTICES) }
+    val fx = remember { FloatArray(GLOBE_MAX_FRONT_VERTICES) }
+    val fy = remember { FloatArray(GLOBE_MAX_FRONT_VERTICES) }
+    val fz = remember { FloatArray(GLOBE_MAX_FRONT_VERTICES) }
+
     Canvas(modifier) {
         val tint = tintProvider()
         val outlineWidth = size.minDimension * (2f / 24f)
         val radius = (size.minDimension / 2f - maxOf(1.dp.toPx(), outlineWidth / 2f)).coerceAtLeast(1f)
-        val angleRad = dockGlobeRotationDegrees(phase()) * PI.toFloat() / 180f
+        val angleRad = dockGlobeRotationDegrees(phase()) * GLOBE_DEG_TO_RAD
+        val cx = center.x
+        val cy = center.y
 
-        fun vertex(lon: Float, lat: Float): GlobePoint3D {
-            val longitude = lon * PI.toFloat() / 180f + angleRad
-            val latitude = lat * PI.toFloat() / 180f
-            return GlobePoint3D(
-                x = cos(latitude) * sin(longitude),
-                y = -sin(latitude),
-                z = cos(latitude) * cos(longitude)
-            )
-        }
+        landPath.rewind()
+        for (continent in globeContinentsPacked) {
+            val vertCount = continent.size / 2
+            for (i in 0 until vertCount) {
+                val lonRad = continent[i * 2] * GLOBE_DEG_TO_RAD + angleRad
+                val latRad = continent[i * 2 + 1] * GLOBE_DEG_TO_RAD
+                val cosLat = cos(latRad)
+                vx[i] = cosLat * sin(lonRad)
+                vy[i] = -sin(latRad)
+                vz[i] = cosLat * cos(lonRad)
+            }
 
-        fun projected(p: GlobePoint3D): Offset =
-            center + Offset(p.x, p.y) * (radius * (3f / (3f - p.z * 0.12f)))
-
-        var land = Path()
-        for (continent in globeContinents) {
-            val points = continent.map { (lon, lat) -> vertex(lon, lat) }
-            val front = mutableListOf<GlobePoint3D>()
-            for (i in points.indices) {
-                val a = points[i]
-                val b = points[(i + 1) % points.size]
-                if (a.z >= 0f) front.add(a)
-                if ((a.z >= 0f) != (b.z >= 0f)) {
-                    val t = a.z / (a.z - b.z)
-                    front.add(GlobePoint3D(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, 0f))
+            var frontCount = 0
+            for (i in 0 until vertCount) {
+                val next = (i + 1) % vertCount
+                val az = vz[i]
+                val bz = vz[next]
+                if (az >= 0f) {
+                    fx[frontCount] = vx[i]
+                    fy[frontCount] = vy[i]
+                    fz[frontCount] = az
+                    frontCount++
+                }
+                if ((az >= 0f) != (bz >= 0f)) {
+                    val t = az / (az - bz)
+                    fx[frontCount] = vx[i] + (vx[next] - vx[i]) * t
+                    fy[frontCount] = vy[i] + (vy[next] - vy[i]) * t
+                    fz[frontCount] = 0f
+                    frontCount++
                 }
             }
-            if (front.size >= 3) {
-                val path = Path()
-                front.forEachIndexed { i, p ->
-                    val at = projected(p)
-                    if (i == 0) path.moveTo(at.x, at.y) else path.lineTo(at.x, at.y)
+
+            if (frontCount >= 3) {
+                continentPath.rewind()
+                for (i in 0 until frontCount) {
+                    val projScale = radius * (3f / (3f - fz[i] * 0.12f))
+                    val px = cx + fx[i] * projScale
+                    val py = cy + fy[i] * projScale
+                    if (i == 0) continentPath.moveTo(px, py) else continentPath.lineTo(px, py)
                 }
-                path.close()
-                land = Path.combine(PathOperation.Union, land, path)
+                continentPath.close()
+                landPath.op(landPath, continentPath, PathOperation.Union)
             }
         }
-        drawPath(land, color = tint)
+        drawPath(landPath, color = tint)
         drawCircle(color = tint, radius = radius, style = Stroke(width = outlineWidth))
     }
 }
 
-private val HistoryRingCase: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "HistoryRingCase",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply {
-        addPath(
-            pathData = PathParser()
-                .parsePathString(
-                    "M13.26,3C8.17,2.86 4,6.95 4,12H2.21c-0.45,0 -0.67,0.54 -0.35,0.85l2.79,2.8c0.2,0.2 0.51,0.2 0.71,0l2.79,-2.8C8.46,12.54 8.24,12 7.79,12H6c0,-3.98 3.31,-7.2 7.36,-7 3.63,0.18 6.55,3.18 6.64,6.81C20.1,15.86 16.82,19 13,19c-1.61,0 -3.09,-0.55 -4.27,-1.47 -0.4,-0.31 -0.97,-0.28 -1.32,0.08 -0.43,0.43 -0.38,1.15 0.1,1.52C9.04,20.31 10.94,21 13,21c5.05,0 9.14,-4.17 9,-9.26C21.86,6.95 18.05,3.14 13.26,3z"
-                )
-                .toNodes(),
-            fill = SolidColor(Color.Black)
+private val HistoryRingCasePath: Path by lazy {
+    PathParser()
+        .parsePathString(
+            "M13.26,3C8.17,2.86 4,6.95 4,12H2.21c-0.45,0 -0.67,0.54 -0.35,0.85l2.79,2.8c0.2,0.2 0.51,0.2 0.71,0l2.79,-2.8C8.46,12.54 8.24,12 7.79,12H6c0,-3.98 3.31,-7.2 7.36,-7 3.63,0.18 6.55,3.18 6.64,6.81C20.1,15.86 16.82,19 13,19c-1.61,0 -3.09,-0.55 -4.27,-1.47 -0.4,-0.31 -0.97,-0.28 -1.32,0.08 -0.43,0.43 -0.38,1.15 0.1,1.52C9.04,20.31 10.94,21 13,21c5.05,0 9.14,-4.17 9,-9.26C21.86,6.95 18.05,3.14 13.26,3z"
         )
-    }.build()
+        .toPath()
 }
 
 private val HistoryHandPath by lazy {
@@ -1265,8 +1925,8 @@ private val HistoryHandPath by lazy {
 }
 
 /**
- * Retains the exact VISH PLAYER History icon silhouette while rotating the inner clock hand
- * via a Canvas transform phase synchronized immediately with finger gestures.
+ * Retains the exact VISH PLAYER History icon silhouette while reading both tint and hand
+ * rotation phase strictly inside Canvas draw scope for zero recompositions during swipes.
  */
 @Composable
 private fun HistoryDockIcon(
@@ -1274,17 +1934,15 @@ private fun HistoryDockIcon(
     tintProvider: () -> Color,
     modifier: Modifier = Modifier
 ) {
-    Box(modifier) {
-        Icon(
-            imageVector = HistoryRingCase,
-            contentDescription = null,
-            tint = tintProvider(),
-            modifier = Modifier.matchParentSize()
-        )
-        Canvas(Modifier.matchParentSize()) {
-            val tint = tintProvider()
+    Canvas(modifier) {
+        val tint = tintProvider()
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        withTransform({
+            scale(sx, sy, Offset.Zero)
+        }) {
+            drawPath(HistoryRingCasePath, color = tint)
             withTransform({
-                scale(size.width / 24f, size.height / 24f, Offset.Zero)
                 rotate(phase(), Offset(12.75f, 12.6f))
             }) {
                 drawPath(HistoryHandPath, color = tint)

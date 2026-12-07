@@ -34,7 +34,7 @@ class UpdateViewModel(
 
     constructor(application: Application) : this(
         application = application,
-        preferencesRepository = PreferencesRepository(application),
+        preferencesRepository = PreferencesRepository.getInstance(application),
         updateEngine = GitHubUpdateEngine(),
         apkVerifier = AndroidApkVerifierAndInstaller,
         isOnlineProvider = { isNetworkAvailable(application) },

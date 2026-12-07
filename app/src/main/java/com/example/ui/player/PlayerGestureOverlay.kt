@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -45,19 +46,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.data.model.DoubleTapCenterAction
 import com.example.data.model.GestureSettingsConfig
+import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.SeekBarMath
+import com.example.data.model.SpeedGestureMath
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomState
+import com.example.ui.components.GlassInteractionState
+import com.example.ui.components.VishGlassSurface
 import com.example.ui.icons.VishIcons
+import com.example.ui.theme.LocalGlobalAppearanceMode
 import com.example.util.FormatUtils
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -98,6 +111,7 @@ fun PlayerGestureOverlay(
     onSeekCommit: (Long) -> Unit,
     onSeekStep: (Long) -> Unit,
     onStartLongPressBoost: () -> Unit,
+    onUpdateLongPressBoostSpeed: (Float) -> Unit = {},
     onEndLongPressBoost: () -> Unit,
     onPinchZoom: (zoomFactor: Float) -> Unit,
     onPinchZoomAndPan: (
@@ -110,8 +124,14 @@ fun PlayerGestureOverlay(
         containerH: Float
     ) -> Unit = { factor, _, _, _, _, _, _ -> onPinchZoom(factor) },
     onLockedTap: (isLeftSide: Boolean) -> Unit = { onSingleTap() },
+    onGestureHudVisibilityChanged: (Boolean) -> Unit = {},
+    controlsAppearance: com.example.data.model.DockSurfaceAppearance = com.example.data.model.DockSurfaceAppearance.DefaultPlayerControls,
+    reducedMotion: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val normControls = controlsAppearance.normalized()
+    val controlsIsGlass = normControls.style == com.example.data.model.DockVisualStyle.GLASS
+    val controlsHudCornerDp = (normControls.cornerRadiusDp * 0.72f).coerceIn(12f, 26f).dp
     val context = LocalContext.current
     val activity = context as? Activity
     val audioManager = remember(context) {
@@ -127,6 +147,7 @@ fun PlayerGestureOverlay(
     val latestDur by rememberUpdatedState(durationMs)
     val latestSeekSec by rememberUpdatedState(doubleTapSeekSec)
     val latestCenterAction by rememberUpdatedState(doubleTapCenterAction)
+    val latestLongPressSpeed by rememberUpdatedState(longPressSpeed)
     val latestGestureConfig by rememberUpdatedState(gestureConfig)
     val latestOnSingleTap by rememberUpdatedState(onSingleTap)
     val latestOnLockedTap by rememberUpdatedState(onLockedTap)
@@ -135,6 +156,7 @@ fun PlayerGestureOverlay(
     val latestOnSeekCommit by rememberUpdatedState(onSeekCommit)
     val latestOnSeekStep by rememberUpdatedState(onSeekStep)
     val latestOnStartBoost by rememberUpdatedState(onStartLongPressBoost)
+    val latestOnUpdateBoostSpeed by rememberUpdatedState(onUpdateLongPressBoostSpeed)
     val latestOnEndBoost by rememberUpdatedState(onEndLongPressBoost)
     val latestOnPinchZoomAndPan by rememberUpdatedState(onPinchZoomAndPan)
 
@@ -156,7 +178,7 @@ fun PlayerGestureOverlay(
     var doubleTapFeedbackJob by remember { mutableStateOf<Job?>(null) }
     var pinchHideJob by remember { mutableStateOf<Job?>(null) }
 
-    var lastTapTimeMs by remember { mutableLongStateOf(0L) }
+    var lastTapUpUptimeMs by remember { mutableLongStateOf(-1L) }
     var lastTapZone by remember { mutableStateOf<TapZone?>(null) }
     var pendingSingleTapJob by remember { mutableStateOf<Job?>(null) }
 
@@ -202,10 +224,29 @@ fun PlayerGestureOverlay(
 
     LaunchedEffect(isLocked) {
         if (isLocked) {
+            latestOnEndBoost()
             showSeekIndicator = false
             showBrightnessIndicator = false
             showVolumeIndicator = false
             showPinchIndicator = false
+        }
+    }
+
+    val anyGestureHudVisible = showSeekIndicator ||
+        showBrightnessIndicator ||
+        showVolumeIndicator ||
+        showPinchIndicator ||
+        doubleTapFeedbackZone != null ||
+        isLongPressBoostActive
+
+    LaunchedEffect(anyGestureHudVisible) {
+        onGestureHudVisibilityChanged(anyGestureHudVisible)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onGestureHudVisibilityChanged(false)
+            latestOnEndBoost()
         }
     }
 
@@ -214,6 +255,8 @@ fun PlayerGestureOverlay(
             .fillMaxSize()
             .pointerInput(Unit) {
                 val touchSlop = viewConfiguration.touchSlop
+                val doubleTapWindowMs = maxOf(viewConfiguration.doubleTapTimeoutMillis, 320L)
+                val singleTapCommitDelayMs = maxOf(viewConfiguration.doubleTapTimeoutMillis, 280L).coerceAtMost(340L)
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val downPos = down.position
@@ -232,13 +275,30 @@ fun PlayerGestureOverlay(
                         return@awaitEachGesture
                     }
 
+                    val downZone = when {
+                        downPos.x < width * 0.34f -> TapZone.LEFT
+                        downPos.x > width * 0.66f -> TapZone.RIGHT
+                        else -> TapZone.CENTER
+                    }
+                    val downGapMs = if (lastTapUpUptimeMs >= 0L) (down.uptimeMillis - lastTapUpUptimeMs) else Long.MAX_VALUE
+                    val candidateDoubleTapDown = lastTapZone == downZone && downGapMs in 0L..doubleTapWindowMs
+                    if (candidateDoubleTapDown) {
+                        // Cancel pending single-tap BEFORE Tap 2 finishes so controls never toggle mid-double-tap
+                        pendingSingleTapJob?.cancel()
+                        pendingSingleTapJob = null
+                    }
+
                     var mode = ActiveGestureMode.NONE
                     var startPositionMs = latestPos
                     var startBrightness = readCurrentBrightness()
                     var startVolume = readCurrentVolume()
                     var hasMoved = false
+                    var lastSeenUptimeMs = down.uptimeMillis
                     // Latch: once 2+ fingers touch, strictly lock out seeking, brightness, volume, and translation!
                     var hadMultiTouch = false
+                    var longPressAnchorX = downPos.x
+                    var longPressBaseSpeed = latestLongPressSpeed
+                    var lastReportedBoostSpeed = latestLongPressSpeed
 
                     val longPressJob = scope.launch {
                         delay(360L)
@@ -248,6 +308,9 @@ fun PlayerGestureOverlay(
                             latestGestureConfig.longPressSpeedEnabled
                         ) {
                             mode = ActiveGestureMode.LONG_PRESS_SPEED
+                            longPressAnchorX = downPos.x
+                            longPressBaseSpeed = latestLongPressSpeed
+                            lastReportedBoostSpeed = longPressBaseSpeed
                             pendingSingleTapJob?.cancel()
                             latestOnStartBoost()
                         }
@@ -256,6 +319,9 @@ fun PlayerGestureOverlay(
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
+                            event.changes.firstOrNull { it.id == down.id }?.let { primaryChange ->
+                                lastSeenUptimeMs = primaryChange.uptimeMillis
+                            }
                             val pressedChanges = event.changes.filter { it.pressed }
                             if (pressedChanges.isEmpty()) break
 
@@ -307,6 +373,17 @@ fun PlayerGestureOverlay(
                                 continue
                             }
                             if (mode == ActiveGestureMode.LONG_PRESS_SPEED) {
+                                val dragDeltaX = change.position.x - longPressAnchorX
+                                val stepWidthPx = (width * 0.11f).coerceIn(48f, 110f)
+                                val adjustedSpeed = SpeedGestureMath.computeAdjustedSpeed(
+                                    baseSpeed = longPressBaseSpeed,
+                                    dragDeltaX = dragDeltaX,
+                                    stepWidthPx = stepWidthPx
+                                )
+                                if (abs(adjustedSpeed - lastReportedBoostSpeed) > 0.01f) {
+                                    lastReportedBoostSpeed = adjustedSpeed
+                                    latestOnUpdateBoostSpeed(adjustedSpeed)
+                                }
                                 change.consume()
                                 continue
                             }
@@ -319,7 +396,7 @@ fun PlayerGestureOverlay(
                                     val absX = abs(totalDelta.x)
                                     val absY = abs(totalDelta.y)
                                     if (absX > absY * 1.15f) {
-                                        if (latestGestureConfig.horizontalSeekEnabled && latestIsSeekable && latestDur > 0L) {
+                                        if (latestGestureConfig.horizontalSeekEnabled && latestIsSeekable) {
                                             mode = ActiveGestureMode.HORIZONTAL_SEEK
                                             startPositionMs = latestPos
                                             seekPreviewDeltaMs = 0L
@@ -374,7 +451,7 @@ fun PlayerGestureOverlay(
                         when (mode) {
                             ActiveGestureMode.LONG_PRESS_SPEED -> latestOnEndBoost()
                             ActiveGestureMode.HORIZONTAL_SEEK -> {
-                                if (!hadMultiTouch && latestIsSeekable && latestDur > 0L) {
+                                if (!hadMultiTouch && latestIsSeekable) {
                                     latestOnSeekCommit(seekPreviewTargetMs)
                                 }
                                 showSeekIndicator = false
@@ -390,25 +467,30 @@ fun PlayerGestureOverlay(
                             }
                             ActiveGestureMode.NONE -> {
                                 if (!hasMoved) {
-                                    val now = System.currentTimeMillis()
                                     val zone = when {
                                         downPos.x < width * 0.34f -> TapZone.LEFT
                                         downPos.x > width * 0.66f -> TapZone.RIGHT
                                         else -> TapZone.CENTER
                                     }
-                                    val isDoubleTap = (now - lastTapTimeMs) <= 260L && lastTapZone == zone
+                                    val gapFromLastUpMs = if (lastTapUpUptimeMs >= 0L) {
+                                        down.uptimeMillis - lastTapUpUptimeMs
+                                    } else {
+                                        Long.MAX_VALUE
+                                    }
+                                    val isDoubleTap = gapFromLastUpMs in 0L..doubleTapWindowMs && lastTapZone == zone
                                     val handleDoubleTap = isDoubleTap && (
                                         (zone == TapZone.CENTER && (latestCenterAction != DoubleTapCenterAction.TOGGLE_ZOOM || latestGestureConfig.zoomGesturesEnabled)) ||
                                             ((zone == TapZone.LEFT || zone == TapZone.RIGHT) && latestGestureConfig.doubleTapSeekEnabled)
                                         )
                                     if (handleDoubleTap) {
                                         pendingSingleTapJob?.cancel()
-                                        lastTapTimeMs = now
+                                        pendingSingleTapJob = null
+                                        lastTapUpUptimeMs = lastSeenUptimeMs
                                         when (zone) {
                                             TapZone.LEFT -> {
-                                                if (latestIsSeekable && latestDur > 0L) {
-                                                    val step = latestSeekSec
-                                                    latestOnSeekStep(-step * 1000L)
+                                                val step = latestSeekSec
+                                                latestOnSeekStep(-step * 1000L)
+                                                if (latestIsSeekable) {
                                                     doubleTapAccumulatedSec = if (doubleTapFeedbackZone == TapZone.LEFT) {
                                                         doubleTapAccumulatedSec + step
                                                     } else step
@@ -416,9 +498,9 @@ fun PlayerGestureOverlay(
                                                 }
                                             }
                                             TapZone.RIGHT -> {
-                                                if (latestIsSeekable && latestDur > 0L) {
-                                                    val step = latestSeekSec
-                                                    latestOnSeekStep(step * 1000L)
+                                                val step = latestSeekSec
+                                                latestOnSeekStep(step * 1000L)
+                                                if (latestIsSeekable) {
                                                     doubleTapAccumulatedSec = if (doubleTapFeedbackZone == TapZone.RIGHT) {
                                                         doubleTapAccumulatedSec + step
                                                     } else step
@@ -442,12 +524,24 @@ fun PlayerGestureOverlay(
                                             doubleTapAccumulatedSec = 0
                                         }
                                     } else {
-                                        lastTapTimeMs = now
+                                        lastTapUpUptimeMs = lastSeenUptimeMs
                                         lastTapZone = zone
                                         pendingSingleTapJob?.cancel()
-                                        pendingSingleTapJob = scope.launch {
-                                            delay(230L)
+                                        val scheduledDelay = if (
+                                            (zone == TapZone.LEFT || zone == TapZone.RIGHT) &&
+                                            !latestGestureConfig.doubleTapSeekEnabled
+                                        ) {
+                                            0L
+                                        } else {
+                                            singleTapCommitDelayMs
+                                        }
+                                        if (scheduledDelay == 0L) {
                                             latestOnSingleTap()
+                                        } else {
+                                            pendingSingleTapJob = scope.launch {
+                                                delay(scheduledDelay)
+                                                latestOnSingleTap()
+                                            }
                                         }
                                     }
                                 }
@@ -466,9 +560,16 @@ fun PlayerGestureOverlay(
                 .align(Alignment.TopCenter)
                 .padding(top = 28.dp)
         ) {
-            Surface(
-                color = Color(0xFF151917),
-                shape = RoundedCornerShape(20.dp)
+            VishGlassSurface(
+                shape = RoundedCornerShape(controlsHudCornerDp),
+                m3BaseColor = Color(0xFF151917),
+                isOnDarkMediaBackdrop = true,
+                glassTintColor = MaterialTheme.colorScheme.primary,
+                glassOpacity = normControls.opacity,
+                glassBlurDp = normControls.glassBlurDp,
+                reducedMotion = reducedMotion,
+                forceGlass = controlsIsGlass,
+                modifier = Modifier.testTag("video_speed_boost_pill")
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -476,7 +577,7 @@ fun PlayerGestureOverlay(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                 ) {
                     Text(
-                        text = FormatUtils.formatSpeed(longPressSpeed),
+                        text = "« ${FormatUtils.formatSpeed(longPressSpeed)} »",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -497,9 +598,15 @@ fun PlayerGestureOverlay(
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            Surface(
-                color = Color(0xFF151917),
-                shape = RoundedCornerShape(16.dp)
+            VishGlassSurface(
+                shape = RoundedCornerShape(controlsHudCornerDp),
+                m3BaseColor = Color(0xFF151917),
+                isOnDarkMediaBackdrop = true,
+                glassTintColor = MaterialTheme.colorScheme.primary,
+                glassOpacity = normControls.opacity,
+                glassBlurDp = normControls.glassBlurDp,
+                reducedMotion = reducedMotion,
+                forceGlass = controlsIsGlass
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -512,7 +619,11 @@ fun PlayerGestureOverlay(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "${FormatUtils.formatDuration(seekPreviewTargetMs)} / ${FormatUtils.formatDuration(durationMs)}",
+                        text = if (durationMs > 0L) {
+                            "${FormatUtils.formatDuration(seekPreviewTargetMs)} / ${FormatUtils.formatDuration(durationMs)}"
+                        } else {
+                            FormatUtils.formatDuration(seekPreviewTargetMs)
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White
                     )
@@ -532,7 +643,10 @@ fun PlayerGestureOverlay(
         ) {
             VerticalMeterPill(
                 icon = VishIcons.BrightnessHigh,
-                fraction = brightnessFraction
+                fraction = brightnessFraction,
+                isDragging = showBrightnessIndicator,
+                controlsAppearance = normControls,
+                reducedMotion = reducedMotion
             )
         }
 
@@ -548,7 +662,10 @@ fun PlayerGestureOverlay(
         ) {
             VerticalMeterPill(
                 icon = if (volumeFraction <= 0.01f) VishIcons.VolumeOff else VishIcons.VolumeUp,
-                fraction = volumeFraction
+                fraction = volumeFraction,
+                isDragging = showVolumeIndicator,
+                controlsAppearance = normControls,
+                reducedMotion = reducedMotion
             )
         }
 
@@ -559,9 +676,15 @@ fun PlayerGestureOverlay(
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            Surface(
-                color = Color(0xFF151917),
-                shape = RoundedCornerShape(18.dp)
+            VishGlassSurface(
+                shape = RoundedCornerShape(controlsHudCornerDp),
+                m3BaseColor = Color(0xFF151917),
+                isOnDarkMediaBackdrop = true,
+                glassTintColor = MaterialTheme.colorScheme.primary,
+                glassOpacity = normControls.opacity,
+                glassBlurDp = normControls.glassBlurDp,
+                reducedMotion = reducedMotion,
+                forceGlass = controlsIsGlass
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -592,9 +715,15 @@ fun PlayerGestureOverlay(
                 .align(Alignment.CenterStart)
                 .padding(start = 40.dp)
         ) {
-            Surface(
-                color = Color(0xFF151917),
-                shape = RoundedCornerShape(24.dp)
+            VishGlassSurface(
+                shape = RoundedCornerShape(controlsHudCornerDp),
+                m3BaseColor = Color(0xFF151917),
+                isOnDarkMediaBackdrop = true,
+                glassTintColor = MaterialTheme.colorScheme.primary,
+                glassOpacity = normControls.opacity,
+                glassBlurDp = normControls.glassBlurDp,
+                reducedMotion = reducedMotion,
+                forceGlass = controlsIsGlass
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -625,9 +754,15 @@ fun PlayerGestureOverlay(
                 .align(Alignment.CenterEnd)
                 .padding(end = 40.dp)
         ) {
-            Surface(
-                color = Color(0xFF151917),
-                shape = RoundedCornerShape(24.dp)
+            VishGlassSurface(
+                shape = RoundedCornerShape(controlsHudCornerDp),
+                m3BaseColor = Color(0xFF151917),
+                isOnDarkMediaBackdrop = true,
+                glassTintColor = MaterialTheme.colorScheme.primary,
+                glassOpacity = normControls.opacity,
+                glassBlurDp = normControls.glassBlurDp,
+                reducedMotion = reducedMotion,
+                forceGlass = controlsIsGlass
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -656,9 +791,15 @@ fun PlayerGestureOverlay(
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            Surface(
-                color = Color(0xFF151917),
-                shape = RoundedCornerShape(28.dp)
+            VishGlassSurface(
+                shape = RoundedCornerShape(controlsHudCornerDp),
+                m3BaseColor = Color(0xFF151917),
+                isOnDarkMediaBackdrop = true,
+                glassTintColor = MaterialTheme.colorScheme.primary,
+                glassOpacity = normControls.opacity,
+                glassBlurDp = normControls.glassBlurDp,
+                reducedMotion = reducedMotion,
+                forceGlass = controlsIsGlass
             ) {
                 Icon(
                     imageVector = if (doubleTapCenterIconIsPlay) Icons.Rounded.PlayArrow else VishIcons.Pause,
@@ -676,12 +817,50 @@ fun PlayerGestureOverlay(
 @Composable
 private fun VerticalMeterPill(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    fraction: Float
+    fraction: Float,
+    isDragging: Boolean = false,
+    controlsAppearance: com.example.data.model.DockSurfaceAppearance = com.example.data.model.DockSurfaceAppearance.DefaultPlayerControls,
+    reducedMotion: Boolean = false
 ) {
-    val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
-    Surface(
-        color = Color(0xFF151917),
-        shape = RoundedCornerShape(20.dp)
+    val clamped = fraction.coerceIn(0f, 1f)
+    val pct = (clamped * 100f).roundToInt().coerceIn(0, 100)
+    val norm = controlsAppearance.normalized()
+    val isGlass = norm.style == com.example.data.model.DockVisualStyle.GLASS
+    val meterCorner = (norm.cornerRadiusDp * 0.72f).coerceIn(12f, 26f).dp
+    var pillSizePx by remember { mutableStateOf(IntSize.Zero) }
+    val accentColor = MaterialTheme.colorScheme.primary
+
+    // Localized optical highlight continuously follows the active volume/brightness fill level
+    val trackingPosition = if (pillSizePx.width > 0 && pillSizePx.height > 0) {
+        Offset(
+            x = pillSizePx.width * 0.5f,
+            y = pillSizePx.height * (0.82f - clamped * 0.64f)
+        )
+    } else {
+        null
+    }
+
+    VishGlassSurface(
+        shape = RoundedCornerShape(meterCorner),
+        m3BaseColor = Color(0xFF151917),
+        isOnDarkMediaBackdrop = true,
+        glassTintColor = accentColor,
+        glassOpacity = norm.opacity,
+        glassBlurDp = norm.glassBlurDp,
+        reducedMotion = reducedMotion,
+        forceGlass = isGlass,
+        interactionOverride = if (isGlass) {
+            GlassInteractionState(
+                isPressed = isDragging,
+                isSelected = true,
+                pressPosition = trackingPosition,
+                magnification = if (isDragging) 1.07f else 1.0f,
+                lensLift = if (isDragging) 0.72f else 0f
+            )
+        } else {
+            null
+        },
+        modifier = Modifier.onSizeChanged { pillSizePx = it }
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -691,24 +870,92 @@ private fun VerticalMeterPill(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = accentColor,
                 modifier = Modifier.size(18.dp)
             )
-            Box(
-                modifier = Modifier
-                    .width(6.dp)
-                    .height(110.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(Color(0xFF292D2A)),
-                contentAlignment = Alignment.BottomCenter
-            ) {
+            if (isGlass) {
+                val activeBarColors = remember(accentColor) {
+                    listOf(
+                        Color.White.copy(alpha = 0.92f),
+                        accentColor,
+                        accentColor.copy(alpha = 0.85f)
+                    )
+                }
+                val glowColors = remember(accentColor, isDragging) {
+                    listOf(
+                        Color.White.copy(alpha = if (isDragging) 0.45f else 0.24f),
+                        accentColor.copy(alpha = if (isDragging) 0.30f else 0.14f),
+                        Color.Transparent
+                    )
+                }
+                // Translucent Liquid Glass vertical track with glowing optical meniscus thumb bead
+                Canvas(
+                    modifier = Modifier
+                        .width(16.dp)
+                        .height(110.dp)
+                ) {
+                    val trackW = 6.dp.toPx()
+                    val left = (size.width - trackW) / 2f
+                    val radius = CornerRadius(trackW / 2f, trackW / 2f)
+                    val fillH = (size.height * clamped).coerceIn(0f, size.height)
+                    val fillTop = size.height - fillH
+
+                    // Frosted groove
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.22f),
+                        topLeft = Offset(left, 0f),
+                        size = Size(trackW, size.height),
+                        cornerRadius = radius
+                    )
+                    // Luminous active bar
+                    if (fillH > 1f) {
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                colors = activeBarColors,
+                                startY = fillTop,
+                                endY = size.height
+                            ),
+                            topLeft = Offset(left, fillTop),
+                            size = Size(trackW, fillH),
+                            cornerRadius = radius
+                        )
+                    }
+                    // Optical refraction bead tracking the active level
+                    val beadCenter = Offset(size.width / 2f, fillTop.coerceIn(6.dp.toPx(), size.height - 6.dp.toPx()))
+                    val glowR = if (isDragging) 13.dp.toPx() else 9.dp.toPx()
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = glowColors,
+                            center = beadCenter,
+                            radius = glowR
+                        ),
+                        radius = glowR,
+                        center = beadCenter
+                    )
+                    val beadR = if (isDragging) 5.5.dp.toPx() else 4.2.dp.toPx()
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.94f),
+                        radius = beadR,
+                        center = beadCenter
+                    )
+                }
+            } else {
                 Box(
                     modifier = Modifier
                         .width(6.dp)
-                        .fillMaxHeight(fraction.coerceIn(0f, 1f))
+                        .height(110.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(MaterialTheme.colorScheme.primary)
-                )
+                        .background(Color(0xFF292D2A)),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(6.dp)
+                            .fillMaxHeight(clamped)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(accentColor)
+                    )
+                }
             }
             Text(
                 text = "$pct%",
