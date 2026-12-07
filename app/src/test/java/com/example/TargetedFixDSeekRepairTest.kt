@@ -995,14 +995,14 @@ class TargetedFixDSeekRepairTest {
                     latestNonSeekable.failureCategory == SeekFailureCategory.D_CONTAINER_STREAM_UNSEEKABLE
             )
 
-            // Once container/stream becomes ready & seekable, seekFromUser must dispatch exact LibVLC seekTo(fast = false)
+            // Once container/stream becomes ready & seekable, seekFromUser must dispatch fast LibVLC seekTo(fast = true)
             fakeController.simulateBecomingReady(durMs = 40_000L, seekable = true)
             vm.seekFromUser(20_000L, SeekTriggerSource.SEEK_BAR_DRAG)
             val dragRecord = vm.getLatestSeekDiagnostic()!!
             assertEquals(SeekTriggerSource.SEEK_BAR_DRAG, dragRecord.trigger)
             assertTrue("Seekable LibVLC controller must dispatch seek command", dragRecord.dispatchedToExoPlayer)
-            assertEquals("LIBVLC_EXACT", dragRecord.seekParametersUsed)
-            assertTrue(fakeController.seekCalls.contains(20_000L to false))
+            assertEquals("LIBVLC_FAST_KEYFRAME", dragRecord.seekParametersUsed)
+            assertTrue(fakeController.seekCalls.contains(20_000L to true))
         } finally {
             vm.onPlayerScreenExited()
             VishPlaybackSessionHolder.attachPlayer(null)

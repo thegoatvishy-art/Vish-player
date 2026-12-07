@@ -182,6 +182,7 @@ class PlayerViewModel @JvmOverloads constructor(
             _uiState.value.uri.isNotBlank()
 
     init {
+        LibVlcRuntimeHost.prewarmAsync(appContext)
         viewModelScope.launch {
             val caps = withContext(Dispatchers.Default) { DeviceDecoderInspector.inspect() }
             _uiState.update { it.copy(decoderCapabilities = caps) }
@@ -271,7 +272,8 @@ class PlayerViewModel @JvmOverloads constructor(
 
         loadVideoJob = viewModelScope.launch {
             val prefs = prefsRepository.preferencesFlow.first()
-            val caps = withContext(Dispatchers.Default) { DeviceDecoderInspector.inspect() }
+            val caps = _uiState.value.decoderCapabilities.takeIf { it != DecoderCapabilities.DefaultPlaceholder }
+                ?: withContext(Dispatchers.Default) { DeviceDecoderInspector.inspect() }
             val resolvedVideoMode = caps.resolveVideoMode(prefs.defaultVideoDecoder)
             val resolvedAudioMode = caps.resolveAudioMode(prefs.defaultAudioDecoder)
 
@@ -311,6 +313,7 @@ class PlayerViewModel @JvmOverloads constructor(
                     isLiveStream = false,
                     videoWidth = 0,
                     videoHeight = 0,
+                    pixelWidthHeightRatio = 1f,
                     videoDecoderMode = resolvedVideoMode,
                     audioDecoderMode = resolvedAudioMode,
                     decoderCapabilities = caps,
@@ -355,9 +358,6 @@ class PlayerViewModel @JvmOverloads constructor(
                     playWhenReady = true,
                     forceRebuild = false
                 )
-                if (!isOnline && fallbackLocalDurationMs == 0L) {
-                    startLocalMetadataProbe(uri)
-                }
                 if (resumePos > 1500L) {
                     showStatusNotice("Resumed at ${FormatUtils.formatDuration(resumePos)}")
                 }
@@ -376,8 +376,6 @@ class PlayerViewModel @JvmOverloads constructor(
             _uiState.update { state ->
                 if (state.uri != uri) return@update state
                 val updatedDur = if (state.durationMs <= 0L && report.durationMs > 0L) report.durationMs else state.durationMs
-                val updatedW = if (state.videoWidth <= 0 && report.width > 0) report.width else state.videoWidth
-                val updatedH = if (state.videoHeight <= 0 && report.height > 0) report.height else state.videoHeight
                 val updatedVideoCodec = if (state.activeMediaInfo.videoCodec == "—" && !report.videoMime.isNullOrBlank()) {
                     FormatUtils.friendlyCodecName(report.videoMime)
                 } else state.activeMediaInfo.videoCodec
@@ -386,11 +384,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 } else state.activeMediaInfo.audioCodec
                 state.copy(
                     durationMs = updatedDur,
-                    videoWidth = updatedW,
-                    videoHeight = updatedH,
                     activeMediaInfo = state.activeMediaInfo.copy(
-                        width = updatedW,
-                        height = updatedH,
                         videoCodec = updatedVideoCodec,
                         audioCodec = updatedAudioCodec
                     )
@@ -477,7 +471,9 @@ class PlayerViewModel @JvmOverloads constructor(
         controller.prepareMedia(request)
         syncSessionMetadataAndState(controller)
 
-        if (!canReuse) {
+        // Only bump playerRevision on an explicit forceRebuild (retry/recreation), NEVER on
+        // first-time controller creation where the TextureView was just bound above.
+        if (forceRebuild) {
             _uiState.update { it.copy(playerRevision = it.playerRevision + 1, errorMessage = null) }
         } else {
             _uiState.update { it.copy(errorMessage = null) }
@@ -568,7 +564,14 @@ class PlayerViewModel @JvmOverloads constructor(
                     snapshot.lifecycleState == VideoPlaybackLifecycleState.BUFFERING
 
                 if (snapshot.lifecycleState == VideoPlaybackLifecycleState.READY) {
+                    val firstReady = !hasReachedReadyForUri
                     hasReachedReadyForUri = true
+                    if (firstReady && !_uiState.value.isOnline && dur <= 0L && fallbackLocalDurationMs == 0L) {
+                        val activeUri = _uiState.value.uri
+                        if (activeUri.isNotBlank()) {
+                            startLocalMetadataProbe(activeUri)
+                        }
+                    }
                     if (rawPos > 0L) {
                         lastSafePlaybackPosMs = rawPos
                     }
@@ -1231,12 +1234,12 @@ class PlayerViewModel @JvmOverloads constructor(
             commandSeekForwardAvailable = true,
             playerIsSeekable = true,
             isPlayingAd = false,
-            seekParametersUsed = "LIBVLC_EXACT",
+            seekParametersUsed = "LIBVLC_FAST_KEYFRAME",
             scrubbingModeWasEnabled = false,
             dispatchedToExoPlayer = true
         )
 
-        controller.seekTo(clamped, fast = false)
+        controller.seekTo(clamped, fast = true)
 
         _uiState.update { state ->
             val immediatePrimary = if (state.primarySubtitleEnabled && state.primarySubtitleSource is SubtitleSource.External) {

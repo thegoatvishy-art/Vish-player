@@ -412,6 +412,85 @@ object ZoomMath {
 }
 
 /**
+ * Computed layout parameters for the hardware-accelerated video TextureView viewport:
+ * - [surfaceWidthPx] x [surfaceHeightPx] is the exact natural-aspect fitted rectangle for the
+ *   TextureView and LibVLC window size (mp.aspectRatio = null, mp.scale = 0f), guaranteeing
+ *   identical 1:1 DAR rendering on both MediaCodec-DR and LibVLC GLES2/SW renderers with zero
+ *   double-letterboxing or SAR feedback corruption.
+ * - [scaleX] / [scaleY] combine the delta from [AspectRatioMode] (FIT / FILL / STRETCH / 16:9 /
+ *   4:3 / 21:9) with [ZoomState] (Uniform & H/V Split) for GPU graphicsLayer compositing.
+ */
+data class VideoViewportLayout(
+    val surfaceWidthPx: Float,
+    val surfaceHeightPx: Float,
+    val scaleX: Float,
+    val scaleY: Float,
+    val naturalRatio: Float
+)
+
+object VideoAspectRatioMath {
+    fun resolveNaturalRatio(
+        videoWidth: Int,
+        videoHeight: Int,
+        pixelWidthHeightRatio: Float,
+        fallbackContainerW: Float,
+        fallbackContainerH: Float
+    ): Float {
+        if (videoWidth > 0 && videoHeight > 0) {
+            val safeSar = if (pixelWidthHeightRatio.isFinite() && pixelWidthHeightRatio > 0f) {
+                pixelWidthHeightRatio.coerceIn(0.25f, 4.0f)
+            } else {
+                1f
+            }
+            return ((videoWidth.toFloat() * safeSar) / videoHeight.toFloat()).coerceIn(0.2f, 5.0f)
+        }
+        return (fallbackContainerW.coerceAtLeast(1f) / fallbackContainerH.coerceAtLeast(1f))
+            .coerceIn(0.2f, 5.0f)
+    }
+
+    fun computeViewportLayout(
+        containerW: Float,
+        containerH: Float,
+        videoWidth: Int,
+        videoHeight: Int,
+        pixelWidthHeightRatio: Float,
+        aspectRatioMode: AspectRatioMode,
+        zoomState: ZoomState
+    ): VideoViewportLayout {
+        val safeContainerW = containerW.coerceAtLeast(1f)
+        val safeContainerH = containerH.coerceAtLeast(1f)
+        val naturalRatio = resolveNaturalRatio(
+            videoWidth = videoWidth,
+            videoHeight = videoHeight,
+            pixelWidthHeightRatio = pixelWidthHeightRatio,
+            fallbackContainerW = safeContainerW,
+            fallbackContainerH = safeContainerH
+        )
+        val (naturalFitW, naturalFitH) = ZoomMath.computeBaseSize(
+            containerW = safeContainerW,
+            containerH = safeContainerH,
+            naturalRatio = naturalRatio,
+            aspectRatioMode = AspectRatioMode.FIT
+        )
+        val (targetBaseW, targetBaseH) = ZoomMath.computeBaseSize(
+            containerW = safeContainerW,
+            containerH = safeContainerH,
+            naturalRatio = naturalRatio,
+            aspectRatioMode = aspectRatioMode
+        )
+        val aspectScaleX = (targetBaseW / naturalFitW.coerceAtLeast(1f)).coerceIn(0.1f, 10f)
+        val aspectScaleY = (targetBaseH / naturalFitH.coerceAtLeast(1f)).coerceIn(0.1f, 10f)
+        return VideoViewportLayout(
+            surfaceWidthPx = naturalFitW,
+            surfaceHeightPx = naturalFitH,
+            scaleX = aspectScaleX * zoomState.effectiveScaleX,
+            scaleY = aspectScaleY * zoomState.effectiveScaleY,
+            naturalRatio = naturalRatio
+        )
+    }
+}
+
+/**
  * Composable zoom state supporting All Direction (Uniform) and H/V Split modes together.
  * - uniformScale (0.25x–4.00x, 0%–100%) scales X and Y equally (used by All Direction & Pinch-to-Zoom).
  * - splitScaleX / splitScaleY (0.25x–4.00x, 0%–100%) apply persistent independent H/V scaling.

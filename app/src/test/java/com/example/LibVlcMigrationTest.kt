@@ -113,9 +113,9 @@ class LibVlcMigrationTest {
             vm.initializeMedia("file:///tmp/seek_test.mkv", "Seek Test", isOnline = false)
             waitUntil { fake.lastPreparedRequest != null && vm.uiState.value.isSeekable }
 
-            // 3. SeekBar tap/drag commit dispatches exact seek (fast = false)
+            // 3. SeekBar tap/drag commit dispatches fast keyframe seek (fast = true)
             vm.seekFromUser(60_000L, SeekTriggerSource.SEEK_BAR_DRAG)
-            assertEquals(60_000L to false, fake.seekCalls.last())
+            assertEquals(60_000L to true, fake.seekCalls.last())
             assertEquals(60_000L, vm.uiState.value.currentPositionMs)
 
             // 4 & 5. Rapid consecutive forward & backward double-tap accumulation
@@ -125,7 +125,7 @@ class LibVlcMigrationTest {
             assertEquals(70_000L, fake.seekCalls[1].first)
             assertEquals(80_000L, fake.seekCalls[2].first)
             assertEquals(75_000L, fake.seekCalls[3].first)
-            assertTrue(fake.seekCalls.all { !it.second }) // Always fast=false for exact seeking
+            assertTrue(fake.seekCalls.all { it.second }) // Always fast=true for low-latency responsive seeking
 
             // 6. Time progress & duration stays synchronized
             fake.simulateTimeAdvance(77_250L)
@@ -346,7 +346,7 @@ class LibVlcMigrationTest {
 
             session.seekTo(50_000L)
             Shadows.shadowOf(Looper.getMainLooper()).idle()
-            assertEquals(50_000L to false, fake.seekCalls.last())
+            assertEquals(50_000L to true, fake.seekCalls.last())
         } finally {
             vm.stopBackgroundPlayback()
         }
@@ -379,16 +379,18 @@ class LibVlcMigrationTest {
         val opts1Gb = LibVlcOptionsBuilder.buildLibVlcOptions(GlassRenderTier.LOW_RAM_1GB, NetworkBufferProfile.HIGH_STABILITY)
         assertTrue(opts1Gb.contains("--avcodec-threads=2"))
         assertTrue(opts1Gb.contains("--avcodec-fast"))
-        assertTrue(opts1Gb.contains("--file-caching=350"))
+        assertTrue(opts1Gb.contains("--file-caching=200"))
         assertTrue(opts1Gb.contains("--network-caching=2500"))
         assertTrue(opts1Gb.contains("--android-display-chroma=RV32"))
-        assertTrue(opts1Gb.contains("--verbose=0"))
+        assertTrue(opts1Gb.contains("--quiet"))
+        assertTrue(opts1Gb.contains("--verbose=-1"))
 
         val optsHigh = LibVlcOptionsBuilder.buildLibVlcOptions(GlassRenderTier.HIGH_END, NetworkBufferProfile.BALANCED)
         assertTrue(optsHigh.contains("--avcodec-threads=0"))
         assertFalse(optsHigh.contains("--avcodec-fast"))
         assertTrue(optsHigh.contains("--network-caching=3000"))
         assertTrue(optsHigh.contains("--android-display-chroma=RV32"))
+        assertTrue(optsHigh.contains("--quiet"))
 
         // Honest HW / HW+ / SW decoder options differentiation
         val baseReq = VideoPlaybackRequest(
@@ -403,7 +405,7 @@ class LibVlcMigrationTest {
             audioDisabled = false
         )
         val swOpts = LibVlcOptionsBuilder.buildMediaOptionStrings(baseReq, GlassRenderTier.LOW_RAM_1GB)
-        assertTrue(swOpts.contains(":file-caching=350"))
+        assertTrue(swOpts.contains(":file-caching=200"))
         assertTrue(swOpts.contains(":network-caching=2000"))
         assertTrue(swOpts.contains(":avcodec-hw=none"))
         assertTrue(swOpts.contains(":no-mediacodec-dr"))

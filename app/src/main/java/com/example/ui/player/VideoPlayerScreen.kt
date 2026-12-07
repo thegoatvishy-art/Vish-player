@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -78,12 +79,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -106,6 +109,7 @@ import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SeekBarMath
 import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleSource
+import com.example.data.model.VideoAspectRatioMath
 import com.example.data.model.VideoPlayerControlButtonId
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomState
@@ -287,19 +291,25 @@ fun VideoPlayerScreen(
     // ON_STOP fires when user leaves screen (Home / screen off / PiP closed) ->
     // keep alive if in PiP or Background Play is enabled; otherwise pause normally.
     var isLifecycleStarted by remember { mutableStateOf(true) }
+    var hasStoppedOnce by remember { mutableStateOf(false) }
 
     val configuration = LocalConfiguration.current
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         isLifecycleStarted = false
+        hasStoppedOnce = true
         val inPip = latestIsInPip || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true)
         playerViewModel.onActivityStopped(isInPipMode = inPip)
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         isLifecycleStarted = true
-        // Re-ensure TextureView attachment smoothly when returning from background playback
-        surfaceAttachGeneration++
+        // Only re-attach TextureView when returning from ON_STOP (background/screen-off),
+        // NEVER on initial entry where AndroidView.factory just attached the surface!
+        if (hasStoppedOnce) {
+            hasStoppedOnce = false
+            surfaceAttachGeneration++
+        }
         applyFullscreenVideoStatusBarHidden(activity?.window, latestIsInPip)
     }
 
@@ -480,12 +490,15 @@ fun VideoPlayerScreen(
     LaunchedEffect(
         hasVisibleGlassOverlays,
         uiState.isPlaying,
+        uiState.isBuffering,
         systemStatus.isBatterySaver,
         systemStatus.renderTier,
         controlsReducedMotion
     ) {
         if (!hasVisibleGlassOverlays || controlsReducedMotion) return@LaunchedEffect
         videoBackdropState.triggerLiveRefresh()
+        // Avoid continuous offscreen layer capture while LibVLC is opening/buffering a video
+        if (uiState.isBuffering && !uiState.isPlaying) return@LaunchedEffect
         val minIntervalNs = computeAdaptiveVideoBackdropIntervalNs(
             renderTier = systemStatus.renderTier,
             isBatterySaver = systemStatus.isBatterySaver,
@@ -1536,49 +1549,21 @@ fun VideoPlayerScreen(
     }
 }
 
-private class TextureTransformHolder(
+private class TextureAttachHolder(
     var lastAttachRevision: Int = -1,
-    var lastAttachGen: Int = -1,
-    var naturalRatio: Float = 16f / 9f,
-    var aspectRatioMode: AspectRatioMode = AspectRatioMode.FIT,
-    var scaleX: Float = 1f,
-    var scaleY: Float = 1f,
-    var offsetX: Float = 0f,
-    var offsetY: Float = 0f,
-    var lastContainerW: Float = 0f,
-    var lastContainerH: Float = 0f,
-    var hasAppliedTransform: Boolean = false,
-    val matrix: Matrix = Matrix()
-) {
-    fun applyTransform(view: TextureView, fallbackW: Float, fallbackH: Float) {
-        val viewW = (if (view.width > 0) view.width.toFloat() else fallbackW).coerceAtLeast(1f)
-        val viewH = (if (view.height > 0) view.height.toFloat() else fallbackH).coerceAtLeast(1f)
-        val (baseW, baseH) = ZoomMath.computeBaseSize(
-            containerW = viewW,
-            containerH = viewH,
-            naturalRatio = naturalRatio,
-            aspectRatioMode = aspectRatioMode
-        )
-        // Exact centered GPU matrix transform + clamped pan translation:
-        // Calls view.invalidate() so TextureView redraws immediately even when video is paused!
-        val totalScaleX = (baseW / viewW) * scaleX
-        val totalScaleY = (baseH / viewH) * scaleY
-        matrix.reset()
-        matrix.setScale(totalScaleX, totalScaleY, viewW / 2f, viewH / 2f)
-        matrix.postTranslate(offsetX, offsetY)
-        view.setTransform(matrix)
-        view.invalidate()
-        lastContainerW = fallbackW
-        lastContainerH = fallbackH
-        hasAppliedTransform = true
-    }
-}
+    var lastAttachGen: Int = -1
+)
 
 /**
- * Hardware-accelerated GPU TextureView viewport with zero-freeze surface binding:
- * - Binds LibVLC TextureView ONLY when playerRevision changes or on foreground return,
- *   NEVER on zoom/matrix updates, completely eliminating SurfaceTexture freezes & frame drops!
- * - Applies direct centered 3x3 Matrix scaling + pan offset using actual laid-out TextureView dimensions.
+ * Hardware-accelerated GPU TextureView viewport with exact aspect-ratio preservation:
+ * - Sizes the TextureView itself to the video's exact natural fitted rectangle (`naturalFitW x
+ *   naturalFitH`) and reports those exact dimensions to LibVLC `vlcVout.setWindowSize(w, h)` with
+ *   `mp.aspectRatio = null` and `mp.scale = 0f`. This guarantees identical 1:1 DAR rendering on
+ *   both MediaCodec-DR and LibVLC GLES2/SW renderers with zero vertical stretching or double-scaling.
+ * - Applies AspectRatioMode deltas (FIT / FILL / STRETCH / 16:9 / 4:3 / 21:9), Uniform Zoom,
+ *   H/V Split Zoom, and Pinch+Pan via GPU `graphicsLayer` so zoom/aspect changes run smoothly at
+ *   display refresh rate without ever clipping to the natural surface bounds or detaching vlcVout.
+ * - Keeps a single stable TextureView instance (no `key(playerRevision)` teardown race on startup).
  */
 @Composable
 private fun VideoTextureViewport(
@@ -1594,7 +1579,11 @@ private fun VideoTextureViewport(
     zoomState: ZoomState,
     modifier: Modifier = Modifier
 ) {
-    val holder = remember(playerRevision) { TextureTransformHolder() }
+    val holder = remember { TextureAttachHolder() }
+    val density = LocalDensity.current
+    val latestOnUpdateTextureSize by rememberUpdatedState(onUpdateTextureSize)
+    val latestOnAttachTextureView by rememberUpdatedState(onAttachTextureView)
+    val latestOnDetachTextureView by rememberUpdatedState(onDetachTextureView)
 
     BoxWithConstraints(
         contentAlignment = Alignment.Center,
@@ -1605,79 +1594,58 @@ private fun VideoTextureViewport(
         val containerW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val containerH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-        val naturalRatio = if (videoWidth > 0 && videoHeight > 0) {
-            (videoWidth.toFloat() * pixelRatio.coerceAtLeast(0.1f)) / videoHeight.toFloat()
-        } else {
-            16f / 9f
-        }
+        val viewportLayout = VideoAspectRatioMath.computeViewportLayout(
+            containerW = containerW,
+            containerH = containerH,
+            videoWidth = videoWidth,
+            videoHeight = videoHeight,
+            pixelWidthHeightRatio = pixelRatio,
+            aspectRatioMode = aspectRatioMode,
+            zoomState = zoomState
+        )
 
-        val effectiveScaleX = zoomState.effectiveScaleX
-        val effectiveScaleY = zoomState.effectiveScaleY
+        val surfaceWidthDp = with(density) { viewportLayout.surfaceWidthPx.toDp() }
+        val surfaceHeightDp = with(density) { viewportLayout.surfaceHeightPx.toDp() }
 
-        key(playerRevision) {
-            AndroidView(
-                factory = { ctx ->
-                    TextureView(ctx).apply {
-                        keepScreenOn = true
-                        isOpaque = false
-                        holder.naturalRatio = naturalRatio
-                        holder.aspectRatioMode = aspectRatioMode
-                        holder.scaleX = effectiveScaleX
-                        holder.scaleY = effectiveScaleY
-                        holder.offsetX = zoomState.offsetX
-                        holder.offsetY = zoomState.offsetY
-
-                        addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-                            val tv = v as TextureView
-                            if (tv.width > 0 && tv.height > 0) {
-                                onUpdateTextureSize(tv, tv.width, tv.height)
-                            }
-                            holder.applyTransform(tv, containerW, containerH)
+        AndroidView(
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    keepScreenOn = true
+                    isOpaque = false
+                    addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                        val tv = v as TextureView
+                        if (tv.width > 0 && tv.height > 0) {
+                            latestOnUpdateTextureSize(tv, tv.width, tv.height)
                         }
-
-                        onAttachTextureView(this)
-                        holder.lastAttachRevision = playerRevision
-                        holder.lastAttachGen = attachGeneration
                     }
-                },
-                update = { textureView ->
-                    // Never re-attach LibVLC vout on zoom/pan updates!
-                    // Only attach when playerRevision changes or returning from background.
-                    if (holder.lastAttachRevision != playerRevision || holder.lastAttachGen != attachGeneration) {
-                        onAttachTextureView(textureView)
-                        holder.lastAttachRevision = playerRevision
-                        holder.lastAttachGen = attachGeneration
-                    }
-
-                    val transformChanged = !holder.hasAppliedTransform ||
-                        holder.naturalRatio != naturalRatio ||
-                        holder.aspectRatioMode != aspectRatioMode ||
-                        holder.scaleX != effectiveScaleX ||
-                        holder.scaleY != effectiveScaleY ||
-                        holder.offsetX != zoomState.offsetX ||
-                        holder.offsetY != zoomState.offsetY ||
-                        holder.lastContainerW != containerW ||
-                        holder.lastContainerH != containerH
-
-                    if (transformChanged) {
-                        holder.naturalRatio = naturalRatio
-                        holder.aspectRatioMode = aspectRatioMode
-                        holder.scaleX = effectiveScaleX
-                        holder.scaleY = effectiveScaleY
-                        holder.offsetX = zoomState.offsetX
-                        holder.offsetY = zoomState.offsetY
-                        holder.applyTransform(textureView, containerW, containerH)
-                    }
-                },
-                onRelease = { textureView ->
-                    onDetachTextureView(textureView)
-                    holder.lastAttachRevision = -1
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("video_texture_viewport")
-            )
-        }
+                    latestOnAttachTextureView(this)
+                    holder.lastAttachRevision = playerRevision
+                    holder.lastAttachGen = attachGeneration
+                }
+            },
+            update = { textureView ->
+                // Never detach/re-attach LibVLC vout on zoom/pan/aspect/orientation changes!
+                // Only re-attach when playerRevision increments (explicit rebuild) or returning from ON_STOP.
+                if (holder.lastAttachRevision != playerRevision || holder.lastAttachGen != attachGeneration) {
+                    latestOnAttachTextureView(textureView)
+                    holder.lastAttachRevision = playerRevision
+                    holder.lastAttachGen = attachGeneration
+                }
+            },
+            onRelease = { textureView ->
+                latestOnDetachTextureView(textureView)
+                holder.lastAttachRevision = -1
+            },
+            modifier = Modifier
+                .requiredSize(width = surfaceWidthDp, height = surfaceHeightDp)
+                .graphicsLayer {
+                    scaleX = viewportLayout.scaleX
+                    scaleY = viewportLayout.scaleY
+                    translationX = zoomState.offsetX
+                    translationY = zoomState.offsetY
+                }
+                .testTag("video_texture_viewport")
+        )
     }
 }
 

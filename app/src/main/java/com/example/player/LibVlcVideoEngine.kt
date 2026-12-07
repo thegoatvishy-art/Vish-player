@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.TextureView
 import androidx.annotation.VisibleForTesting
@@ -33,6 +34,10 @@ import org.videolan.libvlc.interfaces.IVLCVout
 import java.io.Closeable
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 enum class VideoPlaybackLifecycleState {
@@ -112,7 +117,7 @@ interface VideoPlaybackController {
     fun prepareMedia(request: VideoPlaybackRequest)
     fun play()
     fun pause()
-    fun seekTo(positionMs: Long, fast: Boolean = false)
+    fun seekTo(positionMs: Long, fast: Boolean = true)
     fun setPlaybackRate(speed: Float)
     fun selectAudioTrack(trackId: Int): Boolean
     fun disableAudioTrack(): Boolean
@@ -141,9 +146,9 @@ object LibVlcOptionsBuilder {
             GlassRenderTier.HIGH_END -> 0
         }
         val fileCachingMs = when (tier) {
-            GlassRenderTier.LOW_RAM_1GB -> 350
-            GlassRenderTier.LOW_RAM_2GB -> 500
-            GlassRenderTier.MID_RANGE, GlassRenderTier.HIGH_END -> 600
+            GlassRenderTier.LOW_RAM_1GB -> 200
+            GlassRenderTier.LOW_RAM_2GB -> 250
+            GlassRenderTier.MID_RANGE, GlassRenderTier.HIGH_END -> 300
         }
         val netCachingMs = when (bufferProfile) {
             NetworkBufferProfile.FAST_START -> when (tier) {
@@ -170,7 +175,8 @@ object LibVlcOptionsBuilder {
             "--no-sub-autodetect-file",
             "--aout=android_audiotrack",
             "--android-display-chroma=RV32",
-            "--verbose=0",
+            "--quiet",
+            "--verbose=-1",
             "--drop-late-frames",
             "--skip-frames",
             "--http-reconnect",
@@ -193,9 +199,9 @@ object LibVlcOptionsBuilder {
         // Pass explicit caching options before setHWDecoderEnabled so Media.setHWDecoderEnabled
         // does not overwrite our tier/profile-tuned values with its hardcoded 1500ms fallback.
         val fileCachingMs = when (tier) {
-            GlassRenderTier.LOW_RAM_1GB -> 350
-            GlassRenderTier.LOW_RAM_2GB -> 500
-            GlassRenderTier.MID_RANGE, GlassRenderTier.HIGH_END -> 600
+            GlassRenderTier.LOW_RAM_1GB -> 200
+            GlassRenderTier.LOW_RAM_2GB -> 250
+            GlassRenderTier.MID_RANGE, GlassRenderTier.HIGH_END -> 300
         }
         val netCachingMs = when (request.networkBufferProfile) {
             NetworkBufferProfile.FAST_START -> when (tier) {
@@ -403,6 +409,145 @@ class VishAudioFocusController(
     }
 }
 
+/**
+ * Process-scoped LibVLC runtime host that:
+ * 1. Pre-loads native libraries (`libc++_shared`, `libvlc`, `libvlcjni`) and warms up a reusable
+ *    [LibVLC] instance on a background thread at app launch so opening the first video never
+ *    stalls the UI thread for 15–20 seconds.
+ * 2. Triggers `LibVLC.buildFontCache()` asynchronously on a low-priority background thread once
+ *    per process so libass/fontconfig cache initialization never blocks initial video playback.
+ * 3. Safely caches and reuses the warm [LibVLC] instance across video playback sessions while
+ *    handling missing native libraries gracefully in desktop JVM unit tests.
+ */
+object LibVlcRuntimeHost {
+    private val hostLock = Any()
+    private val warmupScheduled = AtomicBoolean(false)
+    private val fontCacheTriggered = AtomicBoolean(false)
+
+    @Volatile
+    private var nativeUnavailable: Boolean = false
+
+    @Volatile
+    private var sharedVlc: LibVLC? = null
+
+    @Volatile
+    private var sharedTier: GlassRenderTier? = null
+
+    @Volatile
+    private var sharedBufferProfile: NetworkBufferProfile? = null
+
+    private val warmupExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "VishVlcWarmup").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY
+        }
+    }
+
+    fun prewarmAsync(
+        context: Context,
+        bufferProfile: NetworkBufferProfile = NetworkBufferProfile.BALANCED
+    ) {
+        if (nativeUnavailable) return
+        if (!warmupScheduled.compareAndSet(false, true)) return
+        val appCtx = context.applicationContext
+        runCatching {
+            warmupExecutor.execute {
+                val tier = VishResourcePolicy.currentTier(appCtx)
+                val vlc = runCatching { acquireLibVlc(appCtx, tier, bufferProfile) }.getOrNull()
+                if (vlc != null) {
+                    scheduleBackgroundFontCacheBuild(vlc)
+                }
+            }
+        }
+    }
+
+    @Volatile
+    private var nativeProbeDone: Boolean = false
+
+    private fun ensureNativeLibrariesAvailable(): Boolean {
+        if (nativeUnavailable) return false
+        if (nativeProbeDone) return true
+        // Probe native libraries ourselves BEFORE calling LibVLC(...), because LibVLC.loadLibraries()
+        // terminates the process with System.exit(1) on UnsatisfiedLinkError (e.g. JVM unit tests
+        // or mismatched ABI installs).
+        if ("robolectric".equals(Build.FINGERPRINT, ignoreCase = true)) {
+            nativeUnavailable = true
+            return false
+        }
+        return try {
+            runCatching { System.loadLibrary("c++_shared") }
+            System.loadLibrary("vlc")
+            System.loadLibrary("vlcjni")
+            nativeProbeDone = true
+            true
+        } catch (_: UnsatisfiedLinkError) {
+            nativeUnavailable = true
+            false
+        } catch (_: SecurityException) {
+            nativeUnavailable = true
+            false
+        }
+    }
+
+    fun acquireLibVlc(
+        context: Context,
+        tier: GlassRenderTier,
+        bufferProfile: NetworkBufferProfile
+    ): LibVLC? {
+        if (nativeUnavailable) return null
+        val appCtx = context.applicationContext
+        synchronized(hostLock) {
+            if (!ensureNativeLibrariesAvailable()) return null
+            val existing = sharedVlc
+            if (existing != null &&
+                !existing.isReleased &&
+                sharedTier == tier &&
+                sharedBufferProfile == bufferProfile
+            ) {
+                return existing
+            }
+            val opts = LibVlcOptionsBuilder.buildLibVlcOptions(tier, bufferProfile)
+            return try {
+                val created = LibVLC(appCtx, opts).apply {
+                    setUserAgent("VishPlayer/1.3", "VishPlayer/1.3 (Android; LibVLC)")
+                }
+                if (sharedVlc == null || sharedVlc?.isReleased == true) {
+                    sharedVlc = created
+                    sharedTier = tier
+                    sharedBufferProfile = bufferProfile
+                }
+                scheduleBackgroundFontCacheBuild(created)
+                created
+            } catch (_: UnsatisfiedLinkError) {
+                nativeUnavailable = true
+                null
+            }
+        }
+    }
+
+    fun isSharedInstance(vlc: LibVLC?): Boolean {
+        if (vlc == null) return false
+        return sharedVlc === vlc
+    }
+
+    fun isNativeUnavailable(): Boolean = nativeUnavailable
+
+    private fun scheduleBackgroundFontCacheBuild(vlc: LibVLC) {
+        if (!fontCacheTriggered.compareAndSet(false, true)) return
+        Thread({
+            runCatching {
+                if (!vlc.isReleased) {
+                    vlc.buildFontCache()
+                }
+            }
+        }, "VishVlcFontCache").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+            start()
+        }
+    }
+}
+
 class RealLibVlcVideoController(
     context: Context,
     private val tierOverride: GlassRenderTier? = null
@@ -410,10 +555,25 @@ class RealLibVlcVideoController(
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val lock = Any()
+    private val stateLock = Any()
 
+    // Dedicated serial worker thread for all blocking LibVLC native calls (LibVLC init, Media open,
+    // mp.stop/play/pause/setTime/release) so the Android Main UI thread is never blocked.
+    private val vlcExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "VishVlcCtrl").apply { isDaemon = true }
+    }
+
+    private val prepareGeneration = AtomicLong(0L)
+    private val pendingCoalescedSeekMs = AtomicLong(-1L)
+    private val pendingCoalescedSeekFast = AtomicBoolean(true)
+    private val seekDrainScheduled = AtomicBoolean(false)
+
+    @Volatile
     private var libVlc: LibVLC? = null
+
+    @Volatile
     private var mediaPlayer: MediaPlayer? = null
+
     private var currentMedia: Media? = null
     private var activeDescriptor: Closeable? = null
     private var currentBufferProfile: NetworkBufferProfile = NetworkBufferProfile.BALANCED
@@ -461,50 +621,82 @@ class RealLibVlcVideoController(
     override val controllerIdentityHash: Int
         get() = System.identityHashCode(this)
 
+    // Surface & layout state (strictly accessed on Main thread or guarded by stateLock)
     private var attachedTextureView: TextureView? = null
+    private var boundMediaPlayerForSurface: MediaPlayer? = null
     private var surfacesReady: Boolean = false
     private var pendingPlayAfterSurfaceReady: Boolean = false
-    private var lastAppliedAspectRatio: String? = null
     private var lastWindowW: Int = 0
     private var lastWindowH: Int = 0
     private var pendingInitialSeekMs: Long = 0L
     private var suppressAutoPlayOnceReady: Boolean = false
+
+    // Seek tracking state to prevent stale in-flight TimeChanged events from reverting SeekBar
+    @Volatile
     private var pendingSeekDispatchTimeMs: Long = -1L
+
+    @Volatile
+    private var pendingSeekPrePosMs: Long = -1L
+
+    @Volatile
+    private var pendingSeekDispatchElapsedMs: Long = 0L
+
     private var lastVideoWidth: Int = 0
     private var lastVideoHeight: Int = 0
     private var lastPixelRatio: Float = 1f
     private var lastVolumePercent: Int = 100
 
     private val surfaceReadyFallbackRunnable = Runnable {
-        synchronized(lock) {
-            if (isReleased || !pendingPlayAfterSurfaceReady) return@synchronized
+        val shouldStart = synchronized(stateLock) {
+            if (isReleased || !pendingPlayAfterSurfaceReady) return@Runnable
             pendingPlayAfterSurfaceReady = false
-            val mp = mediaPlayer ?: return@synchronized
-            if (!mp.isReleased && currentMedia != null && !mp.isPlaying) {
-                runCatching { mp.play() }
+            mediaPlayer != null && currentMedia != null
+        }
+        if (shouldStart) {
+            val gen = prepareGeneration.get()
+            submitVlcTask {
+                if (isReleased || prepareGeneration.get() != gen) return@submitVlcTask
+                val mp = mediaPlayer ?: return@submitVlcTask
+                if (!mp.isReleased && currentMedia != null && !mp.isPlaying) {
+                    runCatching { mp.play() }
+                }
             }
         }
     }
 
     private val voutCallback = object : IVLCVout.Callback {
         override fun onSurfacesCreated(vlcVout: IVLCVout) {
-            synchronized(lock) {
+            var shouldStartPlay = false
+            synchronized(stateLock) {
                 if (isReleased) return
                 surfacesReady = true
                 mainHandler.removeCallbacks(surfaceReadyFallbackRunnable)
                 val mp = mediaPlayer
                 val tv = attachedTextureView
                 if (mp != null && !mp.isReleased) {
+                    // Always preserve native video aspect ratio (null) & auto-fit scale (0f)
+                    // so LibVLC never corrupts sarNum/sarDen or stretches frames.
+                    runCatching {
+                        mp.aspectRatio = null
+                        mp.scale = 0f
+                    }
                     if (tv != null && tv.width > 0 && tv.height > 0) {
                         lastWindowW = tv.width
                         lastWindowH = tv.height
-                        runCatching {
-                            vlcVout.setWindowSize(tv.width, tv.height)
-                            applySurfaceAspectFillLocked(mp, tv.width, tv.height)
-                        }
+                        runCatching { vlcVout.setWindowSize(tv.width, tv.height) }
                     }
                     if (pendingPlayAfterSurfaceReady && currentMedia != null) {
                         pendingPlayAfterSurfaceReady = false
+                        shouldStartPlay = true
+                    }
+                }
+            }
+            if (shouldStartPlay) {
+                val gen = prepareGeneration.get()
+                submitVlcTask {
+                    if (isReleased || prepareGeneration.get() != gen) return@submitVlcTask
+                    val mp = mediaPlayer ?: return@submitVlcTask
+                    if (!mp.isReleased && currentMedia != null && !mp.isPlaying) {
                         runCatching { mp.play() }
                     }
                 }
@@ -512,9 +704,10 @@ class RealLibVlcVideoController(
         }
 
         override fun onSurfacesDestroyed(vlcVout: IVLCVout) {
-            synchronized(lock) {
+            synchronized(stateLock) {
                 surfacesReady = false
-                lastAppliedAspectRatio = null
+                lastWindowW = 0
+                lastWindowH = 0
             }
         }
     }
@@ -524,8 +717,8 @@ class RealLibVlcVideoController(
         onPauseForFocusLoss = { mainHandler.post { if (!isReleased) pause() } },
         onResumeFromTransientLoss = { mainHandler.post { if (!isReleased && playWhenReady) play() } },
         onDuckVolume = { isDucked ->
-            mainHandler.post {
-                val mp = synchronized(lock) { mediaPlayer } ?: return@post
+            submitVlcTask {
+                val mp = mediaPlayer ?: return@submitVlcTask
                 if (!mp.isReleased) {
                     val target = if (isDucked) 25 else lastVolumePercent
                     runCatching { mp.volume = target }
@@ -539,7 +732,11 @@ class RealLibVlcVideoController(
             if (isReleased) return@post
             val resolvedW = if (visibleWidth > 0) visibleWidth else width
             val resolvedH = if (visibleHeight > 0) visibleHeight else height
-            val sar = if (sarNum > 0 && sarDen > 0) sarNum.toFloat() / sarDen.toFloat() else 1f
+            val sar = if (sarNum > 0 && sarDen > 0) {
+                (sarNum.toFloat() / sarDen.toFloat()).coerceIn(0.25f, 4.0f)
+            } else {
+                1f
+            }
             if (resolvedW > 0 && resolvedH > 0) {
                 lastVideoWidth = resolvedW
                 lastVideoHeight = resolvedH
@@ -551,9 +748,22 @@ class RealLibVlcVideoController(
     }
 
     private val vlcEventListener = MediaPlayer.EventListener { event ->
+        val eventType = event.type
+        val eventBuffering = event.buffering
+        val eventTimeChanged = event.timeChanged
+        val eventLengthChanged = event.lengthChanged
+        val eventSeekable = event.seekable
+        val eventVoutCount = event.voutCount
         mainHandler.post {
             if (isReleased) return@post
-            handleVlcEventOnMain(event)
+            handleVlcEventOnMain(
+                type = eventType,
+                buffering = eventBuffering,
+                timeChanged = eventTimeChanged,
+                lengthChanged = eventLengthChanged,
+                seekable = eventSeekable,
+                voutCount = eventVoutCount
+            )
         }
     }
 
@@ -561,64 +771,83 @@ class RealLibVlcVideoController(
         this.listener = listener
     }
 
-    private var nativeUnavailable: Boolean = false
+    private fun submitVlcTask(task: () -> Unit) {
+        if (isReleased || vlcExecutor.isShutdown) return
+        runCatching {
+            vlcExecutor.execute {
+                if (!isReleased) {
+                    runCatching(task)
+                }
+            }
+        }
+    }
 
-    private fun ensureEngineLocked(bufferProfile: NetworkBufferProfile): Boolean {
-        if (nativeUnavailable) return false
+    private fun ensureEngineOnWorker(bufferProfile: NetworkBufferProfile): Boolean {
         val existingVlc = libVlc
         val existingMp = mediaPlayer
-        if (existingVlc != null && existingMp != null && !existingVlc.isReleased && !existingMp.isReleased && currentBufferProfile == bufferProfile) {
+        if (existingVlc != null &&
+            existingMp != null &&
+            !existingVlc.isReleased &&
+            !existingMp.isReleased &&
+            currentBufferProfile == bufferProfile
+        ) {
             return true
         }
 
-        releaseMediaPlayerLocked()
+        releaseMediaPlayerOnWorker(detachSurfaceOnMain = true)
         val tier = tierOverride ?: VishResourcePolicy.currentTier(appContext)
-        val opts = LibVlcOptionsBuilder.buildLibVlcOptions(tier, bufferProfile)
-        return try {
-            val vlc = LibVLC(appContext, opts).apply {
-                setUserAgent("VishPlayer/1.3", "VishPlayer/1.3 (Android; LibVLC)")
+        val vlc = LibVlcRuntimeHost.acquireLibVlc(appContext, tier, bufferProfile)
+        if (vlc == null) {
+            lifecycleState = VideoPlaybackLifecycleState.ERROR
+            mainHandler.post {
+                if (isReleased) return@post
+                emitStateChanged()
+                listener?.onPlaybackError(
+                    message = "LibVLC native library unavailable in current runtime",
+                    isDecoderError = false,
+                    isAudioError = false
+                )
             }
+            return false
+        }
+
+        return try {
             val mp = MediaPlayer(vlc).apply {
                 setEventListener(vlcEventListener)
                 setVideoTitleDisplay(MediaPlayer.Position.Disable, 0)
+                aspectRatio = null
+                scale = 0f
             }
-            libVlc = vlc
-            mediaPlayer = mp
-            currentBufferProfile = bufferProfile
-
-            attachedTextureView?.let { tv ->
-                bindTextureViewToPlayerLocked(mp, tv)
+            synchronized(stateLock) {
+                libVlc = vlc
+                mediaPlayer = mp
+                currentBufferProfile = bufferProfile
             }
             true
         } catch (ule: UnsatisfiedLinkError) {
-            nativeUnavailable = true
             lifecycleState = VideoPlaybackLifecycleState.ERROR
-            emitStateChanged()
-            listener?.onPlaybackError(
-                message = "LibVLC native library unavailable in current runtime (${ule.message ?: "JVM"})",
-                isDecoderError = false,
-                isAudioError = false
-            )
+            mainHandler.post {
+                if (isReleased) return@post
+                emitStateChanged()
+                listener?.onPlaybackError(
+                    message = "LibVLC native library unavailable in current runtime (${ule.message ?: "JVM"})",
+                    isDecoderError = false,
+                    isAudioError = false
+                )
+            }
             false
         }
     }
 
     override fun prepareMedia(request: VideoPlaybackRequest) {
         if (isReleased) return
-        synchronized(lock) {
+        val gen = prepareGeneration.incrementAndGet()
+        pendingCoalescedSeekMs.set(-1L)
+        mainHandler.removeCallbacks(surfaceReadyFallbackRunnable)
+
+        synchronized(stateLock) {
             currentRequest = request
             focusController.setHandlingEnabled(request.handleAudioFocus)
-            if (!ensureEngineLocked(request.networkBufferProfile)) {
-                return
-            }
-            val vlc = libVlc ?: return
-            val mp = mediaPlayer ?: return
-
-            if (mp.isPlaying) {
-                runCatching { mp.stop() }
-            }
-            closeActiveMediaLocked()
-
             currentPositionMs = request.startPositionMs.coerceAtLeast(0L)
             durationMs = 0L
             bufferedPositionMs = 0L
@@ -630,20 +859,58 @@ class RealLibVlcVideoController(
             pendingInitialSeekMs = request.startPositionMs.coerceAtLeast(0L)
             suppressAutoPlayOnceReady = !request.playWhenReady
             pendingSeekDispatchTimeMs = -1L
+            pendingSeekPrePosMs = -1L
+            pendingPlayAfterSurfaceReady = false
             lastVideoWidth = 0
             lastVideoHeight = 0
             lastPixelRatio = 1f
+        }
 
-            val media = createLibVlcMediaLocked(vlc, request.uri)
+        if (request.playWhenReady) {
+            focusController.onPlaybackStarted()
+        }
+        emitStateChanged()
+
+        submitVlcTask {
+            if (isReleased || prepareGeneration.get() != gen) return@submitVlcTask
+            if (!ensureEngineOnWorker(request.networkBufferProfile)) {
+                return@submitVlcTask
+            }
+            if (isReleased || prepareGeneration.get() != gen) return@submitVlcTask
+
+            val vlc = libVlc ?: return@submitVlcTask
+            val mp = mediaPlayer ?: return@submitVlcTask
+            if (mp.isReleased) return@submitVlcTask
+
+            // Stop previous playback & release old Media/FD off the Main thread
+            if (mp.isPlaying) {
+                runCatching { mp.stop() }
+            }
+            closeActiveMediaOnWorker()
+
+            if (isReleased || prepareGeneration.get() != gen) return@submitVlcTask
+
+            val media = createLibVlcMediaOnWorker(vlc, request.uri)
             if (media == null) {
-                lifecycleState = VideoPlaybackLifecycleState.ERROR
-                emitStateChanged()
-                listener?.onPlaybackError(
-                    message = "Unable to open media source.",
-                    isDecoderError = false,
-                    isAudioError = false
-                )
-                return
+                if (prepareGeneration.get() == gen && !isReleased) {
+                    lifecycleState = VideoPlaybackLifecycleState.ERROR
+                    mainHandler.post {
+                        if (isReleased || prepareGeneration.get() != gen) return@post
+                        emitStateChanged()
+                        listener?.onPlaybackError(
+                            message = "Unable to open media source.",
+                            isDecoderError = false,
+                            isAudioError = false
+                        )
+                    }
+                }
+                return@submitVlcTask
+            }
+
+            if (isReleased || prepareGeneration.get() != gen) {
+                runCatching { media.release() }
+                closeActiveMediaOnWorker()
+                return@submitVlcTask
             }
 
             val tier = tierOverride ?: VishResourcePolicy.currentTier(appContext)
@@ -655,41 +922,54 @@ class RealLibVlcVideoController(
                 media.addSlave(IMedia.Slave(IMedia.Slave.Type.Audio, 4, resolvedAudioUri))
             }
 
-            currentMedia = media
+            synchronized(stateLock) {
+                currentMedia = media
+            }
             mp.media = media
             // Default primary embedded SPU stays disabled until track rules / user enable it
             mp.spuTrack = -1
             mp.rate = playbackRate
             mp.setAudioDelay(request.audioSyncOffsetMs * 1000L)
+            mp.aspectRatio = null
+            mp.scale = 0f
 
-            attachedTextureView?.let { tv ->
-                if (!mp.vlcVout.areViewsAttached()) {
-                    bindTextureViewToPlayerLocked(mp, tv)
-                } else if (surfacesReady && tv.width > 0 && tv.height > 0) {
-                    applySurfaceAspectFillLocked(mp, tv.width, tv.height)
+            // Hop briefly to Main thread to verify/bind TextureView surface idempotently, then play!
+            mainHandler.post {
+                if (isReleased || prepareGeneration.get() != gen) return@post
+                val startImmediately = synchronized(stateLock) {
+                    val activeMp = mediaPlayer
+                    if (activeMp == null || activeMp.isReleased || activeMp !== mp) {
+                        false
+                    } else {
+                        val tv = attachedTextureView
+                        if (tv != null) {
+                            bindTextureViewToPlayerOnMainLocked(activeMp, tv)
+                        }
+                        if (surfacesReady) {
+                            pendingPlayAfterSurfaceReady = false
+                            true
+                        } else {
+                            pendingPlayAfterSurfaceReady = true
+                            mainHandler.removeCallbacks(surfaceReadyFallbackRunnable)
+                            mainHandler.postDelayed(surfaceReadyFallbackRunnable, SURFACE_READY_FALLBACK_MS)
+                            false
+                        }
+                    }
                 }
-            }
-
-            if (request.playWhenReady) {
-                focusController.onPlaybackStarted()
-            }
-            emitStateChanged()
-
-            // Defer mp.play() until the TextureView SurfaceTexture is actually created so
-            // LibVLC's mediacodec_ndk receives a valid ANativeWindow during AMediaCodec_configure.
-            // A short 450ms fallback guarantees audio-only / headless background playback never stalls.
-            mainHandler.removeCallbacks(surfaceReadyFallbackRunnable)
-            if (surfacesReady) {
-                pendingPlayAfterSurfaceReady = false
-                mp.play()
-            } else {
-                pendingPlayAfterSurfaceReady = true
-                mainHandler.postDelayed(surfaceReadyFallbackRunnable, SURFACE_READY_FALLBACK_MS)
+                if (startImmediately) {
+                    submitVlcTask {
+                        if (isReleased || prepareGeneration.get() != gen) return@submitVlcTask
+                        val activeMp = mediaPlayer ?: return@submitVlcTask
+                        if (!activeMp.isReleased && currentMedia === media) {
+                            runCatching { activeMp.play() }
+                        }
+                    }
+                }
             }
         }
     }
 
-    private fun createLibVlcMediaLocked(vlc: LibVLC, uriString: String): Media? {
+    private fun createLibVlcMediaOnWorker(vlc: LibVLC, uriString: String): Media? {
         val parsed = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
         if ("content".equals(parsed.scheme, ignoreCase = true)) {
             resolveDirectMediaStorePath(parsed)?.let { filePath ->
@@ -699,14 +979,14 @@ class RealLibVlcVideoController(
                 appContext.contentResolver.openAssetFileDescriptor(parsed, "r")
             }.getOrNull()
             if (afd != null) {
-                activeDescriptor = afd
+                synchronized(stateLock) { activeDescriptor = afd }
                 return Media(vlc, afd)
             }
             val pfd = runCatching {
                 appContext.contentResolver.openFileDescriptor(parsed, "r")
             }.getOrNull()
             if (pfd != null) {
-                activeDescriptor = pfd
+                synchronized(stateLock) { activeDescriptor = pfd }
                 return Media(vlc, pfd.fileDescriptor)
             }
             return null
@@ -756,72 +1036,118 @@ class RealLibVlcVideoController(
 
     override fun play() {
         if (isReleased) return
-        val mp = synchronized(lock) {
+        val shouldDefer = synchronized(stateLock) {
             playWhenReady = true
             suppressAutoPlayOnceReady = false
-            if (pendingPlayAfterSurfaceReady && !surfacesReady) {
-                focusController.onPlaybackStarted()
-                return
-            }
-            mediaPlayer
-        } ?: return
-        if (mp.isReleased) return
+            pendingPlayAfterSurfaceReady && !surfacesReady
+        }
         focusController.onPlaybackStarted()
-        if (lifecycleState == VideoPlaybackLifecycleState.ENDED) {
-            mp.stop()
-            currentMedia?.let { media ->
-                mp.media = media
+        if (shouldDefer) return
+
+        val wasEnded = lifecycleState == VideoPlaybackLifecycleState.ENDED
+        submitVlcTask {
+            val mp = mediaPlayer ?: return@submitVlcTask
+            if (mp.isReleased) return@submitVlcTask
+            if (wasEnded) {
+                runCatching { mp.stop() }
+                synchronized(stateLock) { currentMedia }?.let { media ->
+                    runCatching { mp.media = media }
+                }
+                runCatching { mp.play() }
+            } else if (!mp.isPlaying) {
+                runCatching { mp.play() }
             }
-            mp.play()
-        } else if (!mp.isPlaying) {
-            mp.play()
         }
     }
 
     override fun pause() {
         if (isReleased) return
-        val mp = synchronized(lock) {
+        synchronized(stateLock) {
             pendingPlayAfterSurfaceReady = false
-            mainHandler.removeCallbacks(surfaceReadyFallbackRunnable)
-            mediaPlayer
-        } ?: return
-        if (mp.isReleased) return
-        playWhenReady = false
-        suppressAutoPlayOnceReady = true
-        if (mp.isPlaying) {
-            mp.pause()
+            playWhenReady = false
+            suppressAutoPlayOnceReady = true
         }
+        mainHandler.removeCallbacks(surfaceReadyFallbackRunnable)
         isPlaying = false
         focusController.onPlaybackStopped(abandonFocus = false)
         emitStateChanged()
+
+        submitVlcTask {
+            val mp = mediaPlayer ?: return@submitVlcTask
+            if (!mp.isReleased && mp.isPlaying) {
+                runCatching { mp.pause() }
+            }
+        }
     }
 
     override fun seekTo(positionMs: Long, fast: Boolean) {
         if (isReleased) return
-        val mp = synchronized(lock) { mediaPlayer } ?: return
-        if (mp.isReleased) return
         val target = positionMs.coerceAtLeast(0L)
+        val prePos = currentPositionMs
         pendingInitialSeekMs = 0L
+        pendingSeekPrePosMs = prePos
         pendingSeekDispatchTimeMs = target
+        pendingSeekDispatchElapsedMs = SystemClock.elapsedRealtime()
         currentPositionMs = target
-        mp.setTime(target, fast)
+
+        // Latest-wins atomic coalescing: rapid seek taps or double-taps collapse immediately so
+        // LibVLC never queues stale overlapping native seeks.
+        pendingCoalescedSeekFast.set(fast)
+        pendingCoalescedSeekMs.set(target)
+        if (seekDrainScheduled.compareAndSet(false, true)) {
+            submitVlcTask {
+                try {
+                    while (!isReleased) {
+                        val nextTarget = pendingCoalescedSeekMs.getAndSet(-1L)
+                        if (nextTarget < 0L) break
+                        val useFast = pendingCoalescedSeekFast.get()
+                        val mp = mediaPlayer ?: break
+                        if (mp.isReleased) break
+                        runCatching { mp.setTime(nextTarget, useFast) }
+                    }
+                } finally {
+                    seekDrainScheduled.set(false)
+                    // Re-check once in case a seek arrived right before clearing seekDrainScheduled
+                    if (!isReleased && pendingCoalescedSeekMs.get() >= 0L &&
+                        seekDrainScheduled.compareAndSet(false, true)
+                    ) {
+                        submitVlcTask {
+                            try {
+                                val nextTarget = pendingCoalescedSeekMs.getAndSet(-1L)
+                                if (nextTarget >= 0L) {
+                                    val useFast = pendingCoalescedSeekFast.get()
+                                    val mp = mediaPlayer
+                                    if (mp != null && !mp.isReleased) {
+                                        runCatching { mp.setTime(nextTarget, useFast) }
+                                    }
+                                }
+                            } finally {
+                                seekDrainScheduled.set(false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     override fun setPlaybackRate(speed: Float) {
         if (isReleased) return
         val clamped = speed.coerceIn(0.25f, 4.0f)
         playbackRate = clamped
-        val mp = synchronized(lock) { mediaPlayer } ?: return
-        if (!mp.isReleased) {
-            mp.rate = clamped
+        submitVlcTask {
+            val mp = mediaPlayer ?: return@submitVlcTask
+            if (!mp.isReleased) {
+                runCatching { mp.rate = clamped }
+            }
         }
     }
 
     override fun selectAudioTrack(trackId: Int): Boolean {
         if (isReleased) return false
-        val mp = synchronized(lock) { mediaPlayer } ?: return false
+        val mp = mediaPlayer ?: return false
         if (mp.isReleased) return false
-        val ok = mp.setAudioTrack(trackId)
+        val ok = runCatching { mp.setAudioTrack(trackId) }.getOrDefault(false)
         if (ok) {
             mainHandler.postDelayed({ if (!isReleased) publishTracksSnapshot() }, 120L)
         }
@@ -830,9 +1156,9 @@ class RealLibVlcVideoController(
 
     override fun disableAudioTrack(): Boolean {
         if (isReleased) return false
-        val mp = synchronized(lock) { mediaPlayer } ?: return false
+        val mp = mediaPlayer ?: return false
         if (mp.isReleased) return false
-        val ok = mp.setAudioTrack(-1)
+        val ok = runCatching { mp.setAudioTrack(-1) }.getOrDefault(false)
         if (ok) {
             mainHandler.postDelayed({ if (!isReleased) publishTracksSnapshot() }, 120L)
         }
@@ -841,9 +1167,9 @@ class RealLibVlcVideoController(
 
     override fun selectSubtitleTrack(trackId: Int): Boolean {
         if (isReleased) return false
-        val mp = synchronized(lock) { mediaPlayer } ?: return false
+        val mp = mediaPlayer ?: return false
         if (mp.isReleased) return false
-        val ok = mp.setSpuTrack(trackId)
+        val ok = runCatching { mp.setSpuTrack(trackId) }.getOrDefault(false)
         if (ok) {
             mainHandler.postDelayed({ if (!isReleased) publishTracksSnapshot() }, 120L)
         }
@@ -852,9 +1178,9 @@ class RealLibVlcVideoController(
 
     override fun disableSubtitleTrack(): Boolean {
         if (isReleased) return false
-        val mp = synchronized(lock) { mediaPlayer } ?: return false
+        val mp = mediaPlayer ?: return false
         if (mp.isReleased) return false
-        val ok = mp.setSpuTrack(-1)
+        val ok = runCatching { mp.setSpuTrack(-1) }.getOrDefault(false)
         if (ok) {
             mainHandler.postDelayed({ if (!isReleased) publishTracksSnapshot() }, 120L)
         }
@@ -863,35 +1189,50 @@ class RealLibVlcVideoController(
 
     override fun setAudioDelayMs(delayMs: Long) {
         if (isReleased) return
-        val mp = synchronized(lock) { mediaPlayer } ?: return
-        if (!mp.isReleased) {
-            mp.setAudioDelay(delayMs * 1000L)
+        submitVlcTask {
+            val mp = mediaPlayer ?: return@submitVlcTask
+            if (!mp.isReleased) {
+                runCatching { mp.setAudioDelay(delayMs * 1000L) }
+            }
         }
     }
 
     override fun setSubtitleDelayMs(delayMs: Long) {
         if (isReleased) return
-        val mp = synchronized(lock) { mediaPlayer } ?: return
-        if (!mp.isReleased) {
-            mp.setSpuDelay(delayMs * 1000L)
+        submitVlcTask {
+            val mp = mediaPlayer ?: return@submitVlcTask
+            if (!mp.isReleased) {
+                runCatching { mp.setSpuDelay(delayMs * 1000L) }
+            }
         }
     }
 
     override fun attachTextureView(textureView: TextureView) {
         if (isReleased) return
-        synchronized(lock) {
+        var shouldStartPlay = false
+        synchronized(stateLock) {
             attachedTextureView = textureView
             val mp = mediaPlayer ?: return
-            bindTextureViewToPlayerLocked(mp, textureView)
+            shouldStartPlay = bindTextureViewToPlayerOnMainLocked(mp, textureView)
+        }
+        if (shouldStartPlay) {
+            val gen = prepareGeneration.get()
+            submitVlcTask {
+                if (isReleased || prepareGeneration.get() != gen) return@submitVlcTask
+                val mp = mediaPlayer ?: return@submitVlcTask
+                if (!mp.isReleased && currentMedia != null && !mp.isPlaying) {
+                    runCatching { mp.play() }
+                }
+            }
         }
     }
 
     override fun detachTextureView(textureView: TextureView) {
-        synchronized(lock) {
+        synchronized(stateLock) {
             if (attachedTextureView !== textureView) return
             attachedTextureView = null
+            boundMediaPlayerForSurface = null
             surfacesReady = false
-            lastAppliedAspectRatio = null
             lastWindowW = 0
             lastWindowH = 0
             val mp = mediaPlayer ?: return
@@ -908,7 +1249,7 @@ class RealLibVlcVideoController(
 
     override fun updateTextureViewSize(textureView: TextureView, width: Int, height: Int) {
         if (isReleased || width <= 0 || height <= 0) return
-        synchronized(lock) {
+        synchronized(stateLock) {
             if (attachedTextureView !== textureView) return
             if (width == lastWindowW && height == lastWindowH) return
             val mp = mediaPlayer ?: return
@@ -918,7 +1259,6 @@ class RealLibVlcVideoController(
             if (!surfacesReady) return
             runCatching {
                 mp.vlcVout.setWindowSize(width, height)
-                applySurfaceAspectFillLocked(mp, width, height)
             }
         }
     }
@@ -928,18 +1268,22 @@ class RealLibVlcVideoController(
     }
 
     override fun stop() {
-        synchronized(lock) {
+        prepareGeneration.incrementAndGet()
+        pendingCoalescedSeekMs.set(-1L)
+        synchronized(stateLock) {
             pendingPlayAfterSurfaceReady = false
-            mainHandler.removeCallbacks(surfaceReadyFallbackRunnable)
-            focusController.onPlaybackStopped(abandonFocus = true)
+            isPlaying = false
+            playWhenReady = false
+            lifecycleState = VideoPlaybackLifecycleState.IDLE
+        }
+        mainHandler.removeCallbacks(surfaceReadyFallbackRunnable)
+        focusController.onPlaybackStopped(abandonFocus = true)
+        submitVlcTask {
             val mp = mediaPlayer
             if (mp != null && !mp.isReleased) {
                 runCatching { mp.stop() }
             }
-            closeActiveMediaLocked()
-            isPlaying = false
-            playWhenReady = false
-            lifecycleState = VideoPlaybackLifecycleState.IDLE
+            closeActiveMediaOnWorker()
         }
     }
 
@@ -947,26 +1291,91 @@ class RealLibVlcVideoController(
         if (isReleased) return
         isReleased = true
         listener = null
+        prepareGeneration.incrementAndGet()
+        pendingCoalescedSeekMs.set(-1L)
         mainHandler.removeCallbacksAndMessages(null)
-        synchronized(lock) {
+        focusController.onPlaybackStopped(abandonFocus = true)
+
+        val mpToRelease: MediaPlayer?
+        val vlcToCheck: LibVLC?
+        synchronized(stateLock) {
             pendingPlayAfterSurfaceReady = false
             surfacesReady = false
-            lastAppliedAspectRatio = null
-            focusController.onPlaybackStopped(abandonFocus = true)
             attachedTextureView = null
-            releaseMediaPlayerLocked()
+            boundMediaPlayerForSurface = null
             isPlaying = false
             playWhenReady = false
             lifecycleState = VideoPlaybackLifecycleState.IDLE
+            mpToRelease = mediaPlayer
+            vlcToCheck = libVlc
+            mediaPlayer = null
+            libVlc = null
+        }
+
+        // Detach views on the caller thread (Main) so TextureView listener is unregistered cleanly
+        if (mpToRelease != null && !mpToRelease.isReleased) {
+            runCatching {
+                mpToRelease.setEventListener(null)
+                mpToRelease.vlcVout.removeCallback(voutCallback)
+                if (mpToRelease.vlcVout.areViewsAttached()) {
+                    mpToRelease.vlcVout.detachViews()
+                }
+            }
+        }
+
+        // Tear down native MediaPlayer & close Media/FD off the Main thread; preserve shared warm LibVLC!
+        runCatching {
+            vlcExecutor.execute {
+                closeActiveMediaOnWorker()
+                if (mpToRelease != null && !mpToRelease.isReleased) {
+                    runCatching { mpToRelease.stop() }
+                    runCatching { mpToRelease.release() }
+                }
+                if (vlcToCheck != null && !vlcToCheck.isReleased && !LibVlcRuntimeHost.isSharedInstance(vlcToCheck)) {
+                    runCatching { vlcToCheck.release() }
+                }
+            }
+            vlcExecutor.shutdown()
         }
     }
 
-    private fun bindTextureViewToPlayerLocked(mp: MediaPlayer, textureView: TextureView) {
-        if (mp.isReleased) return
+    /**
+     * Idempotently binds [textureView] to [mp] on the Main thread.
+     * NEVER detaches and re-attaches when the same TextureView is already attached to [mp],
+     * eliminating mid-startup vout teardown races.
+     * Returns true if deferred playback should now start on `vlcExecutor`.
+     */
+    private fun bindTextureViewToPlayerOnMainLocked(mp: MediaPlayer, textureView: TextureView): Boolean {
+        if (mp.isReleased) return false
         val vout = mp.vlcVout
+        val alreadyBoundSame = boundMediaPlayerForSurface === mp &&
+            attachedTextureView === textureView &&
+            vout.areViewsAttached()
+
+        if (alreadyBoundSame) {
+            if (textureView.isAvailable) {
+                surfacesReady = true
+                val w = textureView.width
+                val h = textureView.height
+                if (w > 0 && h > 0 && (w != lastWindowW || h != lastWindowH)) {
+                    lastWindowW = w
+                    lastWindowH = h
+                    runCatching { vout.setWindowSize(w, h) }
+                }
+                if (pendingPlayAfterSurfaceReady && currentMedia != null) {
+                    pendingPlayAfterSurfaceReady = false
+                    mainHandler.removeCallbacks(surfaceReadyFallbackRunnable)
+                    return true
+                }
+            }
+            return false
+        }
+
+        var shouldStartPlay = false
         runCatching {
             surfacesReady = false
-            lastAppliedAspectRatio = null
+            lastWindowW = 0
+            lastWindowH = 0
             vout.removeCallback(voutCallback)
             if (vout.areViewsAttached()) {
                 vout.detachViews()
@@ -974,8 +1383,10 @@ class RealLibVlcVideoController(
             vout.addCallback(voutCallback)
             vout.setVideoView(textureView)
             vout.attachViews(layoutListener)
-            // If TextureView already had a SurfaceTexture, AWindow synchronously invoked
-            // onSurfacesCreated() inside attachViews(); check and size only when ready.
+            boundMediaPlayerForSurface = mp
+            mp.aspectRatio = null
+            mp.scale = 0f
+
             if (textureView.isAvailable) {
                 surfacesReady = true
                 val w = textureView.width
@@ -984,80 +1395,97 @@ class RealLibVlcVideoController(
                     lastWindowW = w
                     lastWindowH = h
                     vout.setWindowSize(w, h)
-                    applySurfaceAspectFillLocked(mp, w, h)
                 }
                 if (pendingPlayAfterSurfaceReady && currentMedia != null) {
                     pendingPlayAfterSurfaceReady = false
                     mainHandler.removeCallbacks(surfaceReadyFallbackRunnable)
-                    mp.play()
+                    shouldStartPlay = true
                 }
             }
         }
+        return shouldStartPlay
     }
 
-    private fun applySurfaceAspectFillLocked(mp: MediaPlayer, width: Int, height: Int) {
-        if (width <= 0 || height <= 0 || mp.isReleased || !surfacesReady) return
-        val targetAspect = "$width:$height"
-        if (lastAppliedAspectRatio == targetAspect) return
-        lastAppliedAspectRatio = targetAspect
-        // Fill the SurfaceTexture buffer 100% cleanly so TextureTransformHolder's Matrix handles
-        // Fit / Fill / Stretch / 16:9 / 4:3 / 21:9 / Uniform & H-V Split Zoom identically without double letterboxing.
-        mp.scale = 0f
-        mp.aspectRatio = targetAspect
+    private fun closeActiveMediaOnWorker() {
+        val mediaToClose: Media?
+        val fdToClose: Closeable?
+        synchronized(stateLock) {
+            mediaToClose = currentMedia
+            currentMedia = null
+            fdToClose = activeDescriptor
+            activeDescriptor = null
+        }
+        runCatching { mediaPlayer?.takeIf { !it.isReleased }?.media = null }
+        runCatching { mediaToClose?.release() }
+        runCatching { fdToClose?.close() }
     }
 
-    private fun closeActiveMediaLocked() {
-        runCatching { mediaPlayer?.media = null }
-        runCatching { currentMedia?.release() }
-        currentMedia = null
-        runCatching { activeDescriptor?.close() }
-        activeDescriptor = null
-    }
-
-    private fun releaseMediaPlayerLocked() {
-        closeActiveMediaLocked()
-        surfacesReady = false
-        lastAppliedAspectRatio = null
-        mediaPlayer?.let { mp ->
-            runCatching {
-                mp.setEventListener(null)
-                if (!mp.isReleased) {
-                    mp.vlcVout.removeCallback(voutCallback)
-                    if (mp.vlcVout.areViewsAttached()) {
-                        mp.vlcVout.detachViews()
+    private fun releaseMediaPlayerOnWorker(detachSurfaceOnMain: Boolean) {
+        closeActiveMediaOnWorker()
+        val oldMp: MediaPlayer?
+        val oldVlc: LibVLC?
+        synchronized(stateLock) {
+            surfacesReady = false
+            boundMediaPlayerForSurface = null
+            lastWindowW = 0
+            lastWindowH = 0
+            oldMp = mediaPlayer
+            oldVlc = libVlc
+            mediaPlayer = null
+            libVlc = null
+        }
+        if (oldMp != null && !oldMp.isReleased) {
+            runCatching { oldMp.setEventListener(null) }
+            if (detachSurfaceOnMain && Looper.myLooper() != Looper.getMainLooper()) {
+                mainHandler.post {
+                    if (!oldMp.isReleased) {
+                        runCatching {
+                            oldMp.vlcVout.removeCallback(voutCallback)
+                            if (oldMp.vlcVout.areViewsAttached()) {
+                                oldMp.vlcVout.detachViews()
+                            }
+                        }
                     }
-                    mp.stop()
-                    mp.release()
+                }
+            } else {
+                runCatching {
+                    oldMp.vlcVout.removeCallback(voutCallback)
+                    if (oldMp.vlcVout.areViewsAttached()) {
+                        oldMp.vlcVout.detachViews()
+                    }
                 }
             }
+            runCatching { oldMp.stop() }
+            runCatching { oldMp.release() }
         }
-        mediaPlayer = null
-        libVlc?.let { vlc ->
-            runCatching {
-                if (!vlc.isReleased) {
-                    vlc.release()
-                }
-            }
+        if (oldVlc != null && !oldVlc.isReleased && !LibVlcRuntimeHost.isSharedInstance(oldVlc)) {
+            runCatching { oldVlc.release() }
         }
-        libVlc = null
     }
 
-    private fun handleVlcEventOnMain(event: MediaPlayer.Event) {
-        val mp = synchronized(lock) { mediaPlayer } ?: return
+    private fun handleVlcEventOnMain(
+        type: Int,
+        buffering: Float,
+        timeChanged: Long,
+        lengthChanged: Long,
+        seekable: Boolean,
+        voutCount: Int
+    ) {
+        val mp = mediaPlayer ?: return
         if (mp.isReleased) return
 
-        when (event.type) {
+        when (type) {
             MediaPlayer.Event.Opening -> {
                 lifecycleState = VideoPlaybackLifecycleState.OPENING
                 listener?.onBufferingChanged(isBuffering = true, bufferingPercent = 0f)
                 emitStateChanged()
             }
             MediaPlayer.Event.Buffering -> {
-                val pct = event.buffering
-                val buffering = pct < 100f
-                if (buffering && lifecycleState != VideoPlaybackLifecycleState.OPENING) {
+                val pct = buffering
+                val isBuf = pct < 100f
+                if (isBuf && lifecycleState != VideoPlaybackLifecycleState.OPENING) {
                     lifecycleState = VideoPlaybackLifecycleState.BUFFERING
-                } else if (!buffering && mp.isPlaying) {
+                } else if (!isBuf && mp.isPlaying) {
                     lifecycleState = VideoPlaybackLifecycleState.READY
                 }
                 val dur = mp.length.coerceAtLeast(durationMs).coerceAtLeast(0L)
@@ -1066,13 +1494,15 @@ class RealLibVlcVideoController(
                     val estBuf = ((pct / 100f).coerceIn(0f, 1f) * dur).toLong()
                     bufferedPositionMs = maxOf(currentPositionMs, estBuf)
                 }
-                listener?.onBufferingChanged(isBuffering = buffering, bufferingPercent = pct)
+                listener?.onBufferingChanged(isBuffering = isBuf, bufferingPercent = pct)
                 emitStateChanged()
             }
             MediaPlayer.Event.Playing -> {
                 if (suppressAutoPlayOnceReady) {
                     suppressAutoPlayOnceReady = false
-                    mp.pause()
+                    submitVlcTask {
+                        if (!mp.isReleased && mp.isPlaying) runCatching { mp.pause() }
+                    }
                     isPlaying = false
                     lifecycleState = VideoPlaybackLifecycleState.READY
                     listener?.onBufferingChanged(isBuffering = false, bufferingPercent = 100f)
@@ -1086,17 +1516,18 @@ class RealLibVlcVideoController(
                 isSeekable = mp.isSeekable
                 durationMs = mp.length.coerceAtLeast(0L)
                 val livePos = mp.time.coerceAtLeast(0L)
-                currentPositionMs = livePos
+                if (pendingSeekDispatchTimeMs < 0L) {
+                    currentPositionMs = livePos
+                }
                 val initSeek = pendingInitialSeekMs
                 if (initSeek > 1500L && livePos < initSeek - 2000L && mp.isSeekable) {
                     pendingInitialSeekMs = 0L
-                    pendingSeekDispatchTimeMs = initSeek
-                    mp.setTime(initSeek, false)
+                    seekTo(initSeek, fast = true)
                 } else if (initSeek > 0L) {
                     pendingInitialSeekMs = 0L
                 }
                 if (playbackRate != 1.0f && abs(mp.rate - playbackRate) > 0.01f) {
-                    mp.rate = playbackRate
+                    setPlaybackRate(playbackRate)
                 }
                 listener?.onBufferingChanged(isBuffering = false, bufferingPercent = 100f)
                 publishTracksSnapshot()
@@ -1147,39 +1578,54 @@ class RealLibVlcVideoController(
                 )
             }
             MediaPlayer.Event.TimeChanged -> {
-                val timeMs = event.timeChanged.coerceAtLeast(0L)
+                val timeMs = timeChanged.coerceAtLeast(0L)
                 val len = mp.length.coerceAtLeast(0L)
                 if (len > 0L) durationMs = len
                 isSeekable = mp.isSeekable
-                currentPositionMs = timeMs
+
                 val pendingTarget = pendingSeekDispatchTimeMs
                 if (pendingTarget >= 0L) {
+                    val elapsedSinceSeek = SystemClock.elapsedRealtime() - pendingSeekDispatchElapsedMs
+                    val prePos = pendingSeekPrePosMs
+                    if (shouldIgnoreStalePreSeekTimeTick(
+                            tickPosMs = timeMs,
+                            pendingTargetMs = pendingTarget,
+                            preSeekPosMs = prePos,
+                            elapsedSinceDispatchMs = elapsedSinceSeek
+                        )
+                    ) {
+                        return
+                    }
                     pendingSeekDispatchTimeMs = -1L
+                    pendingSeekPrePosMs = -1L
+                    currentPositionMs = timeMs
                     listener?.onSeekCompleted(timeMs)
+                } else {
+                    currentPositionMs = timeMs
                 }
                 listener?.onTimePositionChanged(timeMs, durationMs, isSeekable)
             }
             MediaPlayer.Event.PositionChanged -> {
                 val len = mp.length.coerceAtLeast(0L)
                 if (len > 0L) durationMs = len
-                val timeMs = mp.time.coerceAtLeast(0L)
-                currentPositionMs = timeMs
+                if (pendingSeekDispatchTimeMs < 0L) {
+                    currentPositionMs = mp.time.coerceAtLeast(0L)
+                }
             }
             MediaPlayer.Event.LengthChanged -> {
-                val len = event.lengthChanged.coerceAtLeast(0L)
+                val len = lengthChanged.coerceAtLeast(0L)
                 durationMs = len
                 isSeekable = mp.isSeekable
                 emitStateChanged()
             }
             MediaPlayer.Event.SeekableChanged -> {
-                isSeekable = event.seekable
+                isSeekable = seekable
                 val initSeek = pendingInitialSeekMs
                 if (isSeekable && initSeek > 1500L) {
                     val livePos = mp.time.coerceAtLeast(0L)
                     if (livePos < initSeek - 2000L) {
                         pendingInitialSeekMs = 0L
-                        pendingSeekDispatchTimeMs = initSeek
-                        mp.setTime(initSeek, false)
+                        seekTo(initSeek, fast = true)
                     } else {
                         pendingInitialSeekMs = 0L
                     }
@@ -1192,7 +1638,7 @@ class RealLibVlcVideoController(
                 publishTracksSnapshot()
             }
             MediaPlayer.Event.Vout -> {
-                if (event.voutCount > 0) {
+                if (voutCount > 0) {
                     publishTracksSnapshot()
                 }
             }
@@ -1213,7 +1659,7 @@ class RealLibVlcVideoController(
     }
 
     private fun publishTracksSnapshot() {
-        val mp = synchronized(lock) { mediaPlayer } ?: return
+        val mp = mediaPlayer ?: return
         if (mp.isReleased) return
         val media = mp.media
 
@@ -1243,18 +1689,21 @@ class RealLibVlcVideoController(
             activeVideoMeta.frameRateNum.toFloat() / activeVideoMeta.frameRateDen.toFloat()
         } else 0f
 
-        var rawW = lastVideoWidth.takeIf { it > 0 } ?: (activeVideoMeta?.width ?: 0)
-        var rawH = lastVideoHeight.takeIf { it > 0 } ?: (activeVideoMeta?.height ?: 0)
-        val rotSwapped = (activeVideoMeta?.orientation ?: 0) in 4..7
-        if (rotSwapped && rawW > 0 && rawH > 0 && lastVideoWidth <= 0) {
+        val hasAuthoritativeLayout = lastVideoWidth > 0 && lastVideoHeight > 0
+        var rawW = if (hasAuthoritativeLayout) lastVideoWidth else (activeVideoMeta?.width ?: 0)
+        var rawH = if (hasAuthoritativeLayout) lastVideoHeight else (activeVideoMeta?.height ?: 0)
+        val rotSwapped = isSwappedRotationOrientation(activeVideoMeta?.orientation ?: 0)
+        if (!hasAuthoritativeLayout && rotSwapped && rawW > 0 && rawH > 0) {
             val tmp = rawW
             rawW = rawH
             rawH = tmp
         }
-        val sar = if (activeVideoMeta != null && activeVideoMeta.sarNum > 0 && activeVideoMeta.sarDen > 0) {
-            activeVideoMeta.sarNum.toFloat() / activeVideoMeta.sarDen.toFloat()
-        } else {
+        val sar = if (hasAuthoritativeLayout) {
             lastPixelRatio
+        } else if (activeVideoMeta != null && activeVideoMeta.sarNum > 0 && activeVideoMeta.sarDen > 0) {
+            (activeVideoMeta.sarNum.toFloat() / activeVideoMeta.sarDen.toFloat()).coerceIn(0.25f, 4.0f)
+        } else {
+            1f
         }
 
         val currentAudioId = runCatching { mp.audioTrack }.getOrDefault(-1)
@@ -1266,14 +1715,15 @@ class RealLibVlcVideoController(
             Uri.parse(ext).lastPathSegment?.substringAfterLast('/') ?: "External Audio"
         }
 
-        val audioList = rawAudioDesc.filter { it.id >= 0 }.mapIndexed { idx, desc ->
+        val validAudioDescs = rawAudioDesc.filter { it.id >= 0 }
+        val audioList = validAudioDescs.mapIndexed { idx, desc ->
             val meta = audioTracksMeta[desc.id]
             val selected = desc.id == currentAudioId
             val lang = FormatUtils.friendlyLanguage(meta?.language)
             val codecLabel = meta?.codec?.uppercase(Locale.US)?.takeIf { it.isNotBlank() } ?: "Audio"
             val chCount = meta?.channels ?: 2
             val chLabel = FormatUtils.formatChannels(chCount)
-            val isExternal = extName != null && idx == rawAudioDesc.filter { it.id >= 0 }.lastIndex && rawAudioDesc.count { it.id >= 0 } > 1
+            val isExternal = extName != null && idx == validAudioDescs.lastIndex && validAudioDescs.size > 1
             val label = when {
                 isExternal -> extName
                 !desc.name.isNullOrBlank() -> desc.name
@@ -1350,9 +1800,24 @@ class RealLibVlcVideoController(
     }
 
     companion object {
-        private const val SURFACE_READY_FALLBACK_MS = 450L
+        private const val SURFACE_READY_FALLBACK_MS = 350L
+        private const val STALE_PRE_SEEK_GUARD_MS = 1_500L
 
         @VisibleForTesting
         fun isSwappedRotationOrientation(vlcOrientation: Int): Boolean = vlcOrientation in 4..7
+
+        @VisibleForTesting
+        fun shouldIgnoreStalePreSeekTimeTick(
+            tickPosMs: Long,
+            pendingTargetMs: Long,
+            preSeekPosMs: Long,
+            elapsedSinceDispatchMs: Long
+        ): Boolean {
+            if (pendingTargetMs < 0L || preSeekPosMs < 0L) return false
+            if (elapsedSinceDispatchMs >= STALE_PRE_SEEK_GUARD_MS) return false
+            val seekDistance = abs(pendingTargetMs - preSeekPosMs)
+            val nearPreSeek = abs(tickPosMs - preSeekPosMs) <= 1_200L
+            return seekDistance > 2_500L && nearPreSeek
+        }
     }
 }

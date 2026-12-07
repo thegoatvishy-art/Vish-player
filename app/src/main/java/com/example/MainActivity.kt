@@ -146,6 +146,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         com.example.util.VishMemoryTrimCoordinator.ensureRegistered(applicationContext)
+        com.example.player.LibVlcRuntimeHost.prewarmAsync(applicationContext)
         val cachedPrefs = com.example.data.local.PreferencesRepository
             .getInstance(applicationContext)
             .currentCachedPreferences()
