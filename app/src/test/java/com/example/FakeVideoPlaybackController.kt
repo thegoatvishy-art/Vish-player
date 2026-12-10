@@ -43,6 +43,7 @@ class FakeVideoPlaybackController(
     var lastPreparedRequest: VideoPlaybackRequest? = null
     val prepareRequests = mutableListOf<VideoPlaybackRequest>()
     val seekCalls = mutableListOf<Pair<Long, Boolean>>()
+    val rateCalls = mutableListOf<Float>()
     val attachedTextureViews = mutableListOf<TextureView>()
     val detachedTextureViews = mutableListOf<TextureView>()
     val textureSizeUpdates = mutableListOf<Pair<Int, Int>>()
@@ -182,7 +183,9 @@ class FakeVideoPlaybackController(
     }
 
     override fun setPlaybackRate(speed: Float) {
-        playbackRate = speed.coerceIn(0.25f, 4.0f)
+        val clamped = speed.coerceIn(0.25f, 4.0f)
+        playbackRate = clamped
+        rateCalls.add(clamped)
     }
 
     override fun selectAudioTrack(trackId: Int): Boolean {

@@ -104,6 +104,8 @@ import com.example.data.model.DockDestination
 import com.example.data.model.DockVisualStyle
 import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.PlaylistEntry
+import com.example.data.model.ThumbnailGenerationStrategy
+import com.example.data.model.ThumbnailGeneratorMode
 import com.example.data.model.VideoFolder
 import com.example.data.model.VideoItem
 import com.example.player.MusicViewModel
@@ -1251,6 +1253,11 @@ private fun VideoLibraryContent(
                         totalCount = uiState.folders.size,
                         isSelectionMode = uiState.isFolderSelectionMode,
                         isSelected = isSelected,
+                        showThumbnails = uiState.preferences.showVideoThumbnails,
+                        showNetworkThumbnails = uiState.preferences.showNetworkThumbnails,
+                        thumbnailGeneratorMode = uiState.preferences.thumbnailGeneratorMode,
+                        thumbnailGenerationStrategy = uiState.preferences.thumbnailGenerationStrategy,
+                        thumbnailCacheEpoch = uiState.thumbnailCacheEpoch,
                         onClick = {
                             if (uiState.isFolderSelectionMode) {
                                 onToggleFolderSelection(folder.id)
@@ -1274,6 +1281,11 @@ internal fun FolderCard(
     totalCount: Int = 1,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
+    showThumbnails: Boolean = true,
+    showNetworkThumbnails: Boolean = false,
+    thumbnailGeneratorMode: ThumbnailGeneratorMode = ThumbnailGeneratorMode.ANDROID_FIRST,
+    thumbnailGenerationStrategy: ThumbnailGenerationStrategy = ThumbnailGenerationStrategy.SMART_EMBEDDED_36,
+    thumbnailCacheEpoch: Int = 0,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
@@ -1297,9 +1309,14 @@ internal fun FolderCard(
                 )
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            if (folder.previewUri != null) {
+            if (folder.previewUri != null && showThumbnails) {
                 VideoThumbnailBox(
                     uri = folder.previewUri,
+                    showThumbnails = showThumbnails,
+                    showNetworkThumbnails = showNetworkThumbnails,
+                    generatorMode = thumbnailGeneratorMode,
+                    strategy = thumbnailGenerationStrategy,
+                    cacheEpoch = thumbnailCacheEpoch,
                     modifier = Modifier.size(width = 74.dp, height = 56.dp)
                 )
             } else {
@@ -1378,7 +1395,14 @@ fun VideoRowCard(
     groupIndex: Int = 0,
     groupCount: Int = 1,
     isSelectionMode: Boolean = false,
-    isSelected: Boolean = false
+    isSelected: Boolean = false,
+    showNewLabel: Boolean = false,
+    showThumbnails: Boolean = true,
+    showNetworkThumbnails: Boolean = false,
+    thumbnailGeneratorMode: ThumbnailGeneratorMode = ThumbnailGeneratorMode.ANDROID_FIRST,
+    thumbnailGenerationStrategy: ThumbnailGenerationStrategy = ThumbnailGenerationStrategy.SMART_EMBEDDED_36,
+    thumbnailCacheEpoch: Int = 0,
+    onThumbnailClick: (() -> Unit)? = null
 ) {
     ChromeGroupedLazyRowSurface(
         index = groupIndex,
@@ -1405,6 +1429,13 @@ fun VideoRowCard(
                 durationMs = video.durationMs,
                 lastPositionMs = video.lastPositionMs,
                 isOnline = video.isOnline,
+                showThumbnails = showThumbnails,
+                showNetworkThumbnails = showNetworkThumbnails,
+                generatorMode = thumbnailGeneratorMode,
+                strategy = thumbnailGenerationStrategy,
+                cacheEpoch = thumbnailCacheEpoch,
+                onThumbnailClick = onThumbnailClick,
+                thumbnailClickTestTag = "video_thumbnail_${video.title}",
                 modifier = Modifier.size(width = 116.dp, height = 68.dp)
             )
 
@@ -1424,6 +1455,20 @@ fun VideoRowCard(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (showNewLabel) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.testTag("video_new_badge_${video.title}")
+                        ) {
+                            Text(
+                                text = "NEW",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     val res = FormatUtils.formatResolution(video.width, video.height)
                     if (res.isNotBlank()) {
                         MetadataChip(text = res, accent = true)

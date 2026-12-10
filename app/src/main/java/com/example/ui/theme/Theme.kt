@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AccentPalettePreset
 import com.example.data.model.GlobalAppearanceMode
+import com.example.data.model.LiquidGlassConfig
 
 val LocalIsAmoledBlack = staticCompositionLocalOf { false }
 
@@ -334,6 +335,9 @@ val VishShapes = Shapes(
 )
 
 val LocalGlobalAppearanceMode = staticCompositionLocalOf { GlobalAppearanceMode.MATERIAL_3 }
+val LocalLiquidGlassConfig = staticCompositionLocalOf { LiquidGlassConfig() }
+val LocalReducedMotion = staticCompositionLocalOf { false }
+val LocalHapticsEnabled = staticCompositionLocalOf { true }
 
 @Composable
 fun VishPlayerTheme(
@@ -342,6 +346,9 @@ fun VishPlayerTheme(
     accentPreset: AccentPalettePreset = AccentPalettePreset.VIOLET_PULSE,
     amoledBlack: Boolean = false,
     globalAppearanceMode: GlobalAppearanceMode = GlobalAppearanceMode.MATERIAL_3,
+    liquidGlassConfig: LiquidGlassConfig = LiquidGlassConfig(),
+    reducedMotion: Boolean = false,
+    hapticsEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -361,7 +368,10 @@ fun VishPlayerTheme(
 
     CompositionLocalProvider(
         LocalIsAmoledBlack provides amoledBlack,
-        LocalGlobalAppearanceMode provides globalAppearanceMode
+        LocalGlobalAppearanceMode provides globalAppearanceMode,
+        LocalLiquidGlassConfig provides liquidGlassConfig.normalized(),
+        LocalReducedMotion provides reducedMotion,
+        LocalHapticsEnabled provides hapticsEnabled
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

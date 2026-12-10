@@ -144,8 +144,7 @@ class Phase3GlobalGlassAndVisualUpgradeTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("appearance_global_mode_group").assertIsDisplayed()
-        composeRule.onNodeWithTag("global_appearance_material_3").assertIsDisplayed().assertIsSelected()
-        composeRule.onNodeWithTag("global_appearance_glass").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("liquid_glass_master_switch").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         runBlocking {
@@ -387,6 +386,8 @@ class Phase3GlobalGlassAndVisualUpgradeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_root_list")
             .performScrollToNode(hasTestTag("settings_creator_profile_row"))
-        composeRule.onNodeWithText("VISHY • Creator Profile, Instagram & GitHub").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_creator_profile_row").assertIsDisplayed()
+        composeRule.onNodeWithText("Connect").assertIsDisplayed()
+        composeRule.onNodeWithText("VISHY").assertIsDisplayed()
     }
 }

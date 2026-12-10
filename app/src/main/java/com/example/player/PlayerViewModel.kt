@@ -1265,12 +1265,18 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.25f, 4.0f)
-        speedBeforeLongPress = clamped
-        _videoController?.setPlaybackRate(clamped)
+        val normalized = PlaybackSpeedPolicy.normalizeSpeed(speed)
+        val currentState = _uiState.value
+        speedBeforeLongPress = normalized
+        if (!currentState.isLongPressBoostActive &&
+            PlaybackSpeedPolicy.isSameSpeed(currentState.playbackSpeed, normalized)
+        ) {
+            return
+        }
+        _videoController?.setPlaybackRate(normalized)
         _uiState.update {
             it.copy(
-                playbackSpeed = clamped,
+                playbackSpeed = normalized,
                 isLongPressBoostActive = false
             )
         }
@@ -1282,8 +1288,10 @@ class PlayerViewModel @JvmOverloads constructor(
         if (controller.isReleased) return
         val currentState = _uiState.value
         if (currentState.isLongPressBoostActive) return
-        speedBeforeLongPress = currentState.playbackSpeed
-        val boostSpeed = currentState.preferences.longPressSpeed.coerceIn(0.5f, 4.0f)
+        speedBeforeLongPress = PlaybackSpeedPolicy.normalizeSpeed(currentState.playbackSpeed)
+        val boostSpeed = PlaybackSpeedPolicy.normalizeSpeed(
+            currentState.preferences.longPressSpeed.coerceIn(0.5f, 4.0f)
+        )
         controller.setPlaybackRate(boostSpeed)
         _uiState.update {
             it.copy(
@@ -1296,18 +1304,20 @@ class PlayerViewModel @JvmOverloads constructor(
     fun updateLongPressBoostSpeed(speed: Float) {
         val currentState = _uiState.value
         if (!currentState.isLongPressBoostActive) return
-        val clamped = speed.coerceIn(0.5f, 4.0f)
-        _videoController?.setPlaybackRate(clamped)
-        _uiState.update { it.copy(playbackSpeed = clamped) }
+        val normalized = PlaybackSpeedPolicy.normalizeSpeed(speed.coerceIn(0.5f, 4.0f))
+        if (PlaybackSpeedPolicy.isSameSpeed(currentState.playbackSpeed, normalized)) return
+        _videoController?.setPlaybackRate(normalized)
+        _uiState.update { it.copy(playbackSpeed = normalized) }
     }
 
     fun endLongPressSpeedBoost() {
         val currentState = _uiState.value
         if (!currentState.isLongPressBoostActive) return
-        _videoController?.setPlaybackRate(speedBeforeLongPress)
+        val restoreSpeed = PlaybackSpeedPolicy.normalizeSpeed(speedBeforeLongPress)
+        _videoController?.setPlaybackRate(restoreSpeed)
         _uiState.update {
             it.copy(
-                playbackSpeed = speedBeforeLongPress,
+                playbackSpeed = restoreSpeed,
                 isLongPressBoostActive = false
             )
         }

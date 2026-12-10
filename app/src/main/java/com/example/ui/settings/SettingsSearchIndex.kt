@@ -22,14 +22,50 @@ fun buildSettingsSearchCatalog(): List<SettingsSearchEntry> = listOf(
     SettingsSearchEntry(
         id = "appearance",
         title = SettingsCategory.APPEARANCE.title,
-        subtitle = "Global Material 3 / Glass mode, themes, AMOLED Black & app icons",
+        subtitle = "Liquid Glass, themes, AMOLED Black, app icons, thumbnails & haptics",
         sectionLabel = "UI & Appearance",
         keywords = listOf(
-            "global appearance", "material 3", "glass", "theme", "light", "dark", "amoled",
-            "black", "system", "dynamic color", "accent", "palette", "app icon", "launcher",
+            "global appearance", "material 3", "glass", "liquid glass", "frost", "backdrop opacity",
+            "refraction", "edge width", "refraction strength", "depth effect", "chromatic aberration",
+            "glass glow", "theme", "light", "dark", "amoled", "black", "system", "dynamic color",
+            "material you", "accent", "palette", "app icon", "custom icon", "launcher",
             "material premium", "glass premium", "liquid crystal", "frosted obsidian",
-            "aurora prism", "reduced motion", "artwork", "wavy"
+            "aurora prism", "reduced motion", "reduce motion", "artwork", "wavy",
+            "new video", "unplayed", "badge", "label", "days",
+            "thumbnail", "thumbnails", "generator", "android thumbnails", "native fallback",
+            "strategy", "smart", "tap thumbnail", "select", "network thumbnails",
+            "haptics", "vibration", "tactile"
         ),
+        target = SettingsSearchTarget.Category(SettingsCategory.APPEARANCE)
+    ),
+    SettingsSearchEntry(
+        id = "liquid_glass",
+        title = "Liquid Glass Customization",
+        subtitle = "Frost, backdrop opacity, refraction, depth, chromatic aberration & glow",
+        sectionLabel = "Appearance",
+        keywords = listOf(
+            "liquid glass", "glass", "frost", "blur", "opacity", "refraction",
+            "edge width", "strength", "depth", "chromatic", "aberration", "glow", "material 3"
+        ),
+        target = SettingsSearchTarget.Category(SettingsCategory.APPEARANCE)
+    ),
+    SettingsSearchEntry(
+        id = "thumbnails_settings",
+        title = "Thumbnails & New Video Labels",
+        subtitle = "Thumbnail generator, Smart 36% strategy, tap-to-select & unplayed NEW labels",
+        sectionLabel = "Appearance",
+        keywords = listOf(
+            "thumbnail", "thumbnails", "generator", "strategy", "smart", "midpoint",
+            "tap thumbnail", "network thumbnails", "mobile data", "new video", "unplayed", "badge"
+        ),
+        target = SettingsSearchTarget.Category(SettingsCategory.APPEARANCE)
+    ),
+    SettingsSearchEntry(
+        id = "haptics_settings",
+        title = "Haptics",
+        subtitle = "Global tactile vibration feedback across controls",
+        sectionLabel = "Appearance",
+        keywords = listOf("haptics", "haptic", "vibration", "tactile", "feedback"),
         target = SettingsSearchTarget.Category(SettingsCategory.APPEARANCE)
     ),
     SettingsSearchEntry(

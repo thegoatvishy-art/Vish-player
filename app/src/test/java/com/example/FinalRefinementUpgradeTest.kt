@@ -134,10 +134,10 @@ class FinalRefinementUpgradeTest {
         composeRule.onNodeWithTag("settings_search_result_appearance").assertIsDisplayed().performClick()
         assertEquals(SettingsCategory.APPEARANCE, openedCategory)
 
-        // Clear search restores full grouped layout
+        // Clear search restores full expressive grid layout
         composeRule.onNodeWithTag("settings_search_clear").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_group_ui_appearance").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_category_appearance").assertIsDisplayed()
 
         // Unmatched query renders clean empty state
         composeRule.onNodeWithTag("settings_search_input").performTextInput("qwerty_no_match")
@@ -146,29 +146,20 @@ class FinalRefinementUpgradeTest {
         composeRule.onNodeWithTag("settings_search_clear").performClick()
         composeRule.waitForIdle()
 
-        // 2. Verify redesigned Chrome grouped sections and exact 3-item About & Support group
+        // 2. Verify compact expressive grid categories and Support & Updates tiles
         val list = composeRule.onNodeWithTag("settings_root_list")
-        list.performScrollToNode(hasTestTag("settings_group_ui_appearance"))
+        list.performScrollToNode(hasTestTag("settings_category_player_layout"))
         composeRule.onNodeWithTag("settings_category_player_layout").assertIsDisplayed()
 
-        list.performScrollToNode(hasTestTag("settings_group_playback_controls"))
-        composeRule.onNodeWithTag("settings_group_playback_controls").assertIsDisplayed()
+        list.performScrollToNode(hasTestTag("settings_category_library"))
+        composeRule.onNodeWithTag("settings_category_library").assertIsDisplayed()
 
-        list.performScrollToNode(hasTestTag("settings_group_file_management"))
-        composeRule.onNodeWithTag("settings_group_file_management").assertIsDisplayed()
-
-        list.performScrollToNode(hasTestTag("settings_group_media_settings"))
-        composeRule.onNodeWithTag("settings_group_media_settings").assertIsDisplayed()
-
-        list.performScrollToNode(hasTestTag("settings_about_group"))
-        composeRule.onNodeWithTag("settings_about_group").assertIsDisplayed()
+        list.performScrollToNode(hasTestTag("settings_updates_row"))
         composeRule.onNodeWithTag("settings_updates_row").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_creator_profile_row").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_coffee_row").assertIsDisplayed()
 
-        // Legacy About row and footer must not appear on root Settings screen
-        composeRule.onAllNodesWithTag("settings_category_about").assertCountEquals(0)
-        composeRule.onAllNodesWithTag("settings_credit_section").assertCountEquals(0)
+        list.performScrollToNode(hasTestTag("settings_coffee_row"))
+        composeRule.onNodeWithTag("settings_coffee_row").assertIsDisplayed()
     }
 
     @Test

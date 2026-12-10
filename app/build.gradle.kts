@@ -92,9 +92,19 @@ android {
   androidResources {
     localeFilters += listOf("en")
   }
+  val requestedTaskNames = gradle.startParameter.taskNames
+  val isFourAbiBuild = requestedTaskNames.any {
+    it.contains("release", ignoreCase = true) ||
+      it.contains("production", ignoreCase = true) ||
+      it.contains("bundle", ignoreCase = true) ||
+      it.contains("exportVishDebugApk", ignoreCase = true) ||
+      it.contains("exportVishProductionApks", ignoreCase = true)
+  } || project.findProperty("enableAbiSplits")?.toString()?.toBoolean() == true
   splits {
     abi {
-      isEnable = true
+      // Enable strict 4-ABI splits for exportVishDebugApk, Production/Release builds, and
+      // -PenableAbiSplits=true; keep standard app-debug.apk for interactive emulator preview.
+      isEnable = isFourAbiBuild
       reset()
       include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
       isUniversalApk = false

@@ -25,6 +25,7 @@ import com.example.data.model.DockVisualStyle
 import com.example.data.model.DoubleTapCenterAction
 import com.example.data.model.GestureSettingsConfig
 import com.example.data.model.GlobalAppearanceMode
+import com.example.data.model.LiquidGlassConfig
 import com.example.data.model.LyricsBackgroundStyle
 import com.example.data.model.LyricsConfig
 import com.example.data.model.LyricsFontStyle
@@ -32,6 +33,7 @@ import com.example.data.model.LyricsHighlightStyle
 import com.example.data.model.LyricsTranslationCatalog
 import com.example.data.model.LyricsTranslationMode
 import com.example.data.model.NetworkBufferProfile
+import com.example.data.model.NewVideoLabelPolicy
 import com.example.data.model.PlayerShortcutDefaults
 import com.example.data.model.PlayerShortcutId
 import com.example.data.model.PopupBackgroundStyle
@@ -48,6 +50,8 @@ import com.example.data.model.VideoPlayerControlButtonId
 import com.example.data.model.VideoPlayerControlButtonsConfig
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.ThemeMode
+import com.example.data.model.ThumbnailGenerationStrategy
+import com.example.data.model.ThumbnailGeneratorMode
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomMode
@@ -104,7 +108,16 @@ data class PlayerPreferences(
     val playerControlButtonsConfig: VideoPlayerControlButtonsConfig = VideoPlayerControlButtonsConfig(),
     val popupPlayerConfig: PopupPlayerConfig = PopupPlayerConfig(),
     val lyricsConfig: LyricsConfig = LyricsConfig(),
-    val updatePreferences: UpdatePreferences = UpdatePreferences()
+    val updatePreferences: UpdatePreferences = UpdatePreferences(),
+    val liquidGlassConfig: LiquidGlassConfig = LiquidGlassConfig(),
+    val showNewVideoLabel: Boolean = true,
+    val newVideoLabelDays: Int = NewVideoLabelPolicy.DEFAULT_DAYS,
+    val showVideoThumbnails: Boolean = true,
+    val thumbnailGeneratorMode: ThumbnailGeneratorMode = ThumbnailGeneratorMode.ANDROID_FIRST,
+    val thumbnailGenerationStrategy: ThumbnailGenerationStrategy = ThumbnailGenerationStrategy.SMART_EMBEDDED_36,
+    val tapThumbnailToSelect: Boolean = false,
+    val showNetworkThumbnails: Boolean = false,
+    val hapticsEnabled: Boolean = true
 ) {
     val isGlobalGlass: Boolean
         get() = globalAppearanceMode == GlobalAppearanceMode.GLASS
@@ -177,6 +190,25 @@ class PreferencesRepository(context: Context) {
         val ACCENT_PRESET = stringPreferencesKey("accent_preset")
         val DYNAMIC_ARTWORK_BG = booleanPreferencesKey("dynamic_artwork_bg")
         val MUSIC_ARTWORK_ANIM = booleanPreferencesKey("music_artwork_anim")
+
+        // Liquid Glass Customization (preserved independently of GlobalAppearanceMode)
+        val GLASS_FROST = floatPreferencesKey("liquid_glass_frost")
+        val GLASS_BACKDROP_OPACITY = floatPreferencesKey("liquid_glass_backdrop_opacity")
+        val GLASS_REFRACTION_EDGE_WIDTH = floatPreferencesKey("liquid_glass_refraction_edge_width")
+        val GLASS_REFRACTION_STRENGTH = floatPreferencesKey("liquid_glass_refraction_strength")
+        val GLASS_DEPTH_EFFECT = booleanPreferencesKey("liquid_glass_depth_effect")
+        val GLASS_CHROMATIC_ABERRATION = booleanPreferencesKey("liquid_glass_chromatic_aberration")
+        val GLASS_GLOW = booleanPreferencesKey("liquid_glass_glow")
+
+        // New Video Labels, Thumbnails & Global Haptics
+        val SHOW_NEW_VIDEO_LABEL = booleanPreferencesKey("show_new_video_label")
+        val NEW_VIDEO_LABEL_DAYS = intPreferencesKey("new_video_label_days")
+        val SHOW_VIDEO_THUMBNAILS = booleanPreferencesKey("show_video_thumbnails")
+        val THUMBNAIL_GENERATOR_MODE = stringPreferencesKey("thumbnail_generator_mode")
+        val THUMBNAIL_GENERATION_STRATEGY = stringPreferencesKey("thumbnail_generation_strategy")
+        val TAP_THUMBNAIL_TO_SELECT = booleanPreferencesKey("tap_thumbnail_to_select")
+        val SHOW_NETWORK_THUMBNAILS = booleanPreferencesKey("show_network_thumbnails")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
 
         // Player & Playback
         val DEFAULT_ORIENTATION = stringPreferencesKey("default_orientation")
@@ -575,7 +607,33 @@ class PreferencesRepository(context: Context) {
                 lastKnownReleaseUrl = prefs[Keys.UPDATE_LAST_KNOWN_URL].orEmpty(),
                 pendingDownloadedApkPath = prefs[Keys.UPDATE_PENDING_APK_PATH].orEmpty(),
                 pendingDownloadedVersion = prefs[Keys.UPDATE_PENDING_APK_VERSION].orEmpty()
-            )
+            ),
+            liquidGlassConfig = LiquidGlassConfig(
+                frost = (prefs[Keys.GLASS_FROST] ?: LiquidGlassConfig.DEFAULT_FROST)
+                    .coerceIn(LiquidGlassConfig.MIN_FROST, LiquidGlassConfig.MAX_FROST),
+                backdropOpacity = (prefs[Keys.GLASS_BACKDROP_OPACITY] ?: LiquidGlassConfig.DEFAULT_BACKDROP_OPACITY)
+                    .coerceIn(LiquidGlassConfig.MIN_BACKDROP_OPACITY, LiquidGlassConfig.MAX_BACKDROP_OPACITY),
+                refractionEdgeWidth = (prefs[Keys.GLASS_REFRACTION_EDGE_WIDTH] ?: LiquidGlassConfig.DEFAULT_REFRACTION_EDGE_WIDTH)
+                    .coerceIn(LiquidGlassConfig.MIN_REFRACTION_EDGE_WIDTH, LiquidGlassConfig.MAX_REFRACTION_EDGE_WIDTH),
+                refractionStrength = (prefs[Keys.GLASS_REFRACTION_STRENGTH] ?: LiquidGlassConfig.DEFAULT_REFRACTION_STRENGTH)
+                    .coerceIn(LiquidGlassConfig.MIN_REFRACTION_STRENGTH, LiquidGlassConfig.MAX_REFRACTION_STRENGTH),
+                depthEffect = prefs[Keys.GLASS_DEPTH_EFFECT] ?: true,
+                chromaticAberration = prefs[Keys.GLASS_CHROMATIC_ABERRATION] ?: true,
+                glassGlow = prefs[Keys.GLASS_GLOW] ?: true
+            ),
+            showNewVideoLabel = prefs[Keys.SHOW_NEW_VIDEO_LABEL] ?: true,
+            newVideoLabelDays = (prefs[Keys.NEW_VIDEO_LABEL_DAYS] ?: NewVideoLabelPolicy.DEFAULT_DAYS)
+                .coerceIn(NewVideoLabelPolicy.MIN_DAYS, NewVideoLabelPolicy.MAX_DAYS),
+            showVideoThumbnails = prefs[Keys.SHOW_VIDEO_THUMBNAILS] ?: true,
+            thumbnailGeneratorMode = prefs[Keys.THUMBNAIL_GENERATOR_MODE]?.let { n ->
+                ThumbnailGeneratorMode.entries.find { it.name == n }
+            } ?: ThumbnailGeneratorMode.ANDROID_FIRST,
+            thumbnailGenerationStrategy = prefs[Keys.THUMBNAIL_GENERATION_STRATEGY]?.let { n ->
+                ThumbnailGenerationStrategy.entries.find { it.name == n }
+            } ?: ThumbnailGenerationStrategy.SMART_EMBEDDED_36,
+            tapThumbnailToSelect = prefs[Keys.TAP_THUMBNAIL_TO_SELECT] ?: false,
+            showNetworkThumbnails = prefs[Keys.SHOW_NETWORK_THUMBNAILS] ?: false,
+            hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true
         )
     }.onEach { cachedLatestPrefs = it }
 
@@ -1238,5 +1296,56 @@ class PreferencesRepository(context: Context) {
             it[Keys.UPDATE_PENDING_APK_PATH] = ""
             it[Keys.UPDATE_PENDING_APK_VERSION] = ""
         }
+    }
+
+    suspend fun updateLiquidGlassConfig(config: LiquidGlassConfig) {
+        val norm = config.normalized()
+        context.vishDataStore.edit {
+            it[Keys.GLASS_FROST] = norm.frost
+            it[Keys.GLASS_BACKDROP_OPACITY] = norm.backdropOpacity
+            it[Keys.GLASS_REFRACTION_EDGE_WIDTH] = norm.refractionEdgeWidth
+            it[Keys.GLASS_REFRACTION_STRENGTH] = norm.refractionStrength
+            it[Keys.GLASS_DEPTH_EFFECT] = norm.depthEffect
+            it[Keys.GLASS_CHROMATIC_ABERRATION] = norm.chromaticAberration
+            it[Keys.GLASS_GLOW] = norm.glassGlow
+        }
+    }
+
+    suspend fun resetLiquidGlassConfig() {
+        updateLiquidGlassConfig(LiquidGlassConfig())
+    }
+
+    suspend fun setShowNewVideoLabel(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.SHOW_NEW_VIDEO_LABEL] = enabled }
+    }
+
+    suspend fun setNewVideoLabelDays(days: Int) {
+        context.vishDataStore.edit {
+            it[Keys.NEW_VIDEO_LABEL_DAYS] = days.coerceIn(NewVideoLabelPolicy.MIN_DAYS, NewVideoLabelPolicy.MAX_DAYS)
+        }
+    }
+
+    suspend fun setShowVideoThumbnails(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.SHOW_VIDEO_THUMBNAILS] = enabled }
+    }
+
+    suspend fun setThumbnailGeneratorMode(mode: ThumbnailGeneratorMode) {
+        context.vishDataStore.edit { it[Keys.THUMBNAIL_GENERATOR_MODE] = mode.name }
+    }
+
+    suspend fun setThumbnailGenerationStrategy(strategy: ThumbnailGenerationStrategy) {
+        context.vishDataStore.edit { it[Keys.THUMBNAIL_GENERATION_STRATEGY] = strategy.name }
+    }
+
+    suspend fun setTapThumbnailToSelect(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.TAP_THUMBNAIL_TO_SELECT] = enabled }
+    }
+
+    suspend fun setShowNetworkThumbnails(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.SHOW_NETWORK_THUMBNAILS] = enabled }
+    }
+
+    suspend fun setHapticsEnabled(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
     }
 }

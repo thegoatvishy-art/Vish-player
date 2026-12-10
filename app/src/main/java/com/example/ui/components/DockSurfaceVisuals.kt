@@ -37,8 +37,10 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.DockSurfaceAppearance
 import com.example.data.model.DockVisualStyle
 import com.example.data.model.GlobalAppearanceMode
+import com.example.data.model.LiquidGlassConfig
 import com.example.ui.theme.LocalGlobalAppearanceMode
 import com.example.ui.theme.LocalIsAmoledBlack
+import com.example.ui.theme.LocalLiquidGlassConfig
 
 @Immutable
 data class DockResolvedVisuals(
@@ -61,7 +63,12 @@ data class DockResolvedVisuals(
     val glassInnerBezelBottomRightColor: Color = Color.Transparent,
     val glassAmbientShadowColor: Color = Color.Transparent,
     val liveGlassTintColor: Color = containerColor,
-    val rawOpacity: Float = 1f
+    val rawOpacity: Float = 1f,
+    val refractionEdgeWidth: Float = LiquidGlassConfig.DEFAULT_REFRACTION_EDGE_WIDTH,
+    val refractionStrength: Float = LiquidGlassConfig.DEFAULT_REFRACTION_STRENGTH,
+    val depthEffectEnabled: Boolean = true,
+    val chromaticAberrationEnabled: Boolean = true,
+    val glassGlowEnabled: Boolean = true
 ) {
     /**
      * Surface fill passed to Compose `Surface(color = ...)`.
@@ -82,13 +89,14 @@ data class DockResolvedVisuals(
     ): BorderStroke? {
         val s = alphaScale.coerceIn(0f, 1f)
         if (!isGlass || s <= 0.02f) return null
+        val glowMod = if (glassGlowEnabled) 1f else 0.35f
         return BorderStroke(
             width = width,
             brush = Brush.linearGradient(
                 colors = listOf(
-                    glassRimTopColor.copy(alpha = (glassRimTopColor.alpha * s).coerceIn(0f, 1f)),
-                    glassRimMidColor.copy(alpha = (glassRimMidColor.alpha * s).coerceIn(0f, 1f)),
-                    glassRimBottomColor.copy(alpha = (glassRimBottomColor.alpha * s).coerceIn(0f, 1f))
+                    glassRimTopColor.copy(alpha = (glassRimTopColor.alpha * s * glowMod).coerceIn(0f, 1f)),
+                    glassRimMidColor.copy(alpha = (glassRimMidColor.alpha * s * glowMod).coerceIn(0f, 1f)),
+                    glassRimBottomColor.copy(alpha = (glassRimBottomColor.alpha * s * glowMod).coerceIn(0f, 1f))
                 )
             )
         )
@@ -148,10 +156,24 @@ fun rememberDockResolvedVisuals(
         )
     }
 
+    val glassConfig = LocalLiquidGlassConfig.current.normalized()
+    val effectiveGlassOpacity = if (kotlin.math.abs(glassConfig.backdropOpacity - LiquidGlassConfig.DEFAULT_BACKDROP_OPACITY) < 0.005f) {
+        norm.opacity
+    } else {
+        val opacityScale = glassConfig.backdropOpacity / LiquidGlassConfig.DEFAULT_BACKDROP_OPACITY
+        (norm.opacity * opacityScale).coerceIn(DockSurfaceAppearance.MIN_OPACITY, DockSurfaceAppearance.MAX_OPACITY)
+    }
+    val effectiveBlurDp = if (kotlin.math.abs(glassConfig.frost - LiquidGlassConfig.DEFAULT_FROST) < 0.05f) {
+        norm.glassBlurDp
+    } else {
+        val blurScale = glassConfig.frost / LiquidGlassConfig.DEFAULT_FROST
+        (norm.glassBlurDp * blurScale).coerceIn(DockSurfaceAppearance.MIN_BLUR_DP, DockSurfaceAppearance.MAX_BLUR_DP)
+    }
+
     // Normalized slider position across MIN_OPACITY (0.35) .. MAX_OPACITY (1.0) so dragging
     // the Opacity slider produces a smooth, clearly visible translucency progression.
     val opacityT = (
-        (norm.opacity - DockSurfaceAppearance.MIN_OPACITY) /
+        (effectiveGlassOpacity - DockSurfaceAppearance.MIN_OPACITY) /
             (DockSurfaceAppearance.MAX_OPACITY - DockSurfaceAppearance.MIN_OPACITY)
         ).coerceIn(0f, 1f)
 
@@ -185,11 +207,13 @@ fun rememberDockResolvedVisuals(
         else -> lerp(Color(0xFF141C27), glassTintColor, 0.20f)
     }
 
+    val glowMod = if (glassConfig.glassGlow) 1f else 0f
+
     // Restrained optical meniscus highlights (keeps interior crystalline instead of milky fog)
     val sheenTop = when {
-        isLightSurface -> Color.White.copy(alpha = 0.26f + 0.20f * opacityT)
-        isAmoledBlack -> Color.White.copy(alpha = 0.08f + 0.10f * opacityT)
-        else -> Color.White.copy(alpha = 0.10f + 0.12f * opacityT)
+        isLightSurface -> Color.White.copy(alpha = (0.26f + 0.20f * opacityT) * glowMod)
+        isAmoledBlack -> Color.White.copy(alpha = (0.08f + 0.10f * opacityT) * glowMod)
+        else -> Color.White.copy(alpha = (0.10f + 0.12f * opacityT) * glowMod)
     }
     val sheenBottom = when {
         isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.04f + 0.05f * opacityT)
@@ -197,14 +221,14 @@ fun rememberDockResolvedVisuals(
         else -> Color.Black.copy(alpha = 0.07f + 0.11f * opacityT)
     }
     val diagonalSheen = when {
-        isLightSurface -> Color.White.copy(alpha = 0.18f + 0.16f * opacityT)
-        isAmoledBlack -> lerp(Color.White, glassTintColor, 0.24f).copy(alpha = 0.07f + 0.09f * opacityT)
-        else -> lerp(Color.White, glassTintColor, 0.24f).copy(alpha = 0.08f + 0.10f * opacityT)
+        isLightSurface -> Color.White.copy(alpha = (0.18f + 0.16f * opacityT) * glowMod)
+        isAmoledBlack -> lerp(Color.White, glassTintColor, 0.24f).copy(alpha = (0.07f + 0.09f * opacityT) * glowMod)
+        else -> lerp(Color.White, glassTintColor, 0.24f).copy(alpha = (0.08f + 0.10f * opacityT) * glowMod)
     }
     val bottomCatchlight = when {
-        isLightSurface -> Color.White.copy(alpha = 0.20f + 0.18f * opacityT)
-        isAmoledBlack -> Color.White.copy(alpha = 0.06f + 0.08f * opacityT)
-        else -> Color.White.copy(alpha = 0.08f + 0.10f * opacityT)
+        isLightSurface -> Color.White.copy(alpha = (0.20f + 0.18f * opacityT) * glowMod)
+        isAmoledBlack -> Color.White.copy(alpha = (0.06f + 0.08f * opacityT) * glowMod)
+        else -> Color.White.copy(alpha = (0.08f + 0.10f * opacityT) * glowMod)
     }
     val ambientTint = when {
         isLightSurface -> lerp(glassTintColor, Color(0xFF64748B), 0.18f)
@@ -212,39 +236,41 @@ fun rememberDockResolvedVisuals(
         else -> glassTintColor.copy(alpha = 0.09f + 0.14f * opacityT)
     }
 
-    // Razor-fine outer refractive contour:
-    // - Light Theme: crisp cool-slate hairline separating glass cleanly from pure #FFFFFF
-    // - Dark / AMOLED: whisper-fine luminous rim strongest at corners, fading along sides
+    // Razor-fine outer refractive contour (rim lighting gated cleanly by glassGlow)
+    val rimGlowFactor = if (glassConfig.glassGlow) 1f else 0.35f
     val topEdge = when {
-        isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.16f)
-        isAmoledBlack -> Color.White.copy(alpha = 0.34f)
-        else -> Color.White.copy(alpha = 0.38f)
+        isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.16f * rimGlowFactor)
+        isAmoledBlack -> Color.White.copy(alpha = 0.34f * rimGlowFactor)
+        else -> Color.White.copy(alpha = 0.38f * rimGlowFactor)
     }
     val midEdge = when {
-        isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.09f)
-        isAmoledBlack -> Color.White.copy(alpha = 0.06f)
-        else -> Color.White.copy(alpha = 0.07f)
+        isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.09f * rimGlowFactor)
+        isAmoledBlack -> Color.White.copy(alpha = 0.06f * rimGlowFactor)
+        else -> Color.White.copy(alpha = 0.07f * rimGlowFactor)
     }
     val bottomEdge = when {
-        isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.20f)
-        isAmoledBlack -> Color.White.copy(alpha = 0.18f)
-        else -> Color.White.copy(alpha = 0.22f)
+        isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.20f * rimGlowFactor)
+        isAmoledBlack -> Color.White.copy(alpha = 0.18f * rimGlowFactor)
+        else -> Color.White.copy(alpha = 0.22f * rimGlowFactor)
     }
 
     // Inner specular glass bezel (brightest at opposing top-left & bottom-right corners)
     val innerBezelTopLeft = when {
+        !glassConfig.glassGlow -> Color.Transparent
         isLightSurface -> Color.White.copy(alpha = 0.90f)
         isAmoledBlack -> Color.White.copy(alpha = 0.44f)
         else -> Color.White.copy(alpha = 0.50f)
     }
     val innerBezelBottomRight = when {
+        !glassConfig.glassGlow -> Color.Transparent
         isLightSurface -> Color.White.copy(alpha = 0.64f)
         isAmoledBlack -> Color.White.copy(alpha = 0.24f)
         else -> Color.White.copy(alpha = 0.28f)
     }
 
-    // Outside-only floating ambient shadow (drawn via custom ClipOp.Difference canvas, never RenderNode outline)
+    // Outside-only floating ambient shadow (controlled by depthEffect; never RenderNode outline)
     val ambientShadowColor = when {
+        !glassConfig.depthEffect -> Color.Transparent
         isAmoledBlack -> Color.Transparent
         isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.17f)
         isOnDarkMediaBackdrop -> Color.Black.copy(alpha = 0.26f)
@@ -253,6 +279,11 @@ fun rememberDockResolvedVisuals(
 
     val borderStroke = if (activeHighlightColor != null) {
         BorderStroke(1.0.dp, activeHighlightColor)
+    } else if (!glassConfig.glassGlow) {
+        BorderStroke(
+            width = 0.6.dp,
+            color = if (isLightSurface) Color(0xFF0F172A).copy(alpha = 0.08f) else Color.White.copy(alpha = 0.10f)
+        )
     } else {
         BorderStroke(
             width = if (isLightSurface) 0.75.dp else 0.70.dp,
@@ -276,13 +307,18 @@ fun rememberDockResolvedVisuals(
         // opaque outline rings; floating depth is rendered cleanly via liquidGlassAmbientShadow().
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
-        blurRadiusDp = norm.glassBlurDp.dp,
+        blurRadiusDp = effectiveBlurDp.dp,
         isLightGlassSurface = isLightSurface,
         glassInnerBezelTopLeftColor = innerBezelTopLeft,
         glassInnerBezelBottomRightColor = innerBezelBottomRight,
         glassAmbientShadowColor = ambientShadowColor,
         liveGlassTintColor = liveTintBaseColor.copy(alpha = liveTintAlpha),
-        rawOpacity = norm.opacity
+        rawOpacity = effectiveGlassOpacity,
+        refractionEdgeWidth = glassConfig.refractionEdgeWidth,
+        refractionStrength = glassConfig.refractionStrength,
+        depthEffectEnabled = glassConfig.depthEffect,
+        chromaticAberrationEnabled = glassConfig.chromaticAberration,
+        glassGlowEnabled = glassConfig.glassGlow
     )
 }
 
@@ -711,14 +747,18 @@ internal fun LiquidGlassActiveLens(
         modifier = modifier
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
+            val glassConfig = LocalLiquidGlassConfig.current.normalized()
             val liveLensActive = if (useLiveLens) {
                 LiquidGlassLensBackdropSampler(
                     shape = shape,
                     isLightSurface = isLightSurface,
-                    liftProgress = lift,
+                    liftProgress = if (glassConfig.depthEffect) lift else 0f,
                     velocityRatio = vel,
                     reducedMotion = reducedMotion,
                     blurRadiusDp = blurRadiusDp,
+                    refractionStrength = glassConfig.refractionStrength,
+                    chromaticAberration = glassConfig.chromaticAberration,
+                    glassGlow = glassConfig.glassGlow,
                     modifier = Modifier.matchParentSize()
                 )
             } else {
@@ -729,6 +769,7 @@ internal fun LiquidGlassActiveLens(
             } else {
                 baseFill
             }
+            val sheenMod = if (glassConfig.glassGlow) 1f else 0.25f
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -736,14 +777,14 @@ internal fun LiquidGlassActiveLens(
                         val sheenBrush = Brush.verticalGradient(
                             colorStops = arrayOf(
                                 0.0f to Color.White.copy(
-                                    alpha = (if (isLightSurface) 0.44f else 0.22f) + lift * 0.14f
+                                    alpha = ((if (isLightSurface) 0.44f else 0.22f) + lift * 0.14f) * sheenMod
                                 ),
                                 0.36f to Color.Transparent,
                                 0.78f to accentColor.copy(
-                                    alpha = (if (isLightSurface) 0.08f else 0.12f) + lift * 0.08f
+                                    alpha = ((if (isLightSurface) 0.08f else 0.12f) + lift * 0.08f) * sheenMod
                                 ),
                                 1.0f to Color.White.copy(
-                                    alpha = (if (isLightSurface) 0.26f else 0.14f) + lift * 0.10f
+                                    alpha = ((if (isLightSurface) 0.26f else 0.14f) + lift * 0.10f) * sheenMod
                                 )
                             )
                         )

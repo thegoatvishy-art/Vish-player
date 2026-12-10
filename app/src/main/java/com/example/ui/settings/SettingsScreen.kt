@@ -1,20 +1,21 @@
 package com.example.ui.settings
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,9 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,7 +36,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,66 +46,99 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
-import com.example.data.local.PlayerPreferences
-import com.example.data.model.DecoderCapabilities
+import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.SettingsCategory
-import com.example.ui.components.ExpressiveIconBadge
-import com.example.ui.components.ExpressiveSectionHeader
 import com.example.ui.icons.VishIcons
-import com.example.ui.library.LibraryUiState
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.LocalIsAmoledBlack
+import com.example.ui.theme.OutfitFontFamily
+import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.update.UpdateCheckStatus
 import com.example.update.UpdateUiState
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: LibraryViewModel,
     onBack: () -> Unit,
-    onOpenCategory: (SettingsCategory) -> Unit,
-    onOpenUpdates: () -> Unit,
-    onOpenCreatorProfile: () -> Unit,
-    onOpenBuyMeACoffee: () -> Unit,
-    updateUiState: UpdateUiState? = null
+    onOpenCategory: (SettingsCategory) -> Unit = {},
+    onOpenUpdates: () -> Unit = {},
+    onOpenCreatorProfile: () -> Unit = {},
+    onOpenBuyMeACoffee: () -> Unit = {},
+    updateUiState: UpdateUiState = UpdateUiState()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs = uiState.preferences
-    val caps = uiState.decoderCapabilities
-    var longPressHelpCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+    val reducedMotion = prefs.reducedMotion
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var activeHelp by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val searchCatalog = remember { buildSettingsSearchCatalog() }
     val searchResults = remember(searchQuery, searchCatalog) {
-        if (searchQuery.isBlank()) emptyList()
-        else filterSettingsSearchEntries(searchQuery, searchCatalog)
+        if (searchQuery.isBlank()) emptyList() else filterSettingsSearchEntries(searchQuery, searchCatalog)
     }
 
-    fun openSearchTarget(target: SettingsSearchTarget) {
-        when (target) {
-            is SettingsSearchTarget.Category -> onOpenCategory(target.category)
-            SettingsSearchTarget.Updates -> onOpenUpdates()
-            SettingsSearchTarget.CreatorProfile -> onOpenCreatorProfile()
-            SettingsSearchTarget.BuyMeACoffee -> onOpenBuyMeACoffee()
-        }
+    val isAmoledBlack = LocalIsAmoledBlack.current
+    val cs = MaterialTheme.colorScheme
+    val isLight = !isAmoledBlack && cs.background.luminance() > 0.5f
+    val surfaceBg = when {
+        isAmoledBlack -> AmoledBlack
+        isLight -> cs.background
+        else -> lerp(cs.background, cs.primaryContainer, 0.08f)
     }
+
+    val primaryTileColors = rememberExpressiveTileColors(toneVariant = 0)
+    val heroTileColors = rememberExpressiveTileColors(toneVariant = 1)
+    val secondaryTileColors = rememberExpressiveTileColors(toneVariant = 2)
+    val warmTileColors = rememberExpressiveTileColors(toneVariant = 3)
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing
+        containerColor = surfaceBg,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = stringResource(R.string.settings_title),
+                        fontFamily = OutfitFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 24.sp,
+                        letterSpacing = (-0.3).sp
+                    )
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("settings_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back"
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = surfaceBg,
+                    titleContentColor = cs.onBackground,
+                    navigationIconContentColor = cs.onBackground
+                )
+            )
+        }
     ) { innerPadding ->
-        Box(
+        BoxWithConstraints(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier
                 .fillMaxSize()
@@ -115,354 +148,492 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 12.dp,
-                    bottom = 32.dp
+                    top = 4.dp,
+                    bottom = 34.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
-                    .widthIn(max = 680.dp)
+                    .widthIn(max = 760.dp)
                     .fillMaxSize()
+                    .navigationBarsPadding()
                     .testTag("settings_root_list")
             ) {
-                // Header with circular tonal back button + bold "Settings" + live search bar
-                item(key = "settings_header") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            ExpressiveBackCircleButton(
-                                onClick = onBack,
-                                testTag = "settings_back_button"
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_title),
-                                style = MaterialTheme.typography.headlineLarge.copy(
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-
-                        SettingsSearchBar(
-                            query = searchQuery,
-                            onQueryChange = { searchQuery = it },
-                            onClear = { searchQuery = "" }
-                        )
-
-                        if (searchQuery.isBlank()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = VishIcons.TouchApp,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.settings_hold_tip),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
+                item(key = "settings_search_bar") {
+                    SettingsSearchBar(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it }
+                    )
                 }
 
                 if (searchQuery.isNotBlank()) {
                     if (searchResults.isEmpty()) {
-                        item(key = "settings_search_empty_state") {
-                            SettingsChromeGroupCard(
-                                modifier = Modifier.testTag("settings_search_empty")
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 20.dp, vertical = 28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.settings_search_empty),
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Try searching for theme, glass, speed, subtitles, or update",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+                        item(key = "settings_search_empty") {
+                            SettingsSearchEmptyCard(query = searchQuery)
                         }
                     } else {
                         item(key = "settings_search_results_group") {
-                            SettingsChromeGroupCard(
-                                modifier = Modifier.testTag("settings_search_results_group")
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_search_results_group")
                             ) {
-                                searchResults.forEachIndexed { index, entry ->
-                                    if (index > 0) {
-                                        SettingsGroupDivider()
-                                    }
+                                searchResults.forEach { entry ->
                                     SettingsSearchResultRow(
                                         entry = entry,
-                                        icon = searchTargetIcon(entry.target),
-                                        onClick = { openSearchTarget(entry.target) }
+                                        onClick = {
+                                            when (val target = entry.target) {
+                                                is SettingsSearchTarget.Category -> onOpenCategory(target.category)
+                                                SettingsSearchTarget.Updates -> onOpenUpdates()
+                                                SettingsSearchTarget.CreatorProfile -> onOpenCreatorProfile()
+                                                SettingsSearchTarget.BuyMeACoffee -> onOpenBuyMeACoffee()
+                                            }
+                                        }
                                     )
                                 }
                             }
                         }
                     }
                 } else {
-                    // 1. UI & APPEARANCE
+                    // SECTION 1: UI & Appearance — Signature Asymmetric Bento
+                    // Left: Tall Portrait Appearance Hero (64dp 4-leaf Clover + outlined Palette)
+                    // Right: Stacked Dock Customization (12-wave Sunburst) + Player Layout (4-leaf Clover)
                     item(key = "section_ui_appearance") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ExpressiveSectionHeader("UI & Appearance")
-                            SettingsChromeGroupCard(
-                                modifier = Modifier.testTag("settings_group_ui_appearance")
-                            ) {
-                                SettingsGroupedCategoryRow(
-                                    category = SettingsCategory.APPEARANCE,
-                                    summary = buildCategorySummary(SettingsCategory.APPEARANCE, uiState, prefs, caps),
-                                    icon = VishIcons.Palette,
-                                    badgeTint = MaterialTheme.colorScheme.primaryContainer,
-                                    iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    onClick = { onOpenCategory(SettingsCategory.APPEARANCE) },
-                                    onLongClick = { longPressHelpCategory = SettingsCategory.APPEARANCE }
-                                )
-                                SettingsGroupDivider()
-                                SettingsGroupedCategoryRow(
-                                    category = SettingsCategory.DOCK,
-                                    summary = buildCategorySummary(SettingsCategory.DOCK, uiState, prefs, caps),
-                                    icon = VishIcons.DockView,
-                                    badgeTint = MaterialTheme.colorScheme.secondaryContainer,
-                                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    onClick = { onOpenCategory(SettingsCategory.DOCK) },
-                                    onLongClick = { longPressHelpCategory = SettingsCategory.DOCK }
-                                )
-                                SettingsGroupDivider()
-                                SettingsGroupedCategoryRow(
-                                    category = SettingsCategory.PLAYER_LAYOUT,
-                                    summary = buildCategorySummary(SettingsCategory.PLAYER_LAYOUT, uiState, prefs, caps),
-                                    icon = VishIcons.AspectRatio,
-                                    badgeTint = MaterialTheme.colorScheme.primaryContainer,
-                                    iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    onClick = { onOpenCategory(SettingsCategory.PLAYER_LAYOUT) },
-                                    onLongClick = { longPressHelpCategory = SettingsCategory.PLAYER_LAYOUT }
-                                )
-                            }
-                        }
-                    }
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_section_ui_appearance")
+                        ) {
+                            ExpressiveSettingsSectionHeader(title = "UI & Appearance")
 
-                    // 2. PLAYBACK & CONTROLS
-                    item(key = "section_playback_controls") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ExpressiveSectionHeader("Playback & Controls")
-                            SettingsChromeGroupCard(
-                                modifier = Modifier.testTag("settings_group_playback_controls")
-                            ) {
-                                SettingsGroupedCategoryRow(
-                                    category = SettingsCategory.PLAYER,
-                                    summary = buildCategorySummary(SettingsCategory.PLAYER, uiState, prefs, caps),
-                                    icon = VishIcons.Movie,
-                                    badgeTint = MaterialTheme.colorScheme.primaryContainer,
-                                    iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    onClick = { onOpenCategory(SettingsCategory.PLAYER) },
-                                    onLongClick = { longPressHelpCategory = SettingsCategory.PLAYER }
-                                )
-                                SettingsGroupDivider()
-                                SettingsGroupedCategoryRow(
-                                    category = SettingsCategory.AUDIO,
-                                    summary = buildCategorySummary(SettingsCategory.AUDIO, uiState, prefs, caps),
-                                    icon = VishIcons.Headphones,
-                                    badgeTint = MaterialTheme.colorScheme.secondaryContainer,
-                                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    onClick = { onOpenCategory(SettingsCategory.AUDIO) },
-                                    onLongClick = { longPressHelpCategory = SettingsCategory.AUDIO }
-                                )
-                                SettingsGroupDivider()
-                                SettingsGroupedCategoryRow(
-                                    category = SettingsCategory.GESTURES,
-                                    summary = buildCategorySummary(SettingsCategory.GESTURES, uiState, prefs, caps),
-                                    icon = VishIcons.TouchApp,
-                                    badgeTint = MaterialTheme.colorScheme.primaryContainer,
-                                    iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    onClick = { onOpenCategory(SettingsCategory.GESTURES) },
-                                    onLongClick = { longPressHelpCategory = SettingsCategory.GESTURES }
-                                )
-                                SettingsGroupDivider()
-                                SettingsGroupedCategoryRow(
-                                    category = SettingsCategory.SUBTITLES,
-                                    summary = buildCategorySummary(SettingsCategory.SUBTITLES, uiState, prefs, caps),
-                                    icon = VishIcons.Subtitles,
-                                    badgeTint = MaterialTheme.colorScheme.secondaryContainer,
-                                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    onClick = { onOpenCategory(SettingsCategory.SUBTITLES) },
-                                    onLongClick = { longPressHelpCategory = SettingsCategory.SUBTITLES }
-                                )
-                            }
-                        }
-                    }
-
-                    // 3. FILE MANAGEMENT
-                    item(key = "section_file_management") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ExpressiveSectionHeader("File Management")
-                            SettingsChromeGroupCard(
-                                modifier = Modifier.testTag("settings_group_file_management")
-                            ) {
-                                SettingsGroupedCategoryRow(
-                                    category = SettingsCategory.LIBRARY,
-                                    summary = buildCategorySummary(SettingsCategory.LIBRARY, uiState, prefs, caps),
-                                    icon = VishIcons.Storage,
-                                    badgeTint = MaterialTheme.colorScheme.secondaryContainer,
-                                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    onClick = { onOpenCategory(SettingsCategory.LIBRARY) },
-                                    onLongClick = { longPressHelpCategory = SettingsCategory.LIBRARY }
-                                )
-                            }
-                        }
-                    }
-
-                    // 4. MEDIA SETTINGS
-                    item(key = "section_media_settings") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ExpressiveSectionHeader("Media Settings")
-                            SettingsChromeGroupCard(
-                                modifier = Modifier.testTag("settings_group_media_settings")
-                            ) {
-                                SettingsGroupedCategoryRow(
-                                    category = SettingsCategory.CODECS,
-                                    summary = buildCategorySummary(SettingsCategory.CODECS, uiState, prefs, caps),
-                                    icon = VishIcons.Memory,
-                                    badgeTint = MaterialTheme.colorScheme.secondaryContainer,
-                                    iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    onClick = { onOpenCategory(SettingsCategory.CODECS) },
-                                    onLongClick = { longPressHelpCategory = SettingsCategory.CODECS }
-                                )
-                                SettingsGroupDivider()
-                                SettingsGroupedCategoryRow(
-                                    category = SettingsCategory.MUSIC_PLAYER,
-                                    summary = buildCategorySummary(SettingsCategory.MUSIC_PLAYER, uiState, prefs, caps),
-                                    icon = VishIcons.MusicNote,
-                                    badgeTint = MaterialTheme.colorScheme.primaryContainer,
-                                    iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    onClick = { onOpenCategory(SettingsCategory.MUSIC_PLAYER) },
-                                    onLongClick = { longPressHelpCategory = SettingsCategory.MUSIC_PLAYER }
-                                )
-                            }
-                        }
-                    }
-
-                    // 5. ABOUT & SUPPORT (Exact 3-item clean group: Check for Update, Connect, Buy Me a Coffee)
-                    item(key = "section_about_support") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ExpressiveSectionHeader("About & Support")
-                            SettingsChromeGroupCard(
-                                modifier = Modifier.testTag("settings_about_group")
-                            ) {
-                                val updateSummary = when (updateUiState?.status) {
-                                    UpdateCheckStatus.UPDATE_AVAILABLE -> {
-                                        val latest = updateUiState.latestRelease?.versionName.orEmpty()
-                                        "Update available: v$latest • Tap to update"
+                            val appearanceSummary = buildString {
+                                append(
+                                    if (prefs.globalAppearanceMode == GlobalAppearanceMode.GLASS) {
+                                        "Liquid Glass"
+                                    } else {
+                                        "Material 3"
                                     }
-                                    UpdateCheckStatus.UP_TO_DATE -> "v${BuildConfig.VERSION_NAME} • You're up to date"
-                                    UpdateCheckStatus.CHECKING -> "v${BuildConfig.VERSION_NAME} • Checking GitHub Releases…"
-                                    UpdateCheckStatus.NO_INTERNET -> "v${BuildConfig.VERSION_NAME} • No internet connection"
-                                    UpdateCheckStatus.ERROR -> "v${BuildConfig.VERSION_NAME} • Unable to check for updates"
-                                    else -> "v${BuildConfig.VERSION_NAME} • Check GitHub updates & ${caps.videoHwDecoderCount} HW codecs"
+                                )
+                                append(" · ")
+                                append(
+                                    if (prefs.dynamicColor) {
+                                        "Dynamic"
+                                    } else {
+                                        prefs.accentPreset.label
+                                    }
+                                )
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Max)
+                            ) {
+                                ExpressiveSettingsTallHeroTile(
+                                    title = SettingsCategory.APPEARANCE.title,
+                                    valueSummary = appearanceSummary,
+                                    icon = SettingsExpressiveIcons.PaletteOutline,
+                                    badgeStyle = ExpressiveBadgeStyle.CLOVER,
+                                    motion = ExpressiveIconMotion.GENTLE_SPIN,
+                                    colors = heroTileColors,
+                                    onClick = { onOpenCategory(SettingsCategory.APPEARANCE) },
+                                    onLongClick = {
+                                        activeHelp = SettingsCategory.APPEARANCE.title to SettingsCategory.APPEARANCE.helpText
+                                    },
+                                    reducedMotion = reducedMotion,
+                                    phaseOffsetMs = 0,
+                                    badgeSizeDp = 64.dp,
+                                    iconSizeDp = 30.dp,
+                                    titleSizeSp = 24f,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .testTag("settings_category_appearance")
+                                )
+
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                ) {
+                                    ExpressiveSettingsGridTile(
+                                        title = "Dock Customization",
+                                        valueSummary = "",
+                                        icon = SettingsExpressiveIcons.PhoneDockOutline,
+                                        badgeStyle = ExpressiveBadgeStyle.STARBURST,
+                                        motion = ExpressiveIconMotion.BREATHE_PULSE,
+                                        colors = primaryTileColors,
+                                        onClick = { onOpenCategory(SettingsCategory.DOCK) },
+                                        onLongClick = {
+                                            activeHelp = SettingsCategory.DOCK.title to SettingsCategory.DOCK.helpText
+                                        },
+                                        reducedMotion = reducedMotion,
+                                        phaseOffsetMs = 240,
+                                        minHeightDp = 117.dp,
+                                        cornerRadiusDp = 26.dp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            .testTag("settings_category_dock")
+                                    )
+
+                                    ExpressiveSettingsGridTile(
+                                        title = "Player Layout",
+                                        valueSummary = "",
+                                        icon = SettingsExpressiveIcons.LayoutFrameOutline,
+                                        badgeStyle = ExpressiveBadgeStyle.CLOVER,
+                                        motion = ExpressiveIconMotion.PENDULUM_TILT,
+                                        colors = primaryTileColors,
+                                        onClick = { onOpenCategory(SettingsCategory.PLAYER_LAYOUT) },
+                                        onLongClick = {
+                                            activeHelp = SettingsCategory.PLAYER_LAYOUT.title to SettingsCategory.PLAYER_LAYOUT.helpText
+                                        },
+                                        reducedMotion = reducedMotion,
+                                        phaseOffsetMs = 460,
+                                        minHeightDp = 117.dp,
+                                        cornerRadiusDp = 26.dp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            .testTag("settings_category_player_layout")
+                                    )
                                 }
-                                SettingsGroupedQuickLinkRow(
-                                    title = stringResource(R.string.settings_check_for_update_title),
-                                    summary = updateSummary,
-                                    icon = VishIcons.Update,
-                                    badgeText = if (updateUiState?.status == UpdateCheckStatus.UPDATE_AVAILABLE) "NEW" else null,
-                                    testTag = "settings_updates_row",
-                                    onClick = onOpenUpdates
+                            }
+                        }
+                    }
+
+                    // SECTION 2: Playback & Controls — Wide Horizontal Player Banner + 2-Col Audio & Gestures
+                    item(key = "section_playback_controls") {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_section_playback_controls")
+                        ) {
+                            ExpressiveSettingsSectionHeader(title = "Playback & Controls")
+
+                            val playerSummary = buildString {
+                                append(if (prefs.rememberPosition) "Resume on" else "Resume off")
+                                append(" · ")
+                                append(if (prefs.pipEnabled) "PiP on" else "PiP off")
+                                append(" · ")
+                                append(prefs.defaultOrientationMode.shortLabel)
+                            }
+
+                            ExpressiveSettingsWideTile(
+                                title = "Player",
+                                valueSummary = playerSummary,
+                                icon = SettingsExpressiveIcons.ClapperboardOutline,
+                                badgeStyle = ExpressiveBadgeStyle.SCALLOPED_COOKIE,
+                                motion = ExpressiveIconMotion.BREATHE_PULSE,
+                                colors = primaryTileColors,
+                                onClick = { onOpenCategory(SettingsCategory.PLAYER) },
+                                onLongClick = {
+                                    activeHelp = SettingsCategory.PLAYER.title to SettingsCategory.PLAYER.helpText
+                                },
+                                reducedMotion = reducedMotion,
+                                phaseOffsetMs = 180,
+                                cornerRadiusDp = 28.dp,
+                                modifier = Modifier.testTag("settings_category_player")
+                            )
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                ExpressiveSettingsGridTile(
+                                    title = "Audio",
+                                    valueSummary = "",
+                                    icon = SettingsExpressiveIcons.HeadphonesOutline,
+                                    badgeStyle = ExpressiveBadgeStyle.SOFT_FLOWER,
+                                    motion = ExpressiveIconMotion.BREATHE_PULSE,
+                                    colors = secondaryTileColors,
+                                    onClick = { onOpenCategory(SettingsCategory.AUDIO) },
+                                    onLongClick = {
+                                        activeHelp = SettingsCategory.AUDIO.title to SettingsCategory.AUDIO.helpText
+                                    },
+                                    reducedMotion = reducedMotion,
+                                    phaseOffsetMs = 620,
+                                    showChevron = true,
+                                    minHeightDp = 120.dp,
+                                    cornerRadiusDp = 26.dp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_category_audio")
                                 )
-                                SettingsGroupDivider()
-                                SettingsGroupedQuickLinkRow(
-                                    title = stringResource(R.string.settings_connect_title),
-                                    summary = "VISHY • Creator Profile, Instagram & GitHub",
-                                    icon = VishIcons.Person,
-                                    testTag = "settings_creator_profile_row",
-                                    onClick = onOpenCreatorProfile
-                                )
-                                SettingsGroupDivider()
-                                SettingsGroupedQuickLinkRow(
-                                    title = stringResource(R.string.coffee_title),
-                                    summary = "Support ongoing VISH PLAYER development",
-                                    icon = VishIcons.Coffee,
-                                    testTag = "settings_coffee_row",
-                                    onClick = onOpenBuyMeACoffee
+
+                                ExpressiveSettingsGridTile(
+                                    title = "Gestures",
+                                    valueSummary = "",
+                                    icon = SettingsExpressiveIcons.TouchGestureOutline,
+                                    badgeStyle = ExpressiveBadgeStyle.SOFT_FLOWER,
+                                    motion = ExpressiveIconMotion.PENDULUM_TILT,
+                                    colors = secondaryTileColors,
+                                    onClick = { onOpenCategory(SettingsCategory.GESTURES) },
+                                    onLongClick = {
+                                        activeHelp = SettingsCategory.GESTURES.title to SettingsCategory.GESTURES.helpText
+                                    },
+                                    reducedMotion = reducedMotion,
+                                    phaseOffsetMs = 820,
+                                    showChevron = true,
+                                    minHeightDp = 120.dp,
+                                    cornerRadiusDp = 26.dp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_category_gestures")
                                 )
                             }
                         }
+                    }
+
+                    // SECTION 3: File Management — Wide Library Banner
+                    item(key = "section_file_management") {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_section_file_management")
+                        ) {
+                            ExpressiveSettingsSectionHeader(title = "File Management")
+
+                            ExpressiveSettingsWideTile(
+                                title = "Library",
+                                valueSummary = "${prefs.sortOption.label} · ${if (prefs.autoScanLibrary) "Auto scan" else "Manual scan"}",
+                                icon = SettingsExpressiveIcons.FolderOutline,
+                                badgeStyle = ExpressiveBadgeStyle.CLOVER,
+                                motion = ExpressiveIconMotion.FLOAT_BOB,
+                                colors = primaryTileColors,
+                                onClick = { onOpenCategory(SettingsCategory.LIBRARY) },
+                                onLongClick = {
+                                    activeHelp = SettingsCategory.LIBRARY.title to SettingsCategory.LIBRARY.helpText
+                                },
+                                reducedMotion = reducedMotion,
+                                phaseOffsetMs = 360,
+                                cornerRadiusDp = 28.dp,
+                                modifier = Modifier.testTag("settings_category_library")
+                            )
+                        }
+                    }
+
+                    // SECTION 4: Media & Decoding — Mirrored Asymmetric Bento
+                    // Left: Stacked Codecs (Starburst) + Subtitles (Squircle)
+                    // Right: Tall Portrait Music Player Hero (Scalloped Cookie)
+                    item(key = "section_media_decoding") {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_section_media_decoding")
+                        ) {
+                            ExpressiveSettingsSectionHeader(title = "Media & Decoding")
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Max)
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                ) {
+                                    ExpressiveSettingsGridTile(
+                                        title = "Codecs",
+                                        valueSummary = "",
+                                        icon = SettingsExpressiveIcons.CodecChipOutline,
+                                        badgeStyle = ExpressiveBadgeStyle.STARBURST,
+                                        motion = ExpressiveIconMotion.GENTLE_SPIN,
+                                        colors = secondaryTileColors,
+                                        onClick = { onOpenCategory(SettingsCategory.CODECS) },
+                                        onLongClick = {
+                                            activeHelp = SettingsCategory.CODECS.title to SettingsCategory.CODECS.helpText
+                                        },
+                                        reducedMotion = reducedMotion,
+                                        phaseOffsetMs = 510,
+                                        showChevron = true,
+                                        minHeightDp = 114.dp,
+                                        cornerRadiusDp = 26.dp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            .testTag("settings_category_codecs")
+                                    )
+
+                                    ExpressiveSettingsGridTile(
+                                        title = "Subtitles",
+                                        valueSummary = "",
+                                        icon = SettingsExpressiveIcons.SubtitlesOutline,
+                                        badgeStyle = ExpressiveBadgeStyle.SQUIRCLE,
+                                        motion = ExpressiveIconMotion.FLOAT_BOB,
+                                        colors = secondaryTileColors,
+                                        onClick = { onOpenCategory(SettingsCategory.SUBTITLES) },
+                                        onLongClick = {
+                                            activeHelp = SettingsCategory.SUBTITLES.title to SettingsCategory.SUBTITLES.helpText
+                                        },
+                                        reducedMotion = reducedMotion,
+                                        phaseOffsetMs = 740,
+                                        showChevron = true,
+                                        minHeightDp = 114.dp,
+                                        cornerRadiusDp = 26.dp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            .testTag("settings_category_subtitles")
+                                    )
+                                }
+
+                                ExpressiveSettingsTallHeroTile(
+                                    title = "Music Player",
+                                    valueSummary = if (prefs.popupPlayerConfig.showPopupPlayer) {
+                                        "Popup on · Dynamic art"
+                                    } else {
+                                        "Popup off · Classic"
+                                    },
+                                    icon = SettingsExpressiveIcons.MusicOutline,
+                                    badgeStyle = ExpressiveBadgeStyle.SCALLOPED_COOKIE,
+                                    motion = ExpressiveIconMotion.GENTLE_SPIN,
+                                    colors = heroTileColors,
+                                    onClick = { onOpenCategory(SettingsCategory.MUSIC_PLAYER) },
+                                    onLongClick = {
+                                        activeHelp = SettingsCategory.MUSIC_PLAYER.title to SettingsCategory.MUSIC_PLAYER.helpText
+                                    },
+                                    reducedMotion = reducedMotion,
+                                    phaseOffsetMs = 920,
+                                    badgeSizeDp = 60.dp,
+                                    iconSizeDp = 28.dp,
+                                    titleSizeSp = 21.5f,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .testTag("settings_category_music_player")
+                                )
+                            }
+                        }
+                    }
+
+                    // SECTION 5: About & Support — Wide Update Banner + 2-Col Connect & Coffee + Capsule About Pill
+                    item(key = "section_about_support") {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_section_about_support")
+                        ) {
+                            ExpressiveSettingsSectionHeader(title = "About & Support")
+
+                            ExpressiveSettingsWideTile(
+                                title = "Check for Update",
+                                valueSummary = "Version ${BuildConfig.VERSION_NAME}",
+                                icon = SettingsExpressiveIcons.UpdateOutline,
+                                badgeStyle = ExpressiveBadgeStyle.STARBURST,
+                                motion = ExpressiveIconMotion.GENTLE_SPIN,
+                                colors = primaryTileColors,
+                                onClick = onOpenUpdates,
+                                onLongClick = {
+                                    activeHelp = "Check for Update" to "Check GitHub Releases for newer VISH PLAYER versions."
+                                },
+                                reducedMotion = reducedMotion,
+                                phaseOffsetMs = 350,
+                                trailingBadgeText = if (updateUiState.status == UpdateCheckStatus.UPDATE_AVAILABLE) "New" else null,
+                                cornerRadiusDp = 28.dp,
+                                modifier = Modifier.testTag("settings_updates_row")
+                            )
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                ExpressiveSettingsGridTile(
+                                    title = "Connect",
+                                    valueSummary = "VISHY",
+                                    icon = SettingsExpressiveIcons.PersonOutline,
+                                    badgeStyle = ExpressiveBadgeStyle.CLOVER,
+                                    motion = ExpressiveIconMotion.FLOAT_BOB,
+                                    colors = warmTileColors,
+                                    onClick = onOpenCreatorProfile,
+                                    onLongClick = {
+                                        activeHelp = "Connect" to "Open creator profile links for Instagram and GitHub."
+                                    },
+                                    reducedMotion = reducedMotion,
+                                    phaseOffsetMs = 680,
+                                    showChevron = true,
+                                    minHeightDp = 116.dp,
+                                    cornerRadiusDp = 26.dp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_creator_profile_row")
+                                )
+
+                                ExpressiveSettingsGridTile(
+                                    title = "Buy Me a Coffee",
+                                    valueSummary = "Support",
+                                    icon = SettingsExpressiveIcons.CoffeeOutline,
+                                    badgeStyle = ExpressiveBadgeStyle.SOFT_FLOWER,
+                                    motion = ExpressiveIconMotion.BREATHE_PULSE,
+                                    colors = heroTileColors,
+                                    onClick = onOpenBuyMeACoffee,
+                                    onLongClick = {
+                                        activeHelp = "Buy Me a Coffee" to "Support VISH PLAYER development on Buy Me a Coffee."
+                                    },
+                                    reducedMotion = reducedMotion,
+                                    phaseOffsetMs = 540,
+                                    showChevron = true,
+                                    minHeightDp = 116.dp,
+                                    cornerRadiusDp = 26.dp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_coffee_row")
+                                )
+                            }
+
+                            ExpressiveSettingsCapsuleTile(
+                                title = "About",
+                                trailingText = "v${BuildConfig.VERSION_NAME}",
+                                icon = SettingsExpressiveIcons.InfoOutline,
+                                badgeStyle = ExpressiveBadgeStyle.PEBBLE,
+                                motion = ExpressiveIconMotion.BREATHE_PULSE,
+                                colors = secondaryTileColors,
+                                onClick = { onOpenCategory(SettingsCategory.ABOUT) },
+                                onLongClick = {
+                                    activeHelp = SettingsCategory.ABOUT.title to SettingsCategory.ABOUT.helpText
+                                },
+                                reducedMotion = reducedMotion,
+                                phaseOffsetMs = 410,
+                                modifier = Modifier.testTag("settings_category_about")
+                            )
+                        }
+                    }
+
+                    // Compact minimal credit footer
+                    item(key = "settings_credit_footer") {
+                        SettingsCreditSection(
+                            modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
+                        )
                     }
                 }
             }
         }
     }
 
-    longPressHelpCategory?.let { category ->
-        val isAmoledBlack = LocalIsAmoledBlack.current
+    activeHelp?.let { (title, message) ->
         AlertDialog(
-            onDismissRequest = { longPressHelpCategory = null },
+            onDismissRequest = { activeHelp = null },
             containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = if (isAmoledBlack) 0.dp else 6.dp,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    ExpressiveIconBadge(
-                        icon = categoryIcon(category),
-                        size = 42.dp,
-                        iconSize = 21.dp
-                    )
-                    Text(
-                        text = category.title,
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                }
-            },
+            title = { Text(title, style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
-                    text = category.helpText,
-                    style = MaterialTheme.typography.bodyMedium
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        val target = category
-                        longPressHelpCategory = null
-                        onOpenCategory(target)
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                ) {
-                    Text("Open")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { longPressHelpCategory = null }) {
+                TextButton(onClick = { activeHelp = null }) {
                     Text("Got it")
                 }
             }
@@ -470,60 +641,151 @@ fun SettingsScreen(
     }
 }
 
+/**
+ * Cohesive sculptural Material 3 Expressive tonal palette inspired by the reference mockup:
+ * soft vertical tonal depth + whisper edge highlight + high-contrast creamy pastel organic badges
+ * that adapt harmoniously to Light, Dark, AMOLED Black, and Material You Dynamic Color.
+ */
+@Composable
+private fun rememberExpressiveTileColors(toneVariant: Int): ExpressiveTileColors {
+    val cs = MaterialTheme.colorScheme
+    val isAmoled = LocalIsAmoledBlack.current
+    val isLight = !isAmoled && cs.background.luminance() > 0.5f
+
+    return remember(cs, isAmoled, isLight, toneVariant) {
+        val baseDark = lerp(cs.surfaceContainer, cs.primaryContainer, 0.30f)
+        val rawTop = when (toneVariant % 4) {
+            0 -> if (isLight) {
+                lerp(cs.surfaceContainerHigh, cs.primaryContainer, 0.28f)
+            } else {
+                lerp(baseDark, cs.primary, 0.06f)
+            }
+            1 -> if (isLight) {
+                lerp(cs.surfaceContainerHigh, cs.primaryContainer, 0.44f)
+            } else {
+                lerp(baseDark, cs.primaryContainer, 0.24f)
+            }
+            2 -> if (isLight) {
+                lerp(cs.surfaceContainerHigh, cs.secondaryContainer, 0.34f)
+            } else {
+                lerp(baseDark, cs.secondaryContainer, 0.16f)
+            }
+            else -> if (isLight) {
+                lerp(cs.surfaceContainerHigh, cs.tertiaryContainer, 0.34f)
+            } else {
+                lerp(baseDark, cs.tertiaryContainer, 0.18f)
+            }
+        }
+        val rawBottom = if (isLight) {
+            lerp(rawTop, cs.surfaceContainer, 0.32f)
+        } else {
+            lerp(rawTop, cs.background, 0.24f)
+        }
+
+        val containerTop = if (isAmoled) lerp(Color(0xFF111511), rawTop, 0.46f) else rawTop
+        val containerBottom = if (isAmoled) lerp(Color(0xFF0A0D0A), rawBottom, 0.44f) else rawBottom
+
+        // Creamy high-contrast pastel badge matching the luminous organic seals in the reference
+        val badge = when {
+            isLight && toneVariant % 4 == 1 -> lerp(cs.primaryContainer, cs.primary, 0.14f)
+            isLight && toneVariant % 4 == 2 -> cs.secondaryContainer
+            isLight && toneVariant % 4 == 3 -> cs.tertiaryContainer
+            isLight -> cs.primaryContainer
+            toneVariant % 4 == 3 -> lerp(cs.tertiary, Color(0xFFF4F7EE), 0.36f)
+            else -> lerp(cs.primary, Color(0xFFF2F7EB), 0.38f)
+        }
+
+        val iconTint = if (isLight) {
+            cs.onPrimaryContainer
+        } else {
+            Color(0xFF161D14)
+        }
+
+        val borderColor = when {
+            isAmoled -> cs.outlineVariant.copy(alpha = 0.50f)
+            isLight -> cs.outlineVariant.copy(alpha = 0.24f)
+            else -> Color.White.copy(alpha = 0.07f)
+        }
+
+        val titleColor = if (isLight) {
+            cs.onSurface
+        } else {
+            lerp(cs.onSurface, Color(0xFFF4F8EF), 0.35f)
+        }
+
+        val valueColor = if (isLight) {
+            cs.onSurfaceVariant
+        } else {
+            lerp(cs.onSurfaceVariant, cs.primary, 0.14f)
+        }
+
+        ExpressiveTileColors(
+            containerTop = containerTop,
+            containerBottom = containerBottom,
+            badge = badge,
+            iconTint = iconTint,
+            titleColor = titleColor,
+            valueColor = valueColor,
+            borderColor = borderColor
+        )
+    }
+}
+
 @Composable
 private fun SettingsSearchBar(
     query: String,
-    onQueryChange: (String) -> Unit,
-    onClear: () -> Unit
+    onQueryChange: (String) -> Unit
 ) {
-    val isAmoledBlack = LocalIsAmoledBlack.current
-    val containerColor = if (isAmoledBlack) {
-        MaterialTheme.colorScheme.surfaceContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
+    val isAmoled = LocalIsAmoledBlack.current
+    val cs = MaterialTheme.colorScheme
+    val isLight = !isAmoled && cs.background.luminance() > 0.5f
+    val pillContainer = when {
+        isAmoled -> Color(0xFF121512)
+        isLight -> lerp(cs.surfaceContainerHigh, cs.primaryContainer, 0.18f)
+        else -> lerp(cs.surfaceContainer, cs.primaryContainer, 0.22f)
     }
+
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
         placeholder = {
             Text(
-                text = stringResource(R.string.settings_search_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = "Search settings...",
+                fontFamily = PlusJakartaSansFontFamily,
+                fontSize = 15.5.sp,
+                color = cs.onSurfaceVariant.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         },
         leadingIcon = {
             Icon(
                 imageVector = Icons.Rounded.Search,
-                contentDescription = stringResource(R.string.action_search),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                contentDescription = null,
+                tint = cs.onSurfaceVariant.copy(alpha = 0.9f),
+                modifier = Modifier.size(22.dp)
             )
         },
         trailingIcon = {
             if (query.isNotEmpty()) {
                 IconButton(
-                    onClick = onClear,
+                    onClick = { onQueryChange("") },
                     modifier = Modifier.testTag("settings_search_clear")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.action_close),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        contentDescription = "Clear search"
                     )
                 }
             }
         },
         singleLine = true,
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(50),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = containerColor,
-            unfocusedContainerColor = containerColor,
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = if (isAmoledBlack) {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-            } else {
-                Color.Transparent
-            }
+            focusedContainerColor = pillContainer,
+            unfocusedContainerColor = pillContainer,
+            focusedBorderColor = cs.primary.copy(alpha = 0.7f),
+            unfocusedBorderColor = if (isAmoled) cs.outlineVariant.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.06f)
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -532,345 +794,154 @@ private fun SettingsSearchBar(
 }
 
 @Composable
-private fun SettingsChromeGroupCard(
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val isAmoledBlack = LocalIsAmoledBlack.current
-    Surface(
-        color = if (isAmoledBlack) {
-            MaterialTheme.colorScheme.surfaceContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        shape = RoundedCornerShape(24.dp),
-        border = if (isAmoledBlack) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-        } else null,
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            content = content
-        )
-    }
-}
-
-@Composable
-private fun SettingsGroupDivider() {
-    HorizontalDivider(
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-        thickness = 0.75.dp,
-        modifier = Modifier.padding(start = 74.dp, end = 16.dp)
-    )
-}
-
-@Composable
-internal fun ExpressiveBackCircleButton(
-    onClick: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier
-) {
+private fun SettingsSearchEmptyCard(query: String) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = CircleShape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-        onClick = onClick,
-        modifier = modifier
-            .size(44.dp)
-            .minimumInteractiveComponentSize()
-            .testTag(testTag)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = stringResource(R.string.action_back),
-                modifier = Modifier.size(22.dp)
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun SettingsGroupedCategoryRow(
-    category: SettingsCategory,
-    summary: String,
-    icon: ImageVector,
-    badgeTint: Color,
-    iconTint: Color,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        shape = RoundedCornerShape(24.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(
-                role = Role.Button,
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .testTag("settings_category_${category.name.lowercase()}")
+            .testTag("settings_search_empty")
     ) {
-        ExpressiveIconBadge(
-            icon = icon,
-            size = 44.dp,
-            iconSize = 21.dp,
-            containerColor = badgeTint,
-            iconTint = iconTint
-        )
         Column(
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.weight(1f)
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp)
         ) {
             Text(
-                text = category.title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                text = "No matching settings",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = summary,
+                text = "Nothing matched \"$query\".",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Icon(
-            imageVector = VishIcons.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
-        )
-    }
-}
-
-@Composable
-private fun SettingsGroupedQuickLinkRow(
-    title: String,
-    summary: String,
-    icon: ImageVector,
-    testTag: String,
-    badgeText: String? = null,
-    onClick: () -> Unit
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .testTag(testTag)
-    ) {
-        ExpressiveIconBadge(
-            icon = icon,
-            size = 44.dp,
-            iconSize = 21.dp,
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            iconTint = MaterialTheme.colorScheme.onPrimaryContainer
-        )
-        Column(
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!badgeText.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = badgeText,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-            Text(
-                text = summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Icon(
-            imageVector = VishIcons.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
-        )
     }
 }
 
 @Composable
 private fun SettingsSearchResultRow(
     entry: SettingsSearchEntry,
-    icon: ImageVector,
     onClick: () -> Unit
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    val isAmoled = LocalIsAmoledBlack.current
+    val shape = RoundedCornerShape(22.dp)
+    Surface(
+        color = if (isAmoled) Color(0xFF101317) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = shape,
+        border = if (isAmoled) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)) else null,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .clip(shape)
+            .clickable(onClick = onClick)
             .testTag("settings_search_result_${entry.id}")
     ) {
-        ExpressiveIconBadge(
-            icon = icon,
-            size = 42.dp,
-            iconSize = 20.dp,
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            iconTint = MaterialTheme.colorScheme.onSecondaryContainer
-        )
-        Column(
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.weight(1f)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 13.dp)
         ) {
-            Text(
-                text = entry.title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "${entry.sectionLabel} • ${entry.subtitle}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = entry.title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = entry.sectionLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1
+                )
+            }
+            Icon(
+                imageVector = VishIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
             )
         }
-        Icon(
-            imageVector = VishIcons.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
-        )
-    }
-}
-
-private fun searchTargetIcon(target: SettingsSearchTarget): ImageVector = when (target) {
-    is SettingsSearchTarget.Category -> categoryIcon(target.category)
-    SettingsSearchTarget.Updates -> VishIcons.Update
-    SettingsSearchTarget.CreatorProfile -> VishIcons.Person
-    SettingsSearchTarget.BuyMeACoffee -> VishIcons.Coffee
-}
-
-private fun categoryIcon(category: SettingsCategory): ImageVector = when (category) {
-    SettingsCategory.APPEARANCE -> VishIcons.Palette
-    SettingsCategory.PLAYER -> VishIcons.Movie
-    SettingsCategory.PLAYER_LAYOUT -> VishIcons.AspectRatio
-    SettingsCategory.CODECS -> VishIcons.Memory
-    SettingsCategory.AUDIO -> VishIcons.Headphones
-    SettingsCategory.SUBTITLES -> VishIcons.Subtitles
-    SettingsCategory.GESTURES -> VishIcons.TouchApp
-    SettingsCategory.LIBRARY -> VishIcons.Storage
-    SettingsCategory.MUSIC_PLAYER -> VishIcons.MusicNote
-    SettingsCategory.DOCK -> VishIcons.DockView
-    SettingsCategory.ABOUT -> VishIcons.Info
-}
-
-private fun buildCategorySummary(
-    category: SettingsCategory,
-    uiState: LibraryUiState,
-    prefs: PlayerPreferences,
-    caps: DecoderCapabilities
-): String = when (category) {
-    SettingsCategory.APPEARANCE -> {
-        val colorDesc = if (prefs.dynamicColor) "Dynamic" else prefs.accentPreset.label
-        "${prefs.globalAppearanceMode.label} • ${prefs.themeMode.label}, ${prefs.launcherIcon.label} • $colorDesc"
-    }
-    SettingsCategory.PLAYER -> {
-        val resumeDesc = if (prefs.rememberPosition) "Resume on" else "Resume off"
-        val pipDesc = if (prefs.pipEnabled) "PiP on" else "PiP off"
-        "$resumeDesc • $pipDesc • ${prefs.defaultOrientationMode.label}"
-    }
-    SettingsCategory.PLAYER_LAYOUT -> {
-        "${prefs.effectivePlayerControlsAppearance.style.label} controls • ${prefs.defaultAspectRatio.label} • ${prefs.playerShortcuts.size} shortcuts"
-    }
-    SettingsCategory.CODECS -> {
-        "${prefs.defaultVideoDecoder.code} video, ${prefs.defaultAudioDecoder.code} audio • ${prefs.networkBufferProfile.label}"
-    }
-    SettingsCategory.AUDIO -> {
-        val focus = if (prefs.handleAudioFocus) "Audio focus on" else "Audio focus off"
-        val bg = if (prefs.defaultBackgroundPlayMusic) "Music BG on" else "Music BG off"
-        "$focus • $bg"
-    }
-    SettingsCategory.SUBTITLES -> {
-        "Primary ${prefs.primarySubtitleStyle.fontSizeSp.toInt()}sp • Secondary ${prefs.secondarySubtitleStyle.fontSizeSp.toInt()}sp"
-    }
-    SettingsCategory.GESTURES -> {
-        val enabledCount = listOf(
-            prefs.gestureConfig.doubleTapSeekEnabled,
-            prefs.gestureConfig.longPressSpeedEnabled,
-            prefs.gestureConfig.brightnessVolumeEnabled,
-            prefs.gestureConfig.zoomGesturesEnabled,
-            prefs.gestureConfig.horizontalSeekEnabled
-        ).count { it }
-        "$enabledCount/5 gestures active • ${prefs.doubleTapSeekSec}s tap, ${prefs.longPressSpeed}x hold"
-    }
-    SettingsCategory.LIBRARY -> {
-        val scan = if (prefs.autoScanLibrary) "Auto-scan on" else "Manual scan"
-        "${prefs.sortOption.label} (${prefs.sortOrder.label}) • ${uiState.safFolders.size} SAF folders • $scan"
-    }
-    SettingsCategory.MUSIC_PLAYER -> {
-        val popup = if (prefs.popupPlayerConfig.showPopupPlayer) prefs.popupPlayerConfig.sizePreset.label else "Popup off"
-        "Mini player: $popup • Lyrics ${prefs.lyricsConfig.fontSizeSp.toInt()}sp"
-    }
-    SettingsCategory.DOCK -> {
-        val mainLabel = if (!prefs.dockConfig.isVisible) {
-            "Main: Hidden"
-        } else {
-            "Main: ${prefs.effectiveMainDockAppearance.style.label}"
-        }
-        "$mainLabel • Controls: ${prefs.effectiveMusicControlPillAppearance.style.label} • Mini: ${prefs.effectiveMiniPlayerPillAppearance.style.label}"
-    }
-    SettingsCategory.ABOUT -> {
-        "v${BuildConfig.VERSION_NAME} • ${caps.videoHwDecoderCount} HW decoders • Vikas Meena"
     }
 }
 
 @Composable
-internal fun SettingsCreditSection(modifier: Modifier = Modifier) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+internal fun ExpressiveBackCircleButton(
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val isAmoled = LocalIsAmoledBlack.current
+    Surface(
+        color = if (isAmoled) Color(0xFF101317) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = CircleShape,
+        border = if (isAmoled) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)) else null,
+        onClick = onClick,
+        modifier = Modifier
+            .size(44.dp)
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = stringResource(R.string.action_back),
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun SettingsCreditSection(
+    modifier: Modifier = Modifier
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
+            .padding(vertical = 4.dp)
             .testTag("settings_credit_section")
     ) {
         Text(
-            text = stringResource(R.string.settings_created_by_label),
+            text = "Created by",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
-            text = stringResource(R.string.settings_created_by_author),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
+            text = "Vikas Meena",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.testTag("settings_credit_author")
+        )
+        Text(
+            text = "· v${BuildConfig.VERSION_NAME}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

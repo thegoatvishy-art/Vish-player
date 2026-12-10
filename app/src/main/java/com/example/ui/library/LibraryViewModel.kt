@@ -36,6 +36,7 @@ import com.example.data.model.FileActionResult
 import com.example.data.model.FolderPropertiesInfo
 import com.example.data.model.GestureSettingsConfig
 import com.example.data.model.HistoryFilter
+import com.example.data.model.LiquidGlassConfig
 import com.example.data.model.LyricsConfig
 import com.example.data.model.MultiAudioPropertiesInfo
 import com.example.data.model.MultiVideoPropertiesInfo
@@ -53,6 +54,8 @@ import com.example.data.model.StreamUrlValidator
 import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.ThemeMode
+import com.example.data.model.ThumbnailGenerationStrategy
+import com.example.data.model.ThumbnailGeneratorMode
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoFolder
 import com.example.data.model.VideoItem
@@ -61,6 +64,7 @@ import com.example.data.repository.MediaLibraryRepository
 import com.example.player.DeviceDecoderInspector
 import com.example.util.FormatUtils
 import com.example.util.LauncherIconManager
+import com.example.util.VideoThumbnailEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -111,7 +115,8 @@ data class LibraryUiState(
     val savedStreams: List<SavedStreamEntity> = emptyList(),
     val historyFilter: HistoryFilter = HistoryFilter.ALL,
     val unifiedSearchQuery: String = "",
-    val unifiedSearchCategory: SearchCategory = SearchCategory.ALL
+    val unifiedSearchCategory: SearchCategory = SearchCategory.ALL,
+    val thumbnailCacheEpoch: Int = 0
 ) {
     val isFolderSelectionMode: Boolean get() = selectedFolderIds.isNotEmpty()
     val isVideoSelectionMode: Boolean get() = selectedVideoUris.isNotEmpty()
@@ -238,6 +243,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         if (saved != null) {
                             video.copy(
                                 lastPositionMs = saved.lastPositionMs,
+                                hasBeenPlayed = true,
                                 durationMs = if (video.durationMs > 0L) video.durationMs else saved.durationMs,
                                 width = if (video.width > 0) video.width else saved.width,
                                 height = if (video.height > 0) video.height else saved.height
@@ -1292,6 +1298,55 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun setMusicArtworkAnimation(enabled: Boolean) {
         viewModelScope.launch { prefsRepository.setMusicArtworkAnimation(enabled) }
+    }
+
+    fun updateLiquidGlassConfig(config: LiquidGlassConfig) {
+        viewModelScope.launch { prefsRepository.updateLiquidGlassConfig(config) }
+    }
+
+    fun resetLiquidGlassConfig() {
+        viewModelScope.launch { prefsRepository.resetLiquidGlassConfig() }
+    }
+
+    fun setShowNewVideoLabel(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setShowNewVideoLabel(enabled) }
+    }
+
+    fun setNewVideoLabelDays(days: Int) {
+        viewModelScope.launch { prefsRepository.setNewVideoLabelDays(days) }
+    }
+
+    fun setShowVideoThumbnails(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setShowVideoThumbnails(enabled) }
+    }
+
+    fun setThumbnailGeneratorMode(mode: ThumbnailGeneratorMode) {
+        val previous = _uiState.value.preferences.thumbnailGeneratorMode
+        viewModelScope.launch {
+            prefsRepository.setThumbnailGeneratorMode(mode)
+            if (previous != mode) {
+                val epoch = withContext(Dispatchers.IO) {
+                    VideoThumbnailEngine.clearThumbnailCache(appContext)
+                }
+                _uiState.update { it.copy(thumbnailCacheEpoch = epoch) }
+            }
+        }
+    }
+
+    fun setThumbnailGenerationStrategy(strategy: ThumbnailGenerationStrategy) {
+        viewModelScope.launch { prefsRepository.setThumbnailGenerationStrategy(strategy) }
+    }
+
+    fun setTapThumbnailToSelect(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setTapThumbnailToSelect(enabled) }
+    }
+
+    fun setShowNetworkThumbnails(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setShowNetworkThumbnails(enabled) }
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setHapticsEnabled(enabled) }
     }
 
     fun setDefaultOrientation(mode: ScreenOrientationMode) {

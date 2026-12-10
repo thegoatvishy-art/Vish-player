@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.PlaybackHistoryEntity
+import com.example.data.local.PlayerPreferences
 import com.example.data.model.HistoryFilter
 import com.example.data.model.PlaylistEntry
 import com.example.ui.components.MetadataChip
@@ -238,6 +239,8 @@ fun RecentlyPlayedContent(
                         items(videoHistory, key = { "video_${it.uri}" }) { entry ->
                             RecentHistoryCard(
                                 entry = entry,
+                                prefs = uiState.preferences,
+                                thumbnailCacheEpoch = uiState.thumbnailCacheEpoch,
                                 onClick = { onClickEntry(entry) },
                                 onDelete = { onDeleteEntry(entry.uri) }
                             )
@@ -266,6 +269,8 @@ fun RecentlyPlayedContent(
                         items(audioHistory, key = { "audio_${it.uri}" }) { entry ->
                             RecentHistoryCard(
                                 entry = entry,
+                                prefs = uiState.preferences,
+                                thumbnailCacheEpoch = uiState.thumbnailCacheEpoch,
                                 onClick = { onClickEntry(entry) },
                                 onDelete = { onDeleteEntry(entry.uri) }
                             )
@@ -296,6 +301,8 @@ fun RecentlyPlayedContent(
                     items(videoHistory, key = { "video_${it.uri}" }) { entry ->
                         RecentHistoryCard(
                             entry = entry,
+                            prefs = uiState.preferences,
+                            thumbnailCacheEpoch = uiState.thumbnailCacheEpoch,
                             onClick = { onClickEntry(entry) },
                             onDelete = { onDeleteEntry(entry.uri) }
                         )
@@ -325,6 +332,8 @@ fun RecentlyPlayedContent(
                     items(audioHistory, key = { "audio_${it.uri}" }) { entry ->
                         RecentHistoryCard(
                             entry = entry,
+                            prefs = uiState.preferences,
+                            thumbnailCacheEpoch = uiState.thumbnailCacheEpoch,
                             onClick = { onClickEntry(entry) },
                             onDelete = { onDeleteEntry(entry.uri) }
                         )
@@ -455,6 +464,8 @@ private fun HistoryUnifiedEmptyState(
 @Composable
 private fun RecentHistoryCard(
     entry: PlaybackHistoryEntity,
+    prefs: PlayerPreferences = PlayerPreferences(),
+    thumbnailCacheEpoch: Int = 0,
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -501,6 +512,11 @@ private fun RecentHistoryCard(
                         durationMs = entry.durationMs,
                         lastPositionMs = entry.lastPositionMs,
                         isOnline = entry.isOnline,
+                        showThumbnails = prefs.showVideoThumbnails,
+                        showNetworkThumbnails = prefs.showNetworkThumbnails,
+                        generatorMode = prefs.thumbnailGeneratorMode,
+                        strategy = prefs.thumbnailGenerationStrategy,
+                        cacheEpoch = thumbnailCacheEpoch,
                         modifier = Modifier.size(width = 108.dp, height = 64.dp)
                     )
                 }

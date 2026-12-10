@@ -637,6 +637,7 @@ private const val LIQUID_GLASS_REFRACTION_AGSL = """
     uniform shader backdrop;
     uniform float2 resolution;
     uniform float cornerRadius;
+    uniform float bezelWidthScale;
     uniform float refractionStrength;
     uniform float chromaticSpread;
     uniform float vibranceBoost;
@@ -644,6 +645,7 @@ private const val LIQUID_GLASS_REFRACTION_AGSL = """
     uniform float2 touchPos;
     uniform float touchIntensity;
     uniform float magnification;
+    uniform float glassGlowEnabled;
 
     float sdRoundedBox(float2 p, float2 b, float r) {
         float2 q = abs(p) - b + float2(r);
@@ -659,7 +661,8 @@ private const val LIQUID_GLASS_REFRACTION_AGSL = """
         float d = sdRoundedBox(p, halfSize, r);
         float distIn = max(-d, 0.0);
         float minDim = min(safeRes.x, safeRes.y);
-        float bezelWidth = clamp(minDim * 0.30, 12.0, 38.0);
+        float safeBezelScale = clamp(bezelWidthScale, 0.10, 0.50);
+        float bezelWidth = clamp(minDim * safeBezelScale, 8.0, 56.0);
         float edgeNorm = clamp(1.0 - (distIn / bezelWidth), 0.0, 1.0);
         // Smooth steep optical bezel curve strongest near outer rim
         float bevelCurve = edgeNorm * edgeNorm * (3.0 - 2.0 * edgeNorm);
@@ -692,7 +695,7 @@ private const val LIQUID_GLASS_REFRACTION_AGSL = """
             float2 radialDir = toTouch / max(distTouch, 1.0);
             // Localized convex magnification directly under finger
             refractedCoord -= radialDir * (smoothTouch * (1.0 - touchFalloff) * 9.5 * touchIntensity);
-            touchHighlight = smoothTouch * touchIntensity;
+            touchHighlight = smoothTouch * touchIntensity * glassGlowEnabled;
         }
 
         refractedCoord = clamp(refractedCoord, float2(0.5), safeRes - float2(0.5));
@@ -714,7 +717,7 @@ private const val LIQUID_GLASS_REFRACTION_AGSL = """
         // Directional Fresnel caustic catchlight aligned with top-left light source & bottom-right bounce
         float topLeftAlign = max(dot(-outwardNormal, normalize(float2(0.68, 0.73))), 0.0);
         float bottomRightAlign = max(dot(-outwardNormal, normalize(float2(-0.68, -0.73))), 0.0);
-        float causticWeight = (topLeftAlign * 0.88 + bottomRightAlign * 0.48) * bevelCurve;
+        float causticWeight = (topLeftAlign * 0.88 + bottomRightAlign * 0.48) * bevelCurve * glassGlowEnabled;
         half causticLift = half(causticWeight * (isLightSurface > 0.5 ? 0.095 : 0.135) + touchHighlight * (isLightSurface > 0.5 ? 0.07 : 0.10));
         rgb = clamp(rgb + half3(causticLift), half3(0.0), half3(1.0));
 
@@ -738,9 +741,11 @@ private const val LIQUID_GLASS_LENS_AGSL = """
     uniform float cornerRadius;
     uniform float lensLift;
     uniform float velocityX;
+    uniform float refractionScale;
     uniform float chromaticSpread;
     uniform float vibranceBoost;
     uniform float isLightSurface;
+    uniform float glassGlowEnabled;
 
     float sdRoundedBox(float2 p, float2 b, float r) {
         float2 q = abs(p) - b + float2(r);
@@ -770,11 +775,12 @@ private const val LIQUID_GLASS_LENS_AGSL = """
 
         // True convex dome magnification scales up smoothly as lens lifts during touch/drag
         float lift = clamp(lensLift, 0.0, 1.0);
-        float mag = 1.06 + lift * 0.16;
+        float safeRefract = clamp(refractionScale, 0.0, 1.5);
+        float mag = 1.0 + (0.06 + lift * 0.16) * clamp(safeRefract, 0.0, 1.25);
         float2 centered = p / mag;
 
         // Strong convex meniscus pull at the curved rim
-        float meniscusStrength = (0.34 + lift * 0.24) * rimWidth;
+        float meniscusStrength = (0.34 + lift * 0.24) * rimWidth * safeRefract;
         float2 sampleCoord = halfSize + centered - outwardNormal * (domeCurve * meniscusStrength);
         sampleCoord = clamp(sampleCoord, float2(0.5), safeRes - float2(0.5));
 
@@ -796,8 +802,8 @@ private const val LIQUID_GLASS_LENS_AGSL = """
         float2 lightDir = normalize(float2(0.62 - clamp(velocityX, -1.0, 1.0) * 0.35, 0.78));
         float topSpec = max(dot(-outwardNormal, lightDir), 0.0);
         float botSpec = max(dot(-outwardNormal, -lightDir), 0.0);
-        float caustic = (topSpec * 0.92 + botSpec * 0.55) * domeCurve;
-        float liftGlow = (1.0 - edgeNorm) * lift * (isLightSurface > 0.5 ? 0.07 : 0.09);
+        float caustic = (topSpec * 0.92 + botSpec * 0.55) * domeCurve * glassGlowEnabled;
+        float liftGlow = (1.0 - edgeNorm) * lift * (isLightSurface > 0.5 ? 0.07 : 0.09) * glassGlowEnabled;
         half totalLift = half(caustic * (isLightSurface > 0.5 ? 0.12 : 0.18) + liftGlow);
         rgb = clamp(rgb + half3(totalLift), half3(0.0), half3(1.0));
 
@@ -874,18 +880,23 @@ private fun buildBackdropRenderEffect(
     isLightSurface: Boolean,
     enableRefraction: Boolean,
     refractionScale: Float,
+    bezelWidthScale: Float,
+    chromaticAberrationEnabled: Boolean,
+    glassGlowEnabled: Boolean,
     touchPosPx: Offset?,
     touchIntensity: Float,
     magnification: Float
 ): RenderEffect? {
     return runCatching {
         if (enableRefraction && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && widthPx >= 8f && heightPx >= 8f) {
-            val scale = refractionScale.coerceIn(0.45f, 1.15f)
+            val scale = refractionScale.coerceIn(0.0f, 1.75f)
             val shader = cachedShader ?: RuntimeShader(LIQUID_GLASS_REFRACTION_AGSL)
             shader.setFloatUniform("resolution", widthPx, heightPx)
             shader.setFloatUniform("cornerRadius", cornerRadiusPx.coerceIn(1f, minOf(widthPx, heightPx) * 0.5f))
+            shader.setFloatUniform("bezelWidthScale", bezelWidthScale.coerceIn(0.12f, 0.48f))
             shader.setFloatUniform("refractionStrength", (if (isLightSurface) 0.28f else 0.36f) * scale)
-            shader.setFloatUniform("chromaticSpread", (if (isLightSurface) 1.6f else 2.7f) * scale)
+            val chromaBase = if (chromaticAberrationEnabled) (if (isLightSurface) 1.6f else 2.7f) else 0f
+            shader.setFloatUniform("chromaticSpread", chromaBase * scale.coerceAtLeast(0.55f))
             shader.setFloatUniform("vibranceBoost", if (isLightSurface) 1.18f else 1.28f)
             shader.setFloatUniform("isLightSurface", if (isLightSurface) 1f else 0f)
             val tx = touchPosPx?.x?.coerceIn(0f, widthPx) ?: (widthPx * 0.5f)
@@ -893,6 +904,7 @@ private fun buildBackdropRenderEffect(
             shader.setFloatUniform("touchPos", tx, ty)
             shader.setFloatUniform("touchIntensity", touchIntensity.coerceIn(0f, 1f))
             shader.setFloatUniform("magnification", magnification.coerceIn(1f, 1.26f))
+            shader.setFloatUniform("glassGlowEnabled", if (glassGlowEnabled) 1f else 0f)
             val refractionEffect = AndroidRenderEffect.createRuntimeShaderEffect(shader, "backdrop")
             if (cachedBlurEffect != null) {
                 AndroidRenderEffect.createChainEffect(refractionEffect, cachedBlurEffect).asComposeRenderEffect()
@@ -923,7 +935,10 @@ private fun buildLensBackdropRenderEffect(
     isLightSurface: Boolean,
     enableRefraction: Boolean,
     liftProgress: Float,
-    velocityRatio: Float
+    velocityRatio: Float,
+    refractionStrength: Float,
+    chromaticAberrationEnabled: Boolean,
+    glassGlowEnabled: Boolean
 ): RenderEffect? {
     return runCatching {
         if (enableRefraction && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && widthPx >= 6f && heightPx >= 6f) {
@@ -932,9 +947,12 @@ private fun buildLensBackdropRenderEffect(
             shader.setFloatUniform("cornerRadius", cornerRadiusPx.coerceIn(1f, minOf(widthPx, heightPx) * 0.5f))
             shader.setFloatUniform("lensLift", liftProgress.coerceIn(0f, 1f))
             shader.setFloatUniform("velocityX", velocityRatio.coerceIn(-1f, 1f))
-            shader.setFloatUniform("chromaticSpread", if (isLightSurface) 2.0f else 3.2f)
+            shader.setFloatUniform("refractionScale", refractionStrength.coerceIn(0f, 1.5f))
+            val chroma = if (chromaticAberrationEnabled) (if (isLightSurface) 2.0f else 3.2f) else 0f
+            shader.setFloatUniform("chromaticSpread", chroma)
             shader.setFloatUniform("vibranceBoost", if (isLightSurface) 1.18f else 1.28f)
             shader.setFloatUniform("isLightSurface", if (isLightSurface) 1f else 0f)
+            shader.setFloatUniform("glassGlowEnabled", if (glassGlowEnabled) 1f else 0f)
             val lensEffect = AndroidRenderEffect.createRuntimeShaderEffect(shader, "backdrop")
             if (cachedBlurEffect != null) {
                 AndroidRenderEffect.createChainEffect(lensEffect, cachedBlurEffect).asComposeRenderEffect()
@@ -1049,7 +1067,9 @@ internal fun LiquidGlassLiveBackdropSampler(
             val dy = sourceBounds.top - currentGlassBounds.top
             val touchIntensity = if (interaction.isPressed && interaction.enabled) 1f else 0f
             val touchPosPx = interaction.pressPosition
-            val refractionScale = (if (requestedBlurDp < 0.5f) 0.92f else ((requestedBlurDp / 12f).coerceIn(0.62f, 1.08f))) * s
+            val baseRefractionScale = (if (requestedBlurDp < 0.5f) 0.92f else ((requestedBlurDp / 12f).coerceIn(0.62f, 1.08f))) * s
+            val refractionScale = (baseRefractionScale * visuals.refractionStrength).coerceIn(0f, 1.75f)
+            val effectiveMag = if (visuals.depthEffectEnabled) interaction.magnification else 1f
             val composeRenderEffect = remember(
                 cachedBlurEffect,
                 cachedRefractionShader,
@@ -1058,11 +1078,14 @@ internal fun LiquidGlassLiveBackdropSampler(
                 (heightPx / 6f).toInt(),
                 (actualCornerPx / 3f).toInt(),
                 visuals.isLightGlassSurface,
-                (refractionScale * 8f).toInt(),
+                (refractionScale * 10f).toInt(),
+                (visuals.refractionEdgeWidth * 50f).toInt(),
+                visuals.chromaticAberrationEnabled,
+                visuals.glassGlowEnabled,
                 (touchIntensity * 8f).toInt(),
                 ((touchPosPx?.x ?: -1f) / 8f).toInt(),
                 ((touchPosPx?.y ?: -1f) / 8f).toInt(),
-                (interaction.magnification * 16f).toInt()
+                (effectiveMag * 16f).toInt()
             ) {
                 buildBackdropRenderEffect(
                     cachedBlurEffect = cachedBlurEffect,
@@ -1073,9 +1096,12 @@ internal fun LiquidGlassLiveBackdropSampler(
                     isLightSurface = visuals.isLightGlassSurface,
                     enableRefraction = mode == GlassBackdropMode.LIVE_BACKDROP_REFRACTION,
                     refractionScale = refractionScale,
+                    bezelWidthScale = visuals.refractionEdgeWidth,
+                    chromaticAberrationEnabled = visuals.chromaticAberrationEnabled,
+                    glassGlowEnabled = visuals.glassGlowEnabled,
                     touchPosPx = touchPosPx,
                     touchIntensity = touchIntensity,
-                    magnification = interaction.magnification
+                    magnification = effectiveMag
                 )
             }
 
@@ -1125,6 +1151,9 @@ internal fun LiquidGlassLensBackdropSampler(
     velocityRatio: Float,
     reducedMotion: Boolean,
     blurRadiusDp: Float = 3.5f,
+    refractionStrength: Float = 1.0f,
+    chromaticAberration: Boolean = true,
+    glassGlow: Boolean = true,
     modifier: Modifier = Modifier
 ): Boolean {
     val backdropState = LocalLiquidGlassBackdrop.current ?: return false
@@ -1213,7 +1242,10 @@ internal fun LiquidGlassLensBackdropSampler(
                 (actualCornerPx / 2f).toInt(),
                 isLightSurface,
                 (liftProgress * 16f).toInt(),
-                (velocityRatio * 10f).toInt()
+                (velocityRatio * 10f).toInt(),
+                (refractionStrength * 10f).toInt(),
+                chromaticAberration,
+                glassGlow
             ) {
                 buildLensBackdropRenderEffect(
                     cachedBlurEffect = cachedBlurEffect,
@@ -1224,7 +1256,10 @@ internal fun LiquidGlassLensBackdropSampler(
                     isLightSurface = isLightSurface,
                     enableRefraction = mode == GlassBackdropMode.LIVE_BACKDROP_REFRACTION,
                     liftProgress = liftProgress,
-                    velocityRatio = velocityRatio
+                    velocityRatio = velocityRatio,
+                    refractionStrength = refractionStrength,
+                    chromaticAberrationEnabled = chromaticAberration,
+                    glassGlowEnabled = glassGlow
                 )
             }
 
@@ -1272,7 +1307,7 @@ fun Modifier.liquidGlassAmbientShadow(
     shape: Shape,
     strength: Float = 1f
 ): Modifier = composed {
-    if (!visuals.isGlass || visuals.glassAmbientShadowColor.alpha <= 0.002f || strength <= 0.01f) {
+    if (!visuals.isGlass || !visuals.depthEffectEnabled || visuals.glassAmbientShadowColor.alpha <= 0.002f || strength <= 0.01f) {
         return@composed this
     }
     val shadowBase = visuals.glassAmbientShadowColor
@@ -1488,8 +1523,8 @@ internal fun LiquidGlassOpticalFinishOverlay(
                     )
                 )
 
-                // 4. Interactive press/lift/select brushes (only constructed when active)
-                val pressGlowBrush = if (pressBoost > 0f || liftBoost > 0.05f) {
+                // 4. Interactive press/lift/select brushes (touch glow controlled by glassGlowEnabled)
+                val pressGlowBrush = if (visuals.glassGlowEnabled && (pressBoost > 0f || liftBoost > 0.05f)) {
                     val activeGlow = maxOf(pressBoost, liftBoost * 0.85f)
                     val bloomAlpha = (if (visuals.isLightGlassSurface) 0.28f else 0.22f) * activeGlow
                     val focalCenter = pressPosition?.let { pos ->
@@ -1520,30 +1555,34 @@ internal fun LiquidGlassOpticalFinishOverlay(
                     null
                 }
 
-                // 5. Cached inset outline Path + razor-fine specular bevel brush + Stroke
+                // 5. Cached inset outline Path + razor-fine specular bevel brush + Stroke (gated by glassGlowEnabled)
                 val innerHighlightBoost = (1f + pressBoost * 0.34f + selectBoost * 0.22f + liftBoost * 0.24f) * disabledScale * s
                 val innerBezelWidth = if (visuals.isLightGlassSurface) 0.95.dp.toPx() else 0.90.dp.toPx()
                 val inset = if (visuals.isLightGlassSurface) 0.85.dp.toPx() else 0.55.dp.toPx()
                 val insetSize = Size((w - inset * 2f).coerceAtLeast(1f), (h - inset * 2f).coerceAtLeast(1f))
                 val innerPath = shape.createOutline(insetSize, layoutDirection, this).toComposePath()
-                val innerBezelBrush = Brush.linearGradient(
-                    colorStops = arrayOf(
-                        0.0f to visuals.glassInnerBezelTopLeftColor.copy(
-                            alpha = (visuals.glassInnerBezelTopLeftColor.alpha * innerHighlightBoost).coerceIn(0f, 0.96f)
+                val innerBezelBrush = if (visuals.glassGlowEnabled) {
+                    Brush.linearGradient(
+                        colorStops = arrayOf(
+                            0.0f to visuals.glassInnerBezelTopLeftColor.copy(
+                                alpha = (visuals.glassInnerBezelTopLeftColor.alpha * innerHighlightBoost).coerceIn(0f, 0.96f)
+                            ),
+                            0.28f to visuals.glassRimMidColor.copy(
+                                alpha = (visuals.glassRimMidColor.alpha * 0.32f * innerHighlightBoost).coerceIn(0f, 0.24f)
+                            ),
+                            0.72f to visuals.glassRimMidColor.copy(
+                                alpha = (visuals.glassRimMidColor.alpha * 0.28f * innerHighlightBoost).coerceIn(0f, 0.22f)
+                            ),
+                            1.0f to visuals.glassInnerBezelBottomRightColor.copy(
+                                alpha = (visuals.glassInnerBezelBottomRightColor.alpha * innerHighlightBoost).coerceIn(0f, 0.84f)
+                            )
                         ),
-                        0.28f to visuals.glassRimMidColor.copy(
-                            alpha = (visuals.glassRimMidColor.alpha * 0.32f * innerHighlightBoost).coerceIn(0f, 0.24f)
-                        ),
-                        0.72f to visuals.glassRimMidColor.copy(
-                            alpha = (visuals.glassRimMidColor.alpha * 0.28f * innerHighlightBoost).coerceIn(0f, 0.22f)
-                        ),
-                        1.0f to visuals.glassInnerBezelBottomRightColor.copy(
-                            alpha = (visuals.glassInnerBezelBottomRightColor.alpha * innerHighlightBoost).coerceIn(0f, 0.84f)
-                        )
-                    ),
-                    start = Offset.Zero,
-                    end = Offset(insetSize.width, insetSize.height)
-                )
+                        start = Offset.Zero,
+                        end = Offset(insetSize.width, insetSize.height)
+                    )
+                } else {
+                    null
+                }
                 val innerBezelStroke = Stroke(width = innerBezelWidth)
                 val focusColor = if (focusBoost > 0f) {
                     visuals.glassInnerBezelTopLeftColor.copy(alpha = 0.88f * s)
@@ -1566,11 +1605,13 @@ internal fun LiquidGlassOpticalFinishOverlay(
                         drawRect(brush = selectBrush)
                     }
                     translate(left = inset, top = inset) {
-                        drawPath(
-                            path = innerPath,
-                            brush = innerBezelBrush,
-                            style = innerBezelStroke
-                        )
+                        if (innerBezelBrush != null) {
+                            drawPath(
+                                path = innerPath,
+                                brush = innerBezelBrush,
+                                style = innerBezelStroke
+                            )
+                        }
                         if (focusStroke != null) {
                             drawPath(
                                 path = innerPath,

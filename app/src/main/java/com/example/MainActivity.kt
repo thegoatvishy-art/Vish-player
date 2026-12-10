@@ -24,8 +24,12 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -53,6 +57,7 @@ import com.example.data.model.CreatorProfileRoute
 import com.example.data.model.FolderDetailRoute
 import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.LibraryRoute
+import com.example.data.model.LiquidGlassConfig
 import com.example.data.model.PlayerRoute
 import com.example.data.model.PlaylistEntry
 import com.example.data.model.RecentlyPlayedRoute
@@ -88,7 +93,9 @@ private data class RootThemeConfig(
     val dynamicColor: Boolean = false,
     val accentPreset: AccentPalettePreset = AccentPalettePreset.VIOLET_PULSE,
     val globalAppearanceMode: GlobalAppearanceMode = GlobalAppearanceMode.MATERIAL_3,
-    val reducedMotion: Boolean = false
+    val liquidGlassConfig: LiquidGlassConfig = LiquidGlassConfig(),
+    val reducedMotion: Boolean = false,
+    val hapticsEnabled: Boolean = true
 )
 
 class MainActivity : ComponentActivity() {
@@ -182,7 +189,9 @@ class MainActivity : ComponentActivity() {
                             dynamicColor = prefs.dynamicColor,
                             accentPreset = prefs.accentPreset,
                             globalAppearanceMode = prefs.globalAppearanceMode,
-                            reducedMotion = prefs.reducedMotion
+                            liquidGlassConfig = prefs.liquidGlassConfig,
+                            reducedMotion = prefs.reducedMotion,
+                            hapticsEnabled = prefs.hapticsEnabled
                         )
                     }
                     .distinctUntilChanged()
@@ -194,7 +203,9 @@ class MainActivity : ComponentActivity() {
                     dynamicColor = initialPrefs.dynamicColor,
                     accentPreset = initialPrefs.accentPreset,
                     globalAppearanceMode = initialPrefs.globalAppearanceMode,
-                    reducedMotion = initialPrefs.reducedMotion
+                    liquidGlassConfig = initialPrefs.liquidGlassConfig,
+                    reducedMotion = initialPrefs.reducedMotion,
+                    hapticsEnabled = initialPrefs.hapticsEnabled
                 )
             )
             BindHighRefreshRateDisplayPolicy(reducedMotion = rootTheme.reducedMotion)
@@ -216,7 +227,10 @@ class MainActivity : ComponentActivity() {
                 dynamicColor = rootTheme.dynamicColor,
                 accentPreset = rootTheme.accentPreset,
                 amoledBlack = isAmoledBlack,
-                globalAppearanceMode = rootTheme.globalAppearanceMode
+                globalAppearanceMode = rootTheme.globalAppearanceMode,
+                liquidGlassConfig = rootTheme.liquidGlassConfig,
+                reducedMotion = rootTheme.reducedMotion,
+                hapticsEnabled = rootTheme.hapticsEnabled
             ) {
                 VishPlayerNavRoot(
                     libraryViewModel = libraryViewModel,
@@ -553,7 +567,28 @@ private fun VishPlayerNavRoot(
             )
         }
 
-        composable<SettingsRoute> {
+        composable<SettingsRoute>(
+            exitTransition = {
+                if (reducedMotion) {
+                    fadeOut(snap())
+                } else {
+                    scaleOut(
+                        targetScale = 0.94f,
+                        animationSpec = tween(240, easing = VishMotion.EmphasizedDecelerateEasing)
+                    ) + fadeOut(tween(180))
+                }
+            },
+            popEnterTransition = {
+                if (reducedMotion) {
+                    fadeIn(snap())
+                } else {
+                    scaleIn(
+                        initialScale = 0.94f,
+                        animationSpec = tween(260, easing = VishMotion.EmphasizedDecelerateEasing)
+                    ) + fadeIn(tween(210, easing = VishMotion.StandardEasing))
+                }
+            }
+        ) {
             SettingsScreen(
                 viewModel = libraryViewModel,
                 onBack = { navController.popBackStack() },
@@ -567,7 +602,34 @@ private fun VishPlayerNavRoot(
             )
         }
 
-        composable<SettingsDetailRoute> { backStackEntry ->
+        composable<SettingsDetailRoute>(
+            enterTransition = {
+                if (reducedMotion) {
+                    fadeIn(snap())
+                } else {
+                    scaleIn(
+                        initialScale = 0.90f,
+                        animationSpec = tween(280, easing = VishMotion.EmphasizedDecelerateEasing)
+                    ) + slideInVertically(
+                        initialOffsetY = { fullH -> (fullH * 0.04f).toInt() },
+                        animationSpec = tween(280, easing = VishMotion.EmphasizedDecelerateEasing)
+                    ) + fadeIn(tween(220, easing = VishMotion.StandardEasing))
+                }
+            },
+            popExitTransition = {
+                if (reducedMotion) {
+                    fadeOut(snap())
+                } else {
+                    scaleOut(
+                        targetScale = 0.91f,
+                        animationSpec = tween(220, easing = VishMotion.StandardEasing)
+                    ) + slideOutVertically(
+                        targetOffsetY = { fullH -> (fullH * 0.03f).toInt() },
+                        animationSpec = tween(220, easing = VishMotion.StandardEasing)
+                    ) + fadeOut(tween(180))
+                }
+            }
+        ) { backStackEntry ->
             val route = backStackEntry.toRoute<SettingsDetailRoute>()
             val category = SettingsCategory.entries.find { it.name == route.categoryId }
                 ?: SettingsCategory.APPEARANCE
@@ -581,7 +643,20 @@ private fun VishPlayerNavRoot(
             )
         }
 
-        composable<UpdatesRoute> {
+        composable<UpdatesRoute>(
+            enterTransition = {
+                if (reducedMotion) fadeIn(snap()) else {
+                    scaleIn(initialScale = 0.92f, animationSpec = tween(260, easing = VishMotion.EmphasizedDecelerateEasing)) +
+                        fadeIn(tween(200))
+                }
+            },
+            popExitTransition = {
+                if (reducedMotion) fadeOut(snap()) else {
+                    scaleOut(targetScale = 0.92f, animationSpec = tween(200, easing = VishMotion.StandardEasing)) +
+                        fadeOut(tween(160))
+                }
+            }
+        ) {
             UpdatesScreen(
                 viewModel = libraryViewModel,
                 onBack = { navController.popBackStack() },
@@ -591,13 +666,39 @@ private fun VishPlayerNavRoot(
             )
         }
 
-        composable<CreatorProfileRoute> {
+        composable<CreatorProfileRoute>(
+            enterTransition = {
+                if (reducedMotion) fadeIn(snap()) else {
+                    scaleIn(initialScale = 0.92f, animationSpec = tween(260, easing = VishMotion.EmphasizedDecelerateEasing)) +
+                        fadeIn(tween(200))
+                }
+            },
+            popExitTransition = {
+                if (reducedMotion) fadeOut(snap()) else {
+                    scaleOut(targetScale = 0.92f, animationSpec = tween(200, easing = VishMotion.StandardEasing)) +
+                        fadeOut(tween(160))
+                }
+            }
+        ) {
             CreatorProfileScreen(
                 onBack = { navController.popBackStack() }
             )
         }
 
-        composable<BuyMeACoffeeRoute> {
+        composable<BuyMeACoffeeRoute>(
+            enterTransition = {
+                if (reducedMotion) fadeIn(snap()) else {
+                    scaleIn(initialScale = 0.92f, animationSpec = tween(260, easing = VishMotion.EmphasizedDecelerateEasing)) +
+                        fadeIn(tween(200))
+                }
+            },
+            popExitTransition = {
+                if (reducedMotion) fadeOut(snap()) else {
+                    scaleOut(targetScale = 0.92f, animationSpec = tween(200, easing = VishMotion.StandardEasing)) +
+                        fadeOut(tween(160))
+                }
+            }
+        ) {
             BuyMeACoffeeScreen(
                 onBack = { navController.popBackStack() }
             )

@@ -354,9 +354,20 @@ fun UnifiedSearchTab(
                         ExpressiveSectionHeader(stringResource(R.string.search_section_videos))
                     }
                     items(browseVideos, key = { "browse_video:${it.uri}" }) { video ->
+                        val prefs = uiState.preferences
                         VideoRowCard(
                             video = video,
                             showFolderChip = true,
+                            showNewLabel = com.example.data.model.NewVideoLabelPolicy.shouldShowNewLabel(
+                                video = video,
+                                showNewVideoLabel = prefs.showNewVideoLabel,
+                                newVideoLabelDays = prefs.newVideoLabelDays
+                            ),
+                            showThumbnails = prefs.showVideoThumbnails,
+                            showNetworkThumbnails = prefs.showNetworkThumbnails,
+                            thumbnailGeneratorMode = prefs.thumbnailGeneratorMode,
+                            thumbnailGenerationStrategy = prefs.thumbnailGenerationStrategy,
+                            thumbnailCacheEpoch = uiState.thumbnailCacheEpoch,
                             onClick = { onOpenVideo(video, browseVideos) },
                             onLongClick = { onLongClickVideo(video) }
                         )
@@ -437,9 +448,20 @@ fun UnifiedSearchTab(
                     ExpressiveSectionHeader(stringResource(R.string.search_section_videos))
                 }
                 items(matchingVideos, key = { "video:${it.uri}" }) { video ->
+                    val prefs = uiState.preferences
                     VideoRowCard(
                         video = video,
                         showFolderChip = true,
+                        showNewLabel = com.example.data.model.NewVideoLabelPolicy.shouldShowNewLabel(
+                            video = video,
+                            showNewVideoLabel = prefs.showNewVideoLabel,
+                            newVideoLabelDays = prefs.newVideoLabelDays
+                        ),
+                        showThumbnails = prefs.showVideoThumbnails,
+                        showNetworkThumbnails = prefs.showNetworkThumbnails,
+                        thumbnailGeneratorMode = prefs.thumbnailGeneratorMode,
+                        thumbnailGenerationStrategy = prefs.thumbnailGenerationStrategy,
+                        thumbnailCacheEpoch = uiState.thumbnailCacheEpoch,
                         onClick = { onOpenVideo(video, matchingVideos) },
                         onLongClick = { onLongClickVideo(video) }
                     )

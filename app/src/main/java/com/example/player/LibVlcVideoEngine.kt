@@ -16,6 +16,8 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.system.Os
+import android.system.OsConstants
 import android.view.TextureView
 import androidx.annotation.VisibleForTesting
 import com.example.data.model.AudioDecoderMode
@@ -37,8 +39,10 @@ import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class VideoPlaybackLifecycleState {
     IDLE,
@@ -133,6 +137,42 @@ interface VideoPlaybackController {
     fun release()
 }
 
+object PlaybackSpeedPolicy {
+    const val MIN_SPEED: Float = 0.25f
+    const val MAX_SPEED: Float = 4.0f
+    const val NORMAL_SPEED: Float = 1.0f
+    const val SPEED_EPSILON: Float = 0.005f
+
+    /**
+     * Normalizes user/gesture/slider playback speeds to clean 0.01x steps within [0.25x, 4.0x],
+     * snapping values within [SPEED_EPSILON] of 1.0x to exact 1.0f so LibVLC's `scaletempo`
+     * filter cleanly enters bit-exact bypass mode when returning to normal speed.
+     */
+    fun normalizeSpeed(speed: Float): Float {
+        if (!speed.isFinite()) return NORMAL_SPEED
+        val clamped = speed.coerceIn(MIN_SPEED, MAX_SPEED)
+        val rounded = (clamped * 100f).roundToInt() / 100f
+        return if (abs(rounded - NORMAL_SPEED) < SPEED_EPSILON) NORMAL_SPEED else rounded
+    }
+
+    fun isSameSpeed(a: Float, b: Float): Boolean {
+        if (!a.isFinite() || !b.isFinite()) return false
+        return abs(normalizeSpeed(a) - normalizeSpeed(b)) < SPEED_EPSILON
+    }
+
+    fun snapSliderSpeed(raw: Float): Float {
+        if (!raw.isFinite()) return NORMAL_SPEED
+        val snapped = ((raw * 20f).roundToInt() / 20f).coerceIn(MIN_SPEED, 3.0f)
+        return normalizeSpeed(snapped)
+    }
+
+    fun shouldApplyNativeRate(currentNativeRate: Float, targetRate: Float): Boolean {
+        val normalizedTarget = normalizeSpeed(targetRate)
+        if (!currentNativeRate.isFinite()) return true
+        return abs(currentNativeRate - normalizedTarget) >= SPEED_EPSILON
+    }
+}
+
 object LibVlcOptionsBuilder {
 
     fun buildLibVlcOptions(
@@ -168,12 +208,26 @@ object LibVlcOptionsBuilder {
                 GlassRenderTier.HIGH_END -> 6000
             }
         }
+        // LibVLC 3.7.8 (libvlc.so) bundles only two "audio resampler" modules: `ugly` (nearest-neighbor,
+        // score 2) and `soxr` (SoX Resampler, score 0). Explicitly selecting `soxr` avoids nearest-neighbor
+        // aliasing/metallic crackling during 44.1->48kHz conversion and dynamic A/V drift resampling at
+        // elevated playback speeds. Quality 1 (Low) keeps CPU headroom on 1GB RAM; 2 (Medium) is default.
+        val soxrQuality = when (tier) {
+            GlassRenderTier.LOW_RAM_1GB -> 1
+            GlassRenderTier.LOW_RAM_2GB,
+            GlassRenderTier.MID_RANGE,
+            GlassRenderTier.HIGH_END -> 2
+        }
 
         return arrayListOf(
             "--no-video-title-show",
             "--no-stats",
             "--no-sub-autodetect-file",
             "--aout=android_audiotrack",
+            "--audio-time-stretch",
+            "--audio-resampler=soxr",
+            "--soxr-resampler-quality=$soxrQuality",
+            "--no-spdif",
             "--android-display-chroma=RV32",
             "--quiet",
             "--verbose=-1",
@@ -464,6 +518,27 @@ object LibVlcRuntimeHost {
     @Volatile
     private var nativeProbeDone: Boolean = false
 
+    /**
+     * `libvlcjni.so`'s `JNI_OnLoad` invokes `std_logger_Open("VLC-std")`, which hijacks
+     * process-wide `STDOUT_FILENO`/`STDERR_FILENO` via `dup2` into a pipe logged at
+     * `ANDROID_LOG_ERROR` (`E/VLC-std`). On emulators and some GPU drivers, Skia/GLES writes
+     * routine shader compiler diagnostics (`s_glBindAttribLocation`) to `stderr`, causing
+     * spurious `E/VLC-std` errors during Compose UI rendering. Restoring fd 1/2 to `/dev/null`
+     * returns the process to Android Zygote's default state without affecting LibVLC playback.
+     */
+    private fun restoreProcessStdioToDevNull() {
+        if ("robolectric".equals(Build.FINGERPRINT, ignoreCase = true)) return
+        runCatching {
+            val devNullFd = Os.open("/dev/null", OsConstants.O_WRONLY, 0)
+            try {
+                Os.dup2(devNullFd, OsConstants.STDOUT_FILENO)
+                Os.dup2(devNullFd, OsConstants.STDERR_FILENO)
+            } finally {
+                runCatching { Os.close(devNullFd) }
+            }
+        }
+    }
+
     private fun ensureNativeLibrariesAvailable(): Boolean {
         if (nativeUnavailable) return false
         if (nativeProbeDone) return true
@@ -478,6 +553,7 @@ object LibVlcRuntimeHost {
             runCatching { System.loadLibrary("c++_shared") }
             System.loadLibrary("vlc")
             System.loadLibrary("vlcjni")
+            restoreProcessStdioToDevNull()
             nativeProbeDone = true
             true
         } catch (_: UnsatisfiedLinkError) {
@@ -511,6 +587,7 @@ object LibVlcRuntimeHost {
                 val created = LibVLC(appCtx, opts).apply {
                     setUserAgent("VishPlayer/1.3", "VishPlayer/1.3 (Android; LibVLC)")
                 }
+                restoreProcessStdioToDevNull()
                 if (sharedVlc == null || sharedVlc?.isReleased == true) {
                     sharedVlc = created
                     sharedTier = tier
@@ -640,6 +717,14 @@ class RealLibVlcVideoController(
 
     @Volatile
     private var pendingSeekDispatchElapsedMs: Long = 0L
+
+    // Latest-wins playback-rate coalescing so rapid slider/gesture changes never flood
+    // LibVLC's scaletempo/AudioTrack pipeline with redundant rate resets.
+    private val pendingCoalescedRateBits = AtomicInteger(Float.NaN.toRawBits())
+    private val rateDrainScheduled = AtomicBoolean(false)
+
+    @Volatile
+    private var lastAppliedNativeRate: Float = Float.NaN
 
     private var lastVideoWidth: Int = 0
     private var lastVideoHeight: Int = 0
@@ -854,7 +939,9 @@ class RealLibVlcVideoController(
             isSeekable = false
             isPlaying = false
             playWhenReady = request.playWhenReady
-            playbackRate = request.playbackSpeed.coerceIn(0.25f, 4.0f)
+            playbackRate = PlaybackSpeedPolicy.normalizeSpeed(request.playbackSpeed)
+            lastAppliedNativeRate = Float.NaN
+            pendingCoalescedRateBits.set(Float.NaN.toRawBits())
             lifecycleState = VideoPlaybackLifecycleState.OPENING
             pendingInitialSeekMs = request.startPositionMs.coerceAtLeast(0L)
             suppressAutoPlayOnceReady = !request.playWhenReady
@@ -928,7 +1015,9 @@ class RealLibVlcVideoController(
             mp.media = media
             // Default primary embedded SPU stays disabled until track rules / user enable it
             mp.spuTrack = -1
-            mp.rate = playbackRate
+            val initialRate = PlaybackSpeedPolicy.normalizeSpeed(playbackRate)
+            mp.rate = initialRate
+            lastAppliedNativeRate = initialRate
             mp.setAudioDelay(request.audioSyncOffsetMs * 1000L)
             mp.aspectRatio = null
             mp.scale = 0f
@@ -1133,13 +1222,66 @@ class RealLibVlcVideoController(
 
     override fun setPlaybackRate(speed: Float) {
         if (isReleased) return
-        val clamped = speed.coerceIn(0.25f, 4.0f)
-        playbackRate = clamped
-        submitVlcTask {
-            val mp = mediaPlayer ?: return@submitVlcTask
-            if (!mp.isReleased) {
-                runCatching { mp.rate = clamped }
+        val normalized = PlaybackSpeedPolicy.normalizeSpeed(speed)
+        playbackRate = normalized
+
+        // Skip redundant native rate writes when the active rate already matches and no newer
+        // rate transition is queued — avoids unnecessary scaletempo/AudioTrack buffer flushes.
+        val hasPendingRate = !Float.fromBits(pendingCoalescedRateBits.get()).isNaN()
+        if (!hasPendingRate &&
+            !lastAppliedNativeRate.isNaN() &&
+            PlaybackSpeedPolicy.isSameSpeed(lastAppliedNativeRate, normalized)
+        ) {
+            return
+        }
+
+        // Latest-wins coalescing for continuous slider drags and long-press speed gestures.
+        pendingCoalescedRateBits.set(normalized.toRawBits())
+        if (rateDrainScheduled.compareAndSet(false, true)) {
+            submitVlcTask {
+                drainCoalescedPlaybackRateOnWorker()
             }
+        }
+    }
+
+    private fun drainCoalescedPlaybackRateOnWorker() {
+        try {
+            while (!isReleased) {
+                val target = Float.fromBits(pendingCoalescedRateBits.getAndSet(Float.NaN.toRawBits()))
+                if (target.isNaN()) break
+                val mp = mediaPlayer ?: break
+                if (mp.isReleased) break
+                val currentNative = runCatching { mp.rate }.getOrDefault(Float.NaN)
+                if (PlaybackSpeedPolicy.shouldApplyNativeRate(currentNative, target)) {
+                    runCatching { mp.rate = target }
+                }
+                lastAppliedNativeRate = target
+            }
+        } finally {
+            rateDrainScheduled.set(false)
+            // Race guard: if a new rate arrived right before clearing rateDrainScheduled, drain once more.
+            if (!isReleased && !Float.fromBits(pendingCoalescedRateBits.get()).isNaN()) {
+                if (rateDrainScheduled.compareAndSet(false, true)) {
+                    submitVlcTask {
+                        drainCoalescedPlaybackRateOnWorker()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun reconcilePlaybackRateOnWorker() {
+        submitVlcTask {
+            if (isReleased) return@submitVlcTask
+            if (!Float.fromBits(pendingCoalescedRateBits.get()).isNaN()) return@submitVlcTask
+            val mp = mediaPlayer ?: return@submitVlcTask
+            if (mp.isReleased) return@submitVlcTask
+            val desired = PlaybackSpeedPolicy.normalizeSpeed(playbackRate)
+            val currentNative = runCatching { mp.rate }.getOrDefault(Float.NaN)
+            if (PlaybackSpeedPolicy.shouldApplyNativeRate(currentNative, desired)) {
+                runCatching { mp.rate = desired }
+            }
+            lastAppliedNativeRate = desired
         }
     }
 
@@ -1149,6 +1291,7 @@ class RealLibVlcVideoController(
         if (mp.isReleased) return false
         val ok = runCatching { mp.setAudioTrack(trackId) }.getOrDefault(false)
         if (ok) {
+            reconcilePlaybackRateOnWorker()
             mainHandler.postDelayed({ if (!isReleased) publishTracksSnapshot() }, 120L)
         }
         return ok
@@ -1526,9 +1669,7 @@ class RealLibVlcVideoController(
                 } else if (initSeek > 0L) {
                     pendingInitialSeekMs = 0L
                 }
-                if (playbackRate != 1.0f && abs(mp.rate - playbackRate) > 0.01f) {
-                    setPlaybackRate(playbackRate)
-                }
+                reconcilePlaybackRateOnWorker()
                 listener?.onBufferingChanged(isBuffering = false, bufferingPercent = 100f)
                 publishTracksSnapshot()
                 emitStateChanged()

@@ -16,10 +16,12 @@ data class VideoItem(
     val width: Int = 0,
     val height: Int = 0,
     val dateModifiedSec: Long = 0L,
+    val dateAddedSec: Long = 0L,
     val mimeType: String = "video/*",
     val extension: String = "",
     val isOnline: Boolean = false,
-    val lastPositionMs: Long = 0L
+    val lastPositionMs: Long = 0L,
+    val hasBeenPlayed: Boolean = false
 )
 
 data class PlaylistEntry(
@@ -678,6 +680,101 @@ enum class GlobalAppearanceMode(
         label = "Glass",
         subtitle = "Layered translucent glass with specular light"
     )
+}
+
+/**
+ * Live Liquid Glass optical customization settings persisted independently of
+ * [GlobalAppearanceMode] so toggling Liquid Glass OFF and back ON preserves all user tuning.
+ */
+data class LiquidGlassConfig(
+    val frost: Float = DEFAULT_FROST,
+    val backdropOpacity: Float = DEFAULT_BACKDROP_OPACITY,
+    val refractionEdgeWidth: Float = DEFAULT_REFRACTION_EDGE_WIDTH,
+    val refractionStrength: Float = DEFAULT_REFRACTION_STRENGTH,
+    val depthEffect: Boolean = true,
+    val chromaticAberration: Boolean = true,
+    val glassGlow: Boolean = true
+) {
+    fun normalized(): LiquidGlassConfig = copy(
+        frost = frost.coerceIn(MIN_FROST, MAX_FROST),
+        backdropOpacity = backdropOpacity.coerceIn(MIN_BACKDROP_OPACITY, MAX_BACKDROP_OPACITY),
+        refractionEdgeWidth = refractionEdgeWidth.coerceIn(MIN_REFRACTION_EDGE_WIDTH, MAX_REFRACTION_EDGE_WIDTH),
+        refractionStrength = refractionStrength.coerceIn(MIN_REFRACTION_STRENGTH, MAX_REFRACTION_STRENGTH)
+    )
+
+    companion object {
+        const val MIN_FROST = 0f
+        const val MAX_FROST = 24f
+        const val DEFAULT_FROST = 14.4f
+
+        const val MIN_BACKDROP_OPACITY = 0.35f
+        const val MAX_BACKDROP_OPACITY = 1.0f
+        const val DEFAULT_BACKDROP_OPACITY = 0.86f
+
+        const val MIN_REFRACTION_EDGE_WIDTH = 0.12f
+        const val MAX_REFRACTION_EDGE_WIDTH = 0.48f
+        const val DEFAULT_REFRACTION_EDGE_WIDTH = 0.30f
+
+        const val MIN_REFRACTION_STRENGTH = 0.0f
+        const val MAX_REFRACTION_STRENGTH = 1.5f
+        const val DEFAULT_REFRACTION_STRENGTH = 1.0f
+    }
+}
+
+enum class ThumbnailGeneratorMode(
+    val label: String,
+    val description: String
+) {
+    ANDROID_FIRST(
+        label = "Android Thumbnails First",
+        description = "Uses Android's built-in thumbnailer first, falling back when unavailable"
+    ),
+    NATIVE_FALLBACK_ONLY(
+        label = "Native Fallback Extractor",
+        description = "Uses native frame extractor when Android thumbnails are unavailable"
+    )
+}
+
+enum class ThumbnailGenerationStrategy(
+    val label: String,
+    val description: String
+) {
+    SMART_EMBEDDED_36(
+        label = "Smart (embedded + 36%)",
+        description = "Prefers embedded artwork or extracts a clean frame at 36% duration"
+    ),
+    EARLY_FRAME(
+        label = "Fast Start (1.5s)",
+        description = "Extracts an early preview frame near the start of the video"
+    ),
+    MIDPOINT(
+        label = "Midpoint (50%)",
+        description = "Extracts a preview frame from the middle of the video"
+    )
+}
+
+object NewVideoLabelPolicy {
+    val DAY_PRESETS: List<Int> = listOf(1, 3, 7, 14, 30)
+    const val DEFAULT_DAYS: Int = 7
+    const val MIN_DAYS: Int = 1
+    const val MAX_DAYS: Int = 90
+    private const val SECONDS_PER_DAY = 86_400L
+
+    fun shouldShowNewLabel(
+        video: VideoItem,
+        showNewVideoLabel: Boolean,
+        newVideoLabelDays: Int,
+        nowEpochSec: Long = System.currentTimeMillis() / 1000L
+    ): Boolean {
+        if (!showNewVideoLabel) return false
+        val safeDays = newVideoLabelDays.coerceIn(MIN_DAYS, MAX_DAYS)
+        if (video.hasBeenPlayed || video.lastPositionMs > 0L) return false
+        val addedSec = if (video.dateAddedSec > 0L) video.dateAddedSec else video.dateModifiedSec
+        if (addedSec <= 0L) return false
+        val ageSec = nowEpochSec - addedSec
+        // Allow up to 24h future clock skew while requiring video age within configured days.
+        return ageSec >= -SECONDS_PER_DAY && ageSec <= safeDays * SECONDS_PER_DAY
+    }
 }
 
 enum class AppLauncherIcon(

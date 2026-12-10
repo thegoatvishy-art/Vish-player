@@ -130,6 +130,7 @@ import com.example.data.model.DockSearchButtonStyle
 import com.example.data.model.DockSurfaceAppearance
 import com.example.ui.icons.VishIcons
 import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.LocalHapticsEnabled
 import com.example.ui.theme.LocalIsAmoledBlack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -262,6 +263,7 @@ fun VishFloatingBottomDock(
     val hasPillSelection = orderedDestinations.contains(selectedDestination)
 
     val haptic = LocalHapticFeedback.current
+    val hapticsEnabled by rememberUpdatedState(LocalHapticsEnabled.current)
     val scope = rememberCoroutineScope()
     val latestOnSelect by rememberUpdatedState(onSelectDestination)
     val latestSelected by rememberUpdatedState(selectedDestination)
@@ -635,7 +637,7 @@ fun VishFloatingBottomDock(
 
                                         val dest = orderedDestinations[slotIndexForX(xPx)]
                                         if (localPreview != dest) {
-                                            if (localPreview != null) {
+                                            if (localPreview != null && hapticsEnabled) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             }
                                             localPreview = dest
@@ -653,13 +655,15 @@ fun VishFloatingBottomDock(
                                         scope.launch { dragSlotAnimatable.snapTo(startPos) }
                                         isGestureNavigating = true
                                         latestOnDragActiveChange(true)
-                                        haptic.performHapticFeedback(
-                                            if (hapticLongPress) {
-                                                HapticFeedbackType.LongPress
-                                            } else {
-                                                HapticFeedbackType.TextHandleMove
-                                            }
-                                        )
+                                        if (hapticsEnabled) {
+                                            haptic.performHapticFeedback(
+                                                if (hapticLongPress) {
+                                                    HapticFeedbackType.LongPress
+                                                } else {
+                                                    HapticFeedbackType.TextHandleMove
+                                                }
+                                            )
+                                        }
                                         updateDragFromX(atXPx, snapImmediately = false)
                                     }
 

@@ -71,6 +71,7 @@ import com.example.data.local.PlaybackHistoryEntity
 import com.example.data.model.DockDestination
 import com.example.data.model.DockVisualStyle
 import com.example.data.model.GlobalAppearanceMode
+import com.example.data.model.NewVideoLabelPolicy
 import com.example.data.model.PlaylistEntry
 import com.example.data.model.VideoItem
 import com.example.player.MusicViewModel
@@ -412,10 +413,33 @@ fun FolderDetailScreen(
                         ) {
                             itemsIndexed(videos, key = { _, video -> video.uri }) { index, video ->
                                 val isSelected = video.uri in uiState.selectedVideoUris
+                                val prefs = uiState.preferences
+                                val showNewBadge = NewVideoLabelPolicy.shouldShowNewLabel(
+                                    video = video,
+                                    showNewVideoLabel = prefs.showNewVideoLabel,
+                                    newVideoLabelDays = prefs.newVideoLabelDays
+                                )
                                 VideoRowCard(
                                     video = video,
                                     isSelectionMode = uiState.isVideoSelectionMode,
                                     isSelected = isSelected,
+                                    showNewLabel = showNewBadge,
+                                    showThumbnails = prefs.showVideoThumbnails,
+                                    showNetworkThumbnails = prefs.showNetworkThumbnails,
+                                    thumbnailGeneratorMode = prefs.thumbnailGeneratorMode,
+                                    thumbnailGenerationStrategy = prefs.thumbnailGenerationStrategy,
+                                    thumbnailCacheEpoch = uiState.thumbnailCacheEpoch,
+                                    onThumbnailClick = if (prefs.tapThumbnailToSelect) {
+                                        {
+                                            if (uiState.isVideoSelectionMode) {
+                                                viewModel.toggleVideoSelection(video.uri)
+                                            } else {
+                                                viewModel.enterVideoSelection(video.uri)
+                                            }
+                                        }
+                                    } else {
+                                        null
+                                    },
                                     onClick = {
                                         if (uiState.isVideoSelectionMode) {
                                             viewModel.toggleVideoSelection(video.uri)

@@ -148,13 +148,17 @@ class Phase2SettingsAndLauncherIconTest {
         composeRule.onNodeWithTag("settings_detail_appearance")
             .performScrollToNode(hasTestTag("appearance_app_icon_group"))
         composeRule.onNodeWithTag("appearance_app_icon_group").assertIsDisplayed()
-        composeRule.onNodeWithTag("app_icon_original_premium").performScrollTo().assertIsDisplayed().assertIsSelected()
-        composeRule.onNodeWithTag("app_icon_minimal_material").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("app_icon_minimal_material").assertIsDisplayed()
+        composeRule.onNodeWithTag("app_icon_original_premium").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithTag("app_icon_liquid_crystal").assertIsDisplayed()
+        composeRule.onNodeWithTag("app_icon_custom_option").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("app_icon_custom_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("app_icon_soft_gradient").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("app_icon_monochrome").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("app_icon_material_premium_1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("app_icon_material_premium_2").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("app_icon_liquid_crystal").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("app_icon_frosted_obsidian").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("app_icon_aurora_prism").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("app_icon_glass_premium_1").performScrollTo().assertIsDisplayed()
@@ -176,7 +180,7 @@ class Phase2SettingsAndLauncherIconTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("app_icon_monochrome").assertIsSelected()
+        composeRule.onNodeWithTag("app_icon_custom_option").assertIsSelected()
         assertEquals(AppLauncherIcon.MONOCHROME, LauncherIconManager.getActiveLauncherIcon(app))
     }
 

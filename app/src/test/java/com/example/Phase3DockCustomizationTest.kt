@@ -349,7 +349,9 @@ class Phase3DockCustomizationTest {
         }
         composeRule.waitForIdle()
 
-        // Exactly one "Dock Customization" row exists on main Settings
+        // Scroll to and verify single "Dock Customization" tile exists on main Settings
+        composeRule.onNodeWithTag("settings_root_list")
+            .performScrollToNode(hasTestTag("settings_category_dock"))
         composeRule.onAllNodesWithText("Dock Customization").assertCountEquals(1)
         composeRule.onNodeWithTag("settings_category_dock").assertIsDisplayed().performClick()
         composeRule.waitForIdle()

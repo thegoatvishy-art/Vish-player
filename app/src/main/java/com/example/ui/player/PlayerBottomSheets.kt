@@ -1075,8 +1075,10 @@ fun PlaybackSpeedBottomSheet(
             Slider(
                 value = currentSpeed,
                 onValueChange = { raw ->
-                    val snapped = (raw * 20f).toInt() / 20f
-                    onSelectSpeed(snapped.coerceIn(0.25f, 4.0f))
+                    val snapped = com.example.player.PlaybackSpeedPolicy.snapSliderSpeed(raw)
+                    if (!com.example.player.PlaybackSpeedPolicy.isSameSpeed(snapped, currentSpeed)) {
+                        onSelectSpeed(snapped)
+                    }
                 },
                 valueRange = 0.25f..3.0f,
                 colors = com.example.ui.components.vishAdaptiveSliderColors()

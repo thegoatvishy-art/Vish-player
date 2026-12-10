@@ -21,12 +21,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,124 +62,306 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AppLauncherIcon
+import com.example.ui.icons.VishIcons
+import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.LocalIsAmoledBlack
+
+private val QuickRowIcons = listOf(
+    AppLauncherIcon.MINIMAL_MATERIAL,
+    AppLauncherIcon.ORIGINAL_PREMIUM,
+    AppLauncherIcon.LIQUID_CRYSTAL
+)
 
 /**
- * Material 3 Expressive 2x2 App Icon selector inside Appearance settings.
- * Displays crisp vector previews matching the 4 Android adaptive launcher icons.
+ * Compact Phase 1 App Icon selector displaying 4 choices in one horizontal row:
+ * 3 built-in icons + 1 Custom Icon option that opens a picker containing all 11
+ * existing built-in adaptive launcher icons (reusing existing artwork & aliases).
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AppIconSelectionCard(
+internal fun CompactAppIconRowSection(
     selectedIcon: AppLauncherIcon,
     onSelectIcon: (AppLauncherIcon) -> Unit,
     reducedMotion: Boolean = false
 ) {
+    var showCustomPicker by remember { mutableStateOf(false) }
+    val isCustomSelection = selectedIcon !in QuickRowIcons
+
     DetailGroupCard {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(
-                    text = stringResource(R.string.settings_app_icon_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = stringResource(R.string.settings_app_icon_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            AppLauncherIconPreview(
-                icon = selectedIcon,
-                size = 38.dp
+            Text(
+                text = stringResource(R.string.settings_app_icon_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = selectedIcon.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
-        val materialIcons = listOf(
-            AppLauncherIcon.MATERIAL_PREMIUM_1,
-            AppLauncherIcon.MATERIAL_PREMIUM_2,
-            AppLauncherIcon.ORIGINAL_PREMIUM,
-            AppLauncherIcon.MINIMAL_MATERIAL,
-            AppLauncherIcon.SOFT_GRADIENT,
-            AppLauncherIcon.MONOCHROME
-        )
-        val glassIcons = listOf(
-            AppLauncherIcon.GLASS_PREMIUM_1,
-            AppLauncherIcon.GLASS_PREMIUM_2,
-            AppLauncherIcon.LIQUID_CRYSTAL,
-            AppLauncherIcon.FROSTED_OBSIDIAN,
-            AppLauncherIcon.AURORA_PRISM
-        )
-
-        Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("appearance_app_icon_group")
         ) {
-            Text(
-                text = "Material Theme",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.primary
-            )
-            materialIcons.chunked(2).forEach { rowIcons ->
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+            QuickRowIcons.forEach { icon ->
+                val shortLabel = when (icon) {
+                    AppLauncherIcon.MINIMAL_MATERIAL -> "Minimal"
+                    AppLauncherIcon.ORIGINAL_PREMIUM -> "Classic"
+                    AppLauncherIcon.LIQUID_CRYSTAL -> "Crystal"
+                    else -> icon.label
+                }
+                CompactQuickIconTile(
+                    label = shortLabel,
+                    fullLabel = icon.label,
+                    isSelected = selectedIcon == icon,
+                    reducedMotion = reducedMotion,
+                    onClick = { onSelectIcon(icon) },
+                    testTag = "app_icon_${icon.name.lowercase()}",
+                    modifier = Modifier.weight(1f)
                 ) {
-                    rowIcons.forEach { icon ->
-                        AppIconOptionCard(
-                            icon = icon,
-                            isSelected = selectedIcon == icon,
-                            reducedMotion = reducedMotion,
-                            onClick = { onSelectIcon(icon) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    if (rowIcons.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
+                    AppLauncherIconPreview(icon = icon, size = 44.dp)
                 }
             }
 
-            Text(
-                text = "Glass Theme",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-            glassIcons.chunked(2).forEach { rowIcons ->
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    rowIcons.forEach { icon ->
-                        AppIconOptionCard(
-                            icon = icon,
-                            isSelected = selectedIcon == icon,
-                            reducedMotion = reducedMotion,
-                            onClick = { onSelectIcon(icon) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    if (rowIcons.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
+            CompactQuickIconTile(
+                label = "Custom",
+                fullLabel = "Custom Icon",
+                isSelected = isCustomSelection,
+                reducedMotion = reducedMotion,
+                onClick = { showCustomPicker = true },
+                testTag = "app_icon_custom_option",
+                modifier = Modifier.weight(1f)
+            ) {
+                if (isCustomSelection) {
+                    AppLauncherIconPreview(icon = selectedIcon, size = 44.dp)
+                } else {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(percent = 26),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = VishIcons.Palette,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
                 }
             }
         }
-
-        Text(
-            text = stringResource(R.string.settings_app_icon_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
+
+    if (showCustomPicker) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val isAmoledBlack = LocalIsAmoledBlack.current
+        ModalBottomSheet(
+            onDismissRequest = { showCustomPicker = false },
+            sheetState = sheetState,
+            containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp)
+                    .testTag("app_icon_custom_sheet")
+            ) {
+                Text(
+                    text = "Choose App Icon",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                val materialIcons = listOf(
+                    AppLauncherIcon.MATERIAL_PREMIUM_1,
+                    AppLauncherIcon.MATERIAL_PREMIUM_2,
+                    AppLauncherIcon.ORIGINAL_PREMIUM,
+                    AppLauncherIcon.MINIMAL_MATERIAL,
+                    AppLauncherIcon.SOFT_GRADIENT,
+                    AppLauncherIcon.MONOCHROME
+                )
+                val glassIcons = listOf(
+                    AppLauncherIcon.GLASS_PREMIUM_1,
+                    AppLauncherIcon.GLASS_PREMIUM_2,
+                    AppLauncherIcon.LIQUID_CRYSTAL,
+                    AppLauncherIcon.FROSTED_OBSIDIAN,
+                    AppLauncherIcon.AURORA_PRISM
+                )
+
+                Text(
+                    text = "Material Theme",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                materialIcons.chunked(2).forEach { rowIcons ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        rowIcons.forEach { icon ->
+                            AppIconOptionCard(
+                                icon = icon,
+                                isSelected = selectedIcon == icon,
+                                reducedMotion = reducedMotion,
+                                onClick = {
+                                    onSelectIcon(icon)
+                                    showCustomPicker = false
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (rowIcons.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Glass Theme",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                glassIcons.chunked(2).forEach { rowIcons ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        rowIcons.forEach { icon ->
+                            AppIconOptionCard(
+                                icon = icon,
+                                isSelected = selectedIcon == icon,
+                                reducedMotion = reducedMotion,
+                                onClick = {
+                                    onSelectIcon(icon)
+                                    showCustomPicker = false
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (rowIcons.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.settings_app_icon_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactQuickIconTile(
+    label: String,
+    fullLabel: String,
+    isSelected: Boolean,
+    reducedMotion: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    iconContent: @Composable () -> Unit
+) {
+    val containerColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = if (reducedMotion) tween(0) else tween(180),
+        label = "quick_icon_bg"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (isSelected) 1.05f else 1.0f,
+        animationSpec = if (reducedMotion) tween(0) else spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "quick_icon_scale"
+    )
+    val border = if (isSelected) {
+        BorderStroke(1.6.dp, MaterialTheme.colorScheme.primary)
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+    }
+
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(18.dp),
+        border = border,
+        onClick = onClick,
+        modifier = modifier
+            .heightIn(min = 90.dp)
+            .semantics {
+                role = Role.RadioButton
+                selected = isSelected
+                contentDescription = fullLabel
+            }
+            .testTag(testTag)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 10.dp)
+        ) {
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+            ) {
+                iconContent()
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+internal fun AppIconSelectionCard(
+    selectedIcon: AppLauncherIcon,
+    onSelectIcon: (AppLauncherIcon) -> Unit,
+    reducedMotion: Boolean = false
+) {
+    CompactAppIconRowSection(
+        selectedIcon = selectedIcon,
+        onSelectIcon = onSelectIcon,
+        reducedMotion = reducedMotion
+    )
 }
 
 @Composable

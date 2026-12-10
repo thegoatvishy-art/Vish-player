@@ -67,13 +67,21 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.asImageBitmap
 import com.example.R
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
+import com.example.data.model.ThumbnailGenerationStrategy
+import com.example.data.model.ThumbnailGeneratorMode
 import com.example.ui.icons.VishIcons
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.util.FormatUtils
+import com.example.util.ThumbnailStrategyMath
+import com.example.util.VideoThumbnailEngine
 
 import com.example.util.VishMemoryTrimCoordinator
 import com.example.util.VishResourcePolicy
@@ -135,6 +143,20 @@ object VishImageLoaderProvider {
         }
     }
 
+    fun clearVideoThumbnailCache(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        synchronized(this) {
+            loader?.memoryCache?.clear()
+            loader?.diskCache?.clear()
+        }
+        runCatching {
+            val thumbDir = appCtx.cacheDir.resolve("vish_video_thumbs")
+            if (thumbDir.exists()) {
+                thumbDir.listFiles()?.forEach { it.deleteRecursively() }
+            }
+        }
+    }
+
     @androidx.annotation.VisibleForTesting
     fun resetForTest() {
         synchronized(this) {
@@ -151,40 +173,101 @@ fun VideoThumbnailBox(
     durationMs: Long = 0L,
     lastPositionMs: Long = 0L,
     isOnline: Boolean = false,
+    showThumbnails: Boolean = true,
+    showNetworkThumbnails: Boolean = false,
+    generatorMode: ThumbnailGeneratorMode = ThumbnailGeneratorMode.ANDROID_FIRST,
+    strategy: ThumbnailGenerationStrategy = ThumbnailGenerationStrategy.SMART_EMBEDDED_36,
+    cacheEpoch: Int = 0,
+    onThumbnailClick: (() -> Unit)? = null,
+    thumbnailClickTestTag: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val imageLoader = remember(context) { VishImageLoaderProvider.get(context) }
+    val shouldLoadThumbnail = showThumbnails && !uri.isNullOrBlank() && (!isOnline || showNetworkThumbnails)
 
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment = Alignment.Center
+    val nativeBitmap by produceState<Bitmap?>(
+        initialValue = null,
+        key1 = uri,
+        key2 = shouldLoadThumbnail,
+        key3 = Triple(generatorMode, strategy, cacheEpoch)
     ) {
-        if (!uri.isNullOrBlank() && !isOnline) {
-            val request = remember(uri) {
-                ImageRequest.Builder(context)
-                    .data(Uri.parse(uri))
-                    .videoFrameMillis(1500L)
-                    .size(320, 180)
-                    .build()
-            }
-            SubcomposeAsyncImage(
-                model = request,
-                imageLoader = imageLoader,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                loading = {
-                    ThumbnailFallbackIcon(isOnline = false)
-                },
-                error = {
-                    ThumbnailFallbackIcon(isOnline = false)
-                }
+        value = if (shouldLoadThumbnail && !uri.isNullOrBlank()) {
+            VideoThumbnailEngine.loadThumbnail(
+                context = context,
+                uriString = uri,
+                durationMs = durationMs,
+                isOnline = isOnline,
+                generatorMode = generatorMode,
+                strategy = strategy
             )
         } else {
-            ThumbnailFallbackIcon(isOnline = isOnline)
+            null
+        }
+    }
+
+    val boxModifier = modifier
+        .clip(RoundedCornerShape(12.dp))
+        .background(MaterialTheme.colorScheme.surfaceVariant)
+        .let { base ->
+            if (onThumbnailClick != null) {
+                base.clickable(onClick = onThumbnailClick)
+            } else {
+                base
+            }
+        }
+        .let { base ->
+            if (thumbnailClickTestTag != null) {
+                base.testTag(thumbnailClickTestTag)
+            } else {
+                base
+            }
+        }
+
+    Box(
+        modifier = boxModifier,
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            !shouldLoadThumbnail -> {
+                ThumbnailFallbackIcon(isOnline = isOnline)
+            }
+            nativeBitmap != null && !nativeBitmap!!.isRecycled -> {
+                Image(
+                    bitmap = nativeBitmap!!.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            !uri.isNullOrBlank() && !isOnline -> {
+                val frameMs = remember(durationMs, strategy) {
+                    ThumbnailStrategyMath.computeFrameTimeMs(durationMs, strategy)
+                }
+                val request = remember(uri, frameMs, cacheEpoch) {
+                    ImageRequest.Builder(context)
+                        .data(Uri.parse(uri))
+                        .videoFrameMillis(frameMs)
+                        .size(320, 180)
+                        .build()
+                }
+                SubcomposeAsyncImage(
+                    model = request,
+                    imageLoader = imageLoader,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    loading = {
+                        ThumbnailFallbackIcon(isOnline = false)
+                    },
+                    error = {
+                        ThumbnailFallbackIcon(isOnline = false)
+                    }
+                )
+            }
+            else -> {
+                ThumbnailFallbackIcon(isOnline = isOnline)
+            }
         }
 
         if (durationMs > 0L) {

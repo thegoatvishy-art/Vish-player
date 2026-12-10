@@ -354,6 +354,7 @@ class MediaLibraryRepository(
             add(MediaStore.Video.Media.WIDTH)
             add(MediaStore.Video.Media.HEIGHT)
             add(MediaStore.Video.Media.DATE_MODIFIED)
+            add(MediaStore.Video.Media.DATE_ADDED)
             add(MediaStore.Video.Media.MIME_TYPE)
             add(MediaStore.Video.Media.BUCKET_ID)
             add(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
@@ -383,6 +384,7 @@ class MediaLibraryRepository(
                 val widthCol = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
                 val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
                 val dateCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
+                val dateAddedCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
                 val mimeCol = cursor.getColumnIndex(MediaStore.Video.Media.MIME_TYPE)
                 val bucketIdCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_ID)
                 val bucketNameCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
@@ -411,22 +413,29 @@ class MediaLibraryRepository(
                         ?: bucketName.lowercase(Locale.US)
                     val ext = safeDisplayName.substringAfterLast('.', "").uppercase(Locale.US)
 
-                    result.add(
-                        VideoItem(
-                            uri = contentUri.toString(),
-                            title = safeDisplayName.substringBeforeLast('.').ifBlank { safeDisplayName },
-                            folderId = "ms:$bucketId",
-                            folderName = bucketName,
-                            durationMs = if (durationCol >= 0) cursor.getLong(durationCol).coerceAtLeast(0L) else 0L,
-                            sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L,
-                            width = if (widthCol >= 0) cursor.getInt(widthCol).coerceAtLeast(0) else 0,
-                            height = if (heightCol >= 0) cursor.getInt(heightCol).coerceAtLeast(0) else 0,
-                            dateModifiedSec = if (dateCol >= 0) cursor.getLong(dateCol).coerceAtLeast(0L) else 0L,
-                            mimeType = (if (mimeCol >= 0) cursor.getString(mimeCol) else null) ?: "video/*",
-                            extension = ext,
-                            isOnline = false
-                        )
-                    )
+                            val modifiedSec = if (dateCol >= 0) cursor.getLong(dateCol).coerceAtLeast(0L) else 0L
+                            val addedSec = if (dateAddedCol >= 0) {
+                                cursor.getLong(dateAddedCol).coerceAtLeast(0L).takeIf { it > 0L } ?: modifiedSec
+                            } else {
+                                modifiedSec
+                            }
+                            result.add(
+                                VideoItem(
+                                    uri = contentUri.toString(),
+                                    title = safeDisplayName.substringBeforeLast('.').ifBlank { safeDisplayName },
+                                    folderId = "ms:$bucketId",
+                                    folderName = bucketName,
+                                    durationMs = if (durationCol >= 0) cursor.getLong(durationCol).coerceAtLeast(0L) else 0L,
+                                    sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L,
+                                    width = if (widthCol >= 0) cursor.getInt(widthCol).coerceAtLeast(0) else 0,
+                                    height = if (heightCol >= 0) cursor.getInt(heightCol).coerceAtLeast(0) else 0,
+                                    dateModifiedSec = modifiedSec,
+                                    dateAddedSec = addedSec,
+                                    mimeType = (if (mimeCol >= 0) cursor.getString(mimeCol) else null) ?: "video/*",
+                                    extension = ext,
+                                    isOnline = false
+                                )
+                            )
                 }
             }
         } catch (_: Exception) {
