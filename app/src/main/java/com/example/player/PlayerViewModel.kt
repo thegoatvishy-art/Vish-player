@@ -688,8 +688,18 @@ class PlayerViewModel @JvmOverloads constructor(
                 if (_videoController !== boundController) return
                 val currentState = _uiState.value
                 val currentPrimary = currentState.primarySubtitleSource
+                val prefSubLang = currentState.preferences.preferredSubtitleLanguage
                 val autoPrimary = if (currentPrimary is SubtitleSource.None) {
-                    tracks.subtitleTracks.firstOrNull { it.isSelected }?.let { t ->
+                    val preferredTrack = if (!prefSubLang.equals("off", ignoreCase = true)) {
+                        tracks.subtitleTracks.firstOrNull { t ->
+                            matchesPreferredLanguage(t.language, t.label, prefSubLang)
+                        }
+                    } else null
+                    if (preferredTrack != null && !preferredTrack.isSelected) {
+                        _videoController?.selectSubtitleTrack(preferredTrack.trackIndex)
+                    }
+                    val chosen = preferredTrack ?: tracks.subtitleTracks.firstOrNull { it.isSelected }
+                    chosen?.let { t ->
                         SubtitleSource.Embedded(t.groupIndex, t.trackIndex, t.label, t.language)
                     } ?: SubtitleSource.None
                 } else currentPrimary
@@ -810,18 +820,46 @@ class PlayerViewModel @JvmOverloads constructor(
     private fun tryRestoreSavedAudioTrack(tracks: List<AudioTrackInfo>) {
         val savedId = savedAudioIdToRestore
         val savedLang = savedAudioLanguageToRestore
-        if (savedId.isNullOrBlank() && savedLang.isNullOrBlank()) {
-            audioRestoredForSession = true
-            return
-        }
-        val match = tracks.firstOrNull { track ->
-            (!savedId.isNullOrBlank() && track.id == savedId) ||
-                (!savedLang.isNullOrBlank() && track.language.equals(savedLang, ignoreCase = true))
+        val match = if (!savedId.isNullOrBlank() || !savedLang.isNullOrBlank()) {
+            tracks.firstOrNull { track ->
+                (!savedId.isNullOrBlank() && track.id == savedId) ||
+                    (!savedLang.isNullOrBlank() && track.language.equals(savedLang, ignoreCase = true))
+            }
+        } else {
+            val preferredLang = _uiState.value.preferences.preferredAudioLanguage
+            if (!preferredLang.equals("default", ignoreCase = true) && preferredLang.isNotBlank()) {
+                tracks.firstOrNull { track ->
+                    matchesPreferredLanguage(track.language, track.label, preferredLang)
+                }
+            } else {
+                null
+            }
         }
         if (match != null && !match.isSelected) {
             _videoController?.selectAudioTrack(match.trackIndex)
         }
         audioRestoredForSession = true
+    }
+
+    private fun matchesPreferredLanguage(trackLang: String?, trackLabel: String?, preferredCode: String): Boolean {
+        val code = preferredCode.trim().lowercase(java.util.Locale.ROOT)
+        if (code.isBlank() || code == "default" || code == "off") return false
+        val aliases = when (code) {
+            "hi" -> setOf("hi", "hin", "hindi")
+            "en" -> setOf("en", "eng", "english")
+            "ja" -> setOf("ja", "jpn", "japanese")
+            "ko" -> setOf("ko", "kor", "korean")
+            "ta" -> setOf("ta", "tam", "tamil")
+            "te" -> setOf("te", "tel", "telugu")
+            "es" -> setOf("es", "spa", "spanish")
+            "fr" -> setOf("fr", "fra", "fre", "french")
+            "de" -> setOf("de", "deu", "ger", "german")
+            "ar" -> setOf("ar", "ara", "arabic")
+            else -> setOf(code)
+        }
+        val normLang = trackLang.orEmpty().trim().lowercase(java.util.Locale.ROOT).substringBefore('-').substringBefore('_')
+        val normLabel = trackLabel.orEmpty().trim().lowercase(java.util.Locale.ROOT)
+        return normLang in aliases || aliases.any { alias -> alias.length >= 3 && normLabel.contains(alias) }
     }
 
     private fun resolveDisplayedPosition(rawPos: Long, playbackState: Int): Long {

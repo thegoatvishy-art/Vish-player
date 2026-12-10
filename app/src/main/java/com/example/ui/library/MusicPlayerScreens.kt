@@ -31,6 +31,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -223,9 +224,8 @@ fun MusicMiniPlayerBar(
     )
     val progressNow: () -> Float = { smoothProgress.value }
 
-    val canGoRightNext = popupConfig.swipeRightNext && (nextTrack != null || musicState.hasNext)
-    val canGoLeftPrev = popupConfig.swipeLeftPrev &&
-        (previousTrack != null || musicState.hasPrevious || musicState.queue.size > 1)
+    val canGoRightNext = nextTrack != null || musicState.hasNext
+    val canGoLeftPrev = previousTrack != null || musicState.hasPrevious || musicState.queue.size > 1
     val miniSkip = rememberMiniSkipState(
         contentKey = track.uri,
         nextKey = nextTrack?.uri,
@@ -359,10 +359,11 @@ fun MusicMiniPlayerBar(
         glassTintColor = accentBtnBg,
         isOnDarkMediaBackdrop = hasArtPalette || popupConfig.backgroundStyle == PopupBackgroundStyle.HIGH_CONTRAST
     )
+    val progressIntensity = popupConfig.clampedProgressIntensity
     val effectiveElapsedColor = if (normMiniAppearance.style == DockVisualStyle.GLASS) {
-        elapsedColor.copy(alpha = (normMiniAppearance.opacity * 0.34f).coerceIn(0.10f, 0.38f))
+        elapsedColor.copy(alpha = (normMiniAppearance.opacity * 0.45f * progressIntensity).coerceIn(0.08f, 0.48f))
     } else {
-        elapsedColor.copy(alpha = (normMiniAppearance.opacity * 0.72f).coerceIn(0.16f, 0.86f))
+        elapsedColor.copy(alpha = (normMiniAppearance.opacity * progressIntensity).coerceIn(0.14f, 0.94f))
     }
 
     BoxWithConstraints(
@@ -377,7 +378,9 @@ fun MusicMiniPlayerBar(
         val containerModifier = if (embedInMorphContainer) {
             Modifier.fillMaxSize()
         } else {
-            Modifier.width(standaloneWidth)
+            Modifier
+                .width(standaloneWidth)
+                .heightIn(min = popupConfig.clampedHeightDp.dp)
         }
 
         Surface(
@@ -478,8 +481,7 @@ fun MusicMiniPlayerBar(
                                     onMorphDragEndWithVelocity != null -> onMorphDragEndWithVelocity(dy, vy, false)
                                     onMorphDragEnd != null -> onMorphDragEnd(dy)
                                     else -> {
-                                        val triggerExpand = popupConfig.swipeUpExpand &&
-                                            (dy < -verticalSwipePx || (dy < -12f && vy < -verticalFlingPx))
+                                        val triggerExpand = dy < -verticalSwipePx || (dy < -12f && vy < -verticalFlingPx)
                                         val triggerDock = dy > verticalSwipePx || (dy > 12f && vy > verticalFlingPx)
                                         when {
                                             triggerExpand -> onExpand()
@@ -553,6 +555,29 @@ fun MusicMiniPlayerBar(
                         indication = LocalIndication.current,
                         onClick = onExpand
                     )
+                    .pointerInput(track.uri, musicState.durationMs) {
+                        var seekStartPosMs = 0L
+                        var accumulatedDx = 0f
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                if (musicState.durationMs > 0L) {
+                                    haptics.tick()
+                                    seekStartPosMs = musicState.currentPositionMs
+                                    accumulatedDx = 0f
+                                }
+                            },
+                            onDrag = { change, dragAmount ->
+                                if (musicState.durationMs > 0L && size.width > 0) {
+                                    change.consume()
+                                    accumulatedDx += dragAmount.x
+                                    val deltaFraction = accumulatedDx / size.width.toFloat()
+                                    val targetMs = (seekStartPosMs + (deltaFraction * musicState.durationMs).toLong())
+                                        .coerceIn(0L, musicState.durationMs)
+                                    onSeekTo(targetMs)
+                                }
+                            }
+                        )
+                    }
             )
 
             val isCompactWidth = maxWidth < 320.dp
@@ -640,57 +665,63 @@ fun MusicMiniPlayerBar(
                     horizontalArrangement = Arrangement.spacedBy(if (isTightWidth) 2.dp else if (isCompactWidth) 4.dp else 6.dp),
                     modifier = Modifier.graphicsLayer { alpha = detailAlpha() }
                 ) {
-                    if (popupConfig.showFavourite && !isMinimalWidth) {
-                        IconButton(
-                            onClick = {
-                                haptics.confirm()
-                                onToggleFavourite()
-                            },
-                            modifier = Modifier
-                                .size(auxButtonSize)
-                                .testTag("music_mini_favourite")
-                        ) {
-                            LikeBurstIcon(
-                                isFavorite = musicState.isCurrentFavourite,
-                                tint = if (musicState.isCurrentFavourite) Color(0xFFFF6E8D) else contentColor,
-                                iconSize = 18.dp,
-                                reducedMotion = reducedMotion
-                            )
+                    val favouriteControl: @Composable () -> Unit = {
+                        if (popupConfig.showFavourite && !isMinimalWidth) {
+                            IconButton(
+                                onClick = {
+                                    haptics.confirm()
+                                    onToggleFavourite()
+                                },
+                                modifier = Modifier
+                                    .size(auxButtonSize)
+                                    .testTag("music_mini_favourite")
+                            ) {
+                                LikeBurstIcon(
+                                    isFavorite = musicState.isCurrentFavourite,
+                                    tint = if (musicState.isCurrentFavourite) Color(0xFFFF6E8D) else contentColor,
+                                    iconSize = 18.dp,
+                                    reducedMotion = reducedMotion
+                                )
+                            }
                         }
                     }
 
-                    if (popupConfig.showQueue && !isUltraNarrow) {
-                        IconButton(
-                            onClick = onOpenQueue,
-                            modifier = Modifier
-                                .size(auxButtonSize)
-                                .testTag("music_mini_queue")
-                        ) {
-                            Icon(
-                                imageVector = VishIcons.QueueMusic,
-                                contentDescription = "Queue",
-                                tint = contentColor,
-                                modifier = Modifier.size(18.dp)
-                            )
+                    val queueControl: @Composable () -> Unit = {
+                        if (popupConfig.showQueue && !isUltraNarrow) {
+                            IconButton(
+                                onClick = onOpenQueue,
+                                modifier = Modifier
+                                    .size(auxButtonSize)
+                                    .testTag("music_mini_queue")
+                            ) {
+                                Icon(
+                                    imageVector = VishIcons.QueueMusic,
+                                    contentDescription = "Queue",
+                                    tint = contentColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
 
-                    if (popupConfig.showPrevious && !isUltraNarrow) {
-                        IconButton(
-                            onClick = {
-                                haptics.skip()
-                                onPlayPrevious()
-                            },
-                            modifier = Modifier
-                                .size(auxButtonSize)
-                                .testTag("music_mini_previous")
-                        ) {
-                            Icon(
-                                imageVector = VishIcons.SkipPrevious,
-                                contentDescription = "Previous track",
-                                tint = contentColor,
-                                modifier = Modifier.size(19.dp)
-                            )
+                    val previousControl: @Composable () -> Unit = {
+                        if (popupConfig.showPrevious && !isUltraNarrow) {
+                            IconButton(
+                                onClick = {
+                                    haptics.skip()
+                                    onPlayPrevious()
+                                },
+                                modifier = Modifier
+                                    .size(auxButtonSize)
+                                    .testTag("music_mini_previous")
+                            ) {
+                                Icon(
+                                    imageVector = VishIcons.SkipPrevious,
+                                    contentDescription = "Previous track",
+                                    tint = contentColor,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
 
@@ -807,17 +838,13 @@ fun MusicMiniPlayerBar(
                         }
                     }
 
-                    when (popupConfig.controlOrder) {
-                        PopupControlOrder.PLAY_THEN_NEXT -> {
-                            playPauseControl()
-                            nextControl()
-                        }
-                        PopupControlOrder.NEXT_THEN_PLAY -> {
-                            nextControl()
-                            playPauseControl()
-                        }
-                        PopupControlOrder.MINIMAL_PLAY -> {
-                            playPauseControl()
+                    popupConfig.normalizedControlOrder.forEach { controlId ->
+                        when (controlId) {
+                            com.example.data.model.MiniPlayerControlId.FAVOURITE -> favouriteControl()
+                            com.example.data.model.MiniPlayerControlId.QUEUE -> queueControl()
+                            com.example.data.model.MiniPlayerControlId.PREVIOUS -> previousControl()
+                            com.example.data.model.MiniPlayerControlId.PLAY_PAUSE -> playPauseControl()
+                            com.example.data.model.MiniPlayerControlId.NEXT -> nextControl()
                         }
                     }
                 }
@@ -944,6 +971,7 @@ fun MusicNowPlayingSheet(
     onInteractiveCollapseEndWithVelocity: ((totalDy: Float, velocityY: Float, wasCancelled: Boolean) -> Unit)? = null,
     onQueueVisibilityChange: (Boolean) -> Unit = {},
     controlPillAppearance: DockSurfaceAppearance = DockSurfaceAppearance.DefaultMusicControlPill,
+    hideFavoriteInMusicPill: Boolean = false,
     longPressBoostBaseSpeed: Float = 2.0f,
     onStartLongPressBoost: (Float) -> Unit = {},
     onUpdateLongPressBoostSpeed: (Float) -> Unit = {},
@@ -1314,6 +1342,20 @@ fun MusicNowPlayingSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (hideFavoriteInMusicPill) {
+                                TonalTopCircleButton(
+                                    icon = if (musicState.isCurrentFavourite) VishIcons.Favorite else VishIcons.FavoriteBorder,
+                                    contentDescription = "Favorite",
+                                    tint = if (musicState.isCurrentFavourite) Color(0xFFFF6E8D) else onBackdrop,
+                                    containerColor = if (musicState.isCurrentFavourite) pillActiveBg else pillContainerColor,
+                                    onClick = {
+                                        haptics.confirm()
+                                        onToggleFavourite()
+                                    },
+                                    modifier = Modifier.testTag("music_top_favourite_button")
+                                )
+                            }
+
                             val isNonDefaultSpeed = abs(musicState.playbackSpeed - 1.0f) >= 0.02f
                             TonalTopSpeedButton(
                                 speed = musicState.playbackSpeed,
@@ -1710,6 +1752,7 @@ fun MusicNowPlayingSheet(
                             accentColor = accentColor,
                             onBackdropColor = onBackdrop,
                             appearance = controlPillAppearance,
+                            hideFavoriteInPill = hideFavoriteInMusicPill,
                             onToggleShuffle = {
                                 haptics.tick()
                                 onToggleShuffle()
@@ -2105,6 +2148,7 @@ internal fun MusicPlayerControlPillSection(
     accentColor: Color,
     onBackdropColor: Color,
     appearance: DockSurfaceAppearance = DockSurfaceAppearance.DefaultMusicControlPill,
+    hideFavoriteInPill: Boolean = false,
     onToggleShuffle: () -> Unit,
     onPlayPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -2155,7 +2199,11 @@ internal fun MusicPlayerControlPillSection(
         val isCompactContainer = maxWidth < 330.dp
         val favSize = if (isCompactContainer) 56.dp else 64.dp
         val gap = if (isCompactContainer) 10.dp else 12.dp
-        val maxPillSpace = (maxWidth - favSize - gap).coerceAtLeast(168.dp)
+        val maxPillSpace = if (hideFavoriteInPill) {
+            maxWidth.coerceAtLeast(168.dp)
+        } else {
+            (maxWidth - favSize - gap).coerceAtLeast(168.dp)
+        }
         val fractionRatio = (
             (norm.lengthFraction - DockSurfaceAppearance.MIN_LENGTH) /
                 (DockSurfaceAppearance.MAX_LENGTH - DockSurfaceAppearance.MIN_LENGTH)
@@ -2376,46 +2424,48 @@ internal fun MusicPlayerControlPillSection(
                 }
             }
 
-            val favInteraction = remember { MutableInteractionSource() }
-            val isFavPressed by favInteraction.collectIsPressedAsState()
-            Surface(
-                color = visuals.surfaceColor,
-                contentColor = onBackdropColor,
-                shape = CircleShape,
-                border = visuals.borderStroke,
-                shadowElevation = visuals.shadowElevation,
-                tonalElevation = visuals.tonalElevation,
-                interactionSource = favInteraction,
-                onClick = onToggleFavourite,
-                modifier = Modifier
-                    .size(favSize)
-                    .minimumInteractiveComponentSize()
-                    .liquidGlassAmbientShadow(
-                        visuals = visuals,
-                        shape = CircleShape,
-                        strength = 0.9f
-                    )
-                    .testTag("music_favourite_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (visuals.isGlass) {
-                        DockGlassBackdropLayer(
+            if (!hideFavoriteInPill) {
+                val favInteraction = remember { MutableInteractionSource() }
+                val isFavPressed by favInteraction.collectIsPressedAsState()
+                Surface(
+                    color = visuals.surfaceColor,
+                    contentColor = onBackdropColor,
+                    shape = CircleShape,
+                    border = visuals.borderStroke,
+                    shadowElevation = visuals.shadowElevation,
+                    tonalElevation = visuals.tonalElevation,
+                    interactionSource = favInteraction,
+                    onClick = onToggleFavourite,
+                    modifier = Modifier
+                        .size(favSize)
+                        .minimumInteractiveComponentSize()
+                        .liquidGlassAmbientShadow(
                             visuals = visuals,
                             shape = CircleShape,
-                            reducedMotion = reducedMotion,
-                            interaction = GlassInteractionState(
-                                isPressed = isFavPressed,
-                                isSelected = isFavourite
-                            ),
-                            modifier = Modifier.matchParentSize()
+                            strength = 0.9f
+                        )
+                        .testTag("music_favourite_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (visuals.isGlass) {
+                            DockGlassBackdropLayer(
+                                visuals = visuals,
+                                shape = CircleShape,
+                                reducedMotion = reducedMotion,
+                                interaction = GlassInteractionState(
+                                    isPressed = isFavPressed,
+                                    isSelected = isFavourite
+                                ),
+                                modifier = Modifier.matchParentSize()
+                            )
+                        }
+                        LikeBurstIcon(
+                            isFavorite = isFavourite,
+                            tint = if (isFavourite) Color(0xFFFF6E8D) else onBackdropColor,
+                            iconSize = if (isCompactContainer) 23.dp else 25.dp,
+                            reducedMotion = reducedMotion
                         )
                     }
-                    LikeBurstIcon(
-                        isFavorite = isFavourite,
-                        tint = if (isFavourite) Color(0xFFFF6E8D) else onBackdropColor,
-                        iconSize = if (isCompactContainer) 23.dp else 25.dp,
-                        reducedMotion = reducedMotion
-                    )
                 }
             }
         }

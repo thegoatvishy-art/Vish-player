@@ -134,7 +134,7 @@ class Phase2SettingsAndLauncherIconTest {
         composeRule.setContent {
             VishPlayerTheme(darkTheme = true, dynamicColor = false, amoledBlack = true) {
                 SettingsDetailScreen(
-                    category = SettingsCategory.APPEARANCE,
+                    category = SettingsCategory.CUSTOMIZATION,
                     viewModel = viewModel,
                     onBack = {},
                     onOpenUpdates = {},
@@ -145,8 +145,7 @@ class Phase2SettingsAndLauncherIconTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("settings_detail_appearance")
-            .performScrollToNode(hasTestTag("appearance_app_icon_group"))
+        composeRule.onNodeWithTag("settings_detail_customization").assertIsDisplayed()
         composeRule.onNodeWithTag("appearance_app_icon_group").assertIsDisplayed()
         composeRule.onNodeWithTag("app_icon_minimal_material").assertIsDisplayed()
         composeRule.onNodeWithTag("app_icon_original_premium").assertIsDisplayed().assertIsSelected()
@@ -206,19 +205,19 @@ class Phase2SettingsAndLauncherIconTest {
         }
         composeRule.waitForIdle()
 
-        val list = composeRule.onNodeWithTag("settings_root_list")
+        val list = composeRule.onNodeWithTag("settings_home_list")
 
-        list.performScrollToNode(hasTestTag("settings_coffee_row"))
+        list.performScrollToNode(hasTestTag("settings_card_buy_me_a_coffee"))
         composeRule.onNodeWithText("Buy Me a Coffee").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_coffee_row").performClick()
+        composeRule.onNodeWithTag("settings_card_buy_me_a_coffee").performClick()
 
-        list.performScrollToNode(hasTestTag("settings_updates_row"))
-        composeRule.onNodeWithText("Check for Update").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_updates_row").performClick()
+        list.performScrollToNode(hasTestTag("settings_card_updates"))
+        composeRule.onNodeWithText("Updates").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_card_updates").performClick()
 
-        list.performScrollToNode(hasTestTag("settings_creator_profile_row"))
+        list.performScrollToNode(hasTestTag("settings_card_connect"))
         composeRule.onNodeWithText("Connect").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_creator_profile_row").performClick()
+        composeRule.onNodeWithTag("settings_card_connect").performClick()
 
         assertEquals(1, coffeeOpened)
         assertEquals(1, updatesOpened)

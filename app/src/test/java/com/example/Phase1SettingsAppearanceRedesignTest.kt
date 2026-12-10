@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -83,17 +84,17 @@ class Phase1SettingsAppearanceRedesignTest {
         composeRule.onNodeWithTag("settings_back_button").assertIsDisplayed().performClick()
         assertEquals(1, backClicks)
 
-        composeRule.onNodeWithTag("settings_category_appearance").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("settings_root_list")
-            .performScrollToNode(hasTestTag("settings_category_player"))
-        composeRule.onNodeWithTag("settings_category_player").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("settings_card_appearance").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("settings_home_list")
+            .performScrollToNode(hasTestTag("settings_card_video_player"))
+        composeRule.onNodeWithTag("settings_card_video_player").assertIsDisplayed().performClick()
 
-        composeRule.onNodeWithTag("settings_root_list")
-            .performScrollToNode(hasTestTag("settings_category_about"))
-        composeRule.onNodeWithTag("settings_category_about").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("settings_home_list")
+            .performScrollToNode(hasTestTag("settings_card_about"))
+        composeRule.onNodeWithTag("settings_card_about").assertIsDisplayed().performClick()
 
         assertEquals(
-            listOf(SettingsCategory.APPEARANCE, SettingsCategory.PLAYER, SettingsCategory.ABOUT),
+            listOf(SettingsCategory.APPEARANCE, SettingsCategory.VIDEO_PLAYER, SettingsCategory.ABOUT),
             opened
         )
     }
@@ -137,27 +138,21 @@ class Phase1SettingsAppearanceRedesignTest {
         }
         composeRule.waitForIdle()
 
-        val list = composeRule.onNodeWithTag("settings_detail_appearance")
+        // When Liquid Glass is ON, expandable Liquid Glass Controls reveals all 7 controls
+        composeRule.onNodeWithTag("appearance_global_mode_glass").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("appearance_liquid_glass_expand").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
 
-        // When Liquid Glass is ON, customization panels and all 7 controls exist
-        composeRule.onNodeWithTag("liquid_glass_master_switch").assertIsDisplayed().assertIsOn()
-        composeRule.onNodeWithTag("glass_live_preview").assertIsDisplayed()
+        composeRule.onNodeWithTag("glass_frost_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("glass_opacity_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("glass_edge_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("glass_strength_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("glass_depth_switch").performScrollTo().assertIsDisplayed().assertIsOff()
+        composeRule.onNodeWithTag("glass_chromatic_switch").performScrollTo().assertIsDisplayed().assertIsOff()
+        composeRule.onNodeWithTag("glass_glow_switch").performScrollTo().assertIsDisplayed().assertIsOff()
 
-        list.performScrollToNode(hasTestTag("glass_customization_panel"))
-        composeRule.onNodeWithTag("glass_customization_panel").assertIsDisplayed()
-        composeRule.onNodeWithTag("glass_frost_slider").assertIsDisplayed()
-        composeRule.onNodeWithTag("glass_opacity_slider").assertIsDisplayed()
-        composeRule.onNodeWithTag("glass_refraction_edge_slider").assertIsDisplayed()
-        composeRule.onNodeWithTag("glass_refraction_strength_slider").assertIsDisplayed()
-
-        list.performScrollToNode(hasTestTag("glass_effects_panel"))
-        composeRule.onNodeWithTag("glass_depth_switch").assertIsDisplayed().assertIsOff()
-        composeRule.onNodeWithTag("glass_chromatic_switch").assertIsDisplayed().assertIsOff()
-        composeRule.onNodeWithTag("glass_glow_switch").assertIsDisplayed().assertIsOff()
-
-        // Scroll back to master toggle and turn Liquid Glass OFF -> switches to Material 3 and hides Glass controls
-        list.performScrollToNode(hasTestTag("liquid_glass_master_switch"))
-        composeRule.onNodeWithTag("liquid_glass_master_switch").performClick()
+        // Switch Surface Style back to Material 3 -> hides Liquid Glass controls
+        composeRule.onNodeWithTag("appearance_global_mode_material_3").performScrollTo().performClick()
         composeRule.waitForIdle()
         runBlocking {
             withTimeout(5_000) {
@@ -169,9 +164,8 @@ class Phase1SettingsAppearanceRedesignTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("liquid_glass_master_switch").assertIsOff()
-        composeRule.onNodeWithTag("glass_customization_panel").assertDoesNotExist()
-        composeRule.onNodeWithTag("glass_effects_panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("appearance_liquid_glass_expand").assertDoesNotExist()
+        composeRule.onNodeWithTag("glass_frost_slider").assertDoesNotExist()
 
         // All 7 saved Glass preferences must remain intact in DataStore!
         val reloaded = runBlocking { PreferencesRepository(app).preferencesFlow.first() }
@@ -420,28 +414,10 @@ class Phase1SettingsAppearanceRedesignTest {
         }
         composeRule.waitForIdle()
 
-        val list = composeRule.onNodeWithTag("settings_detail_appearance")
-        list.performScrollToNode(hasTestTag("appearance_theme_mode_group"))
-        composeRule.onNodeWithTag("theme_mode_light").assertIsDisplayed()
-        composeRule.onNodeWithTag("theme_mode_system").assertIsDisplayed().assertIsSelected()
-        composeRule.onNodeWithTag("theme_mode_dark").assertIsDisplayed()
-        composeRule.onNodeWithTag("theme_mode_amoled_black").assertIsDisplayed()
-
-        list.performScrollToNode(hasTestTag("haptics_enabled_switch"))
-        composeRule.onNodeWithTag("haptics_enabled_switch").assertIsDisplayed()
-
-        list.performScrollToNode(hasTestTag("new_video_label_switch"))
-        composeRule.onNodeWithTag("new_video_label_switch").assertIsDisplayed()
-        composeRule.onNodeWithTag("new_video_days_7").assertIsDisplayed()
-
-        list.performScrollToNode(hasTestTag("show_video_thumbnails_switch"))
-        composeRule.onNodeWithTag("show_video_thumbnails_switch").assertIsDisplayed()
-        composeRule.onNodeWithTag("thumb_gen_android_first").assertIsDisplayed()
-        composeRule.onNodeWithTag("thumb_gen_native_fallback_only").assertIsDisplayed()
-        composeRule.onNodeWithTag("thumb_strategy_smart_embedded_36").assertIsDisplayed()
-
-        list.performScrollToNode(hasTestTag("tap_thumbnail_to_select_switch"))
-        composeRule.onNodeWithTag("tap_thumbnail_to_select_switch").assertIsDisplayed()
-        composeRule.onNodeWithTag("show_network_thumbnails_switch").assertIsDisplayed()
+        composeRule.onNodeWithTag("theme_mode_light").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("theme_mode_system").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("theme_mode_dark").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("theme_mode_amoled_black").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("appearance_overall_settings_header").performScrollTo().assertIsDisplayed()
     }
 }

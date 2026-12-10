@@ -646,6 +646,8 @@ fun VideoPlayerScreen(
             onUpdateVerticalPosition = { slot, frac ->
                 playerViewModel.updateSubtitleVerticalPosition(slot, frac)
             },
+            customFontUri = uiState.preferences.selectedSubtitleFontUri,
+            overrideAssSsa = uiState.preferences.overrideAssSsaSubtitles,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -800,7 +802,10 @@ fun VideoPlayerScreen(
                         }
                     }
 
-                    if (isLandscapeLayout) {
+                    val topRightControls = uiState.preferences.videoTopRightControls
+                    val buttonConfigs = uiState.preferences.playerControlButtonsConfig
+
+                    if (isLandscapeLayout && com.example.data.model.VideoTopRightControlId.ORIENTATION_LOCK in topRightControls) {
                         PlayerCompactIconToggle(
                             icon = if (uiState.orientationMode == ScreenOrientationMode.LANDSCAPE) {
                                 VishIcons.ScreenLockLandscape
@@ -826,8 +831,9 @@ fun VideoPlayerScreen(
                         Spacer(Modifier.width(6.dp))
                     }
 
-                    val buttonConfigs = uiState.preferences.playerControlButtonsConfig
-                    if (buttonConfigs.isVisible(VideoPlayerControlButtonId.DECODER_HW)) {
+                    if (com.example.data.model.VideoTopRightControlId.DECODER in topRightControls &&
+                        buttonConfigs.isVisible(VideoPlayerControlButtonId.DECODER_HW)
+                    ) {
                         VideoPlayerDecoderCircleButton(
                             decoderMode = uiState.videoDecoderMode,
                             barEffectiveAppearance = controlsAppearance,
@@ -841,62 +847,109 @@ fun VideoPlayerScreen(
                             insideGlassBar = false,
                             testTag = "player_decoder_button"
                         )
+                        Spacer(Modifier.width(6.dp))
                     }
 
-                    Spacer(Modifier.width(6.dp))
-                    com.example.ui.components.VishGlassIconButton(
-                        icon = VishIcons.Audiotrack,
-                        contentDescription = stringResource(R.string.player_audio),
-                        isActive = uiState.externalAudioUri != null,
-                        tint = Color.White,
-                        activeTint = MaterialTheme.colorScheme.primary,
-                        isOnDarkMediaBackdrop = true,
-                        reducedMotion = controlsReducedMotion,
-                        forceGlass = controlsVisuals.isGlass,
-                        glassOpacity = controlsAppearance.opacity,
-                        glassBlurDp = controlsAppearance.glassBlurDp,
-                        onClick = {
-                            activeSheet = PlayerSheetType.AUDIO
-                            bumpInteraction()
-                        },
-                        modifier = Modifier.testTag("player_audio_button")
-                    )
+                    if (com.example.data.model.VideoTopRightControlId.SPEED in topRightControls) {
+                        com.example.ui.components.VishGlassIconButton(
+                            icon = VishIcons.Speed,
+                            contentDescription = "Playback speed",
+                            isActive = kotlin.math.abs(uiState.playbackSpeed - 1.0f) >= 0.02f,
+                            tint = Color.White,
+                            activeTint = MaterialTheme.colorScheme.primary,
+                            isOnDarkMediaBackdrop = true,
+                            reducedMotion = controlsReducedMotion,
+                            forceGlass = controlsVisuals.isGlass,
+                            glassOpacity = controlsAppearance.opacity,
+                            glassBlurDp = controlsAppearance.glassBlurDp,
+                            onClick = {
+                                activeSheet = PlayerSheetType.SPEED
+                                bumpInteraction()
+                            },
+                            modifier = Modifier.testTag("player_top_speed_button")
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
 
-                    Spacer(Modifier.width(4.dp))
-                    com.example.ui.components.VishGlassIconButton(
-                        icon = VishIcons.Subtitles,
-                        contentDescription = stringResource(R.string.player_subtitles),
-                        isActive = uiState.hasAnyActiveSubtitle,
-                        tint = Color.White,
-                        activeTint = MaterialTheme.colorScheme.primary,
-                        isOnDarkMediaBackdrop = true,
-                        reducedMotion = controlsReducedMotion,
-                        forceGlass = controlsVisuals.isGlass,
-                        glassOpacity = controlsAppearance.opacity,
-                        glassBlurDp = controlsAppearance.glassBlurDp,
-                        onClick = {
-                            activeSheet = PlayerSheetType.SUBTITLES
-                            bumpInteraction()
-                        },
-                        modifier = Modifier.testTag("player_subtitles_button")
-                    )
+                    if (com.example.data.model.VideoTopRightControlId.PIP in topRightControls && uiState.preferences.pipEnabled) {
+                        com.example.ui.components.VishGlassIconButton(
+                            icon = VishIcons.PictureInPictureAlt,
+                            contentDescription = "Picture-in-Picture",
+                            tint = Color.White,
+                            activeTint = MaterialTheme.colorScheme.primary,
+                            isOnDarkMediaBackdrop = true,
+                            reducedMotion = controlsReducedMotion,
+                            forceGlass = controlsVisuals.isGlass,
+                            glassOpacity = controlsAppearance.opacity,
+                            glassBlurDp = controlsAppearance.glassBlurDp,
+                            onClick = {
+                                onEnterPip(uiState.videoWidth, uiState.videoHeight, uiState.isPlaying)
+                                bumpInteraction()
+                            },
+                            modifier = Modifier.testTag("player_top_pip_button")
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
 
-                    Spacer(Modifier.width(4.dp))
-                    com.example.ui.components.VishGlassIconButton(
-                        icon = Icons.Rounded.MoreVert,
-                        contentDescription = stringResource(R.string.player_more),
-                        tint = Color.White,
-                        isOnDarkMediaBackdrop = true,
-                        reducedMotion = controlsReducedMotion,
-                        forceGlass = controlsVisuals.isGlass,
-                        glassOpacity = controlsAppearance.opacity,
-                        glassBlurDp = controlsAppearance.glassBlurDp,
-                        onClick = {
-                            activeSheet = PlayerSheetType.MORE
-                            bumpInteraction()
-                        },
-                        modifier = Modifier.testTag("player_more_button")
-                    )
+                    if (com.example.data.model.VideoTopRightControlId.AUDIO_TRACK in topRightControls) {
+                        com.example.ui.components.VishGlassIconButton(
+                            icon = VishIcons.Audiotrack,
+                            contentDescription = stringResource(R.string.player_audio),
+                            isActive = uiState.externalAudioUri != null,
+                            tint = Color.White,
+                            activeTint = MaterialTheme.colorScheme.primary,
+                            isOnDarkMediaBackdrop = true,
+                            reducedMotion = controlsReducedMotion,
+                            forceGlass = controlsVisuals.isGlass,
+                            glassOpacity = controlsAppearance.opacity,
+                            glassBlurDp = controlsAppearance.glassBlurDp,
+                            onClick = {
+                                activeSheet = PlayerSheetType.AUDIO
+                                bumpInteraction()
+                            },
+                            modifier = Modifier.testTag("player_audio_button")
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+
+                    if (com.example.data.model.VideoTopRightControlId.SUBTITLES in topRightControls) {
+                        com.example.ui.components.VishGlassIconButton(
+                            icon = VishIcons.Subtitles,
+                            contentDescription = stringResource(R.string.player_subtitles),
+                            isActive = uiState.hasAnyActiveSubtitle,
+                            tint = Color.White,
+                            activeTint = MaterialTheme.colorScheme.primary,
+                            isOnDarkMediaBackdrop = true,
+                            reducedMotion = controlsReducedMotion,
+                            forceGlass = controlsVisuals.isGlass,
+                            glassOpacity = controlsAppearance.opacity,
+                            glassBlurDp = controlsAppearance.glassBlurDp,
+                            onClick = {
+                                activeSheet = PlayerSheetType.SUBTITLES
+                                bumpInteraction()
+                            },
+                            modifier = Modifier.testTag("player_subtitles_button")
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+
+                    if (com.example.data.model.VideoTopRightControlId.MORE in topRightControls) {
+                        com.example.ui.components.VishGlassIconButton(
+                            icon = Icons.Rounded.MoreVert,
+                            contentDescription = stringResource(R.string.player_more),
+                            tint = Color.White,
+                            isOnDarkMediaBackdrop = true,
+                            reducedMotion = controlsReducedMotion,
+                            forceGlass = controlsVisuals.isGlass,
+                            glassOpacity = controlsAppearance.opacity,
+                            glassBlurDp = controlsAppearance.glassBlurDp,
+                            onClick = {
+                                activeSheet = PlayerSheetType.MORE
+                                bumpInteraction()
+                            },
+                            modifier = Modifier.testTag("player_more_button")
+                        )
+                    }
                 }
 
                 // BOTTOM CONTROL DOCK:
@@ -974,6 +1027,7 @@ fun VideoPlayerScreen(
                         VishLiquidGlassSlider(
                             value = sliderFraction,
                             enabled = canSeek,
+                            seekBarStyle = uiState.preferences.videoSeekBarStyle,
                             onValueChangeStarted = {
                                 isScrubbingGestureActive = true
                                 didDragDuringScrub = false

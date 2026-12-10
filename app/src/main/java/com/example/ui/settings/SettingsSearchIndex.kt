@@ -2,224 +2,299 @@ package com.example.ui.settings
 
 import com.example.data.model.SettingsCategory
 
-sealed class SettingsSearchTarget {
-    data class Category(val category: SettingsCategory) : SettingsSearchTarget()
-    data object Updates : SettingsSearchTarget()
-    data object CreatorProfile : SettingsSearchTarget()
-    data object BuyMeACoffee : SettingsSearchTarget()
+sealed interface SettingsSearchTarget {
+    data class Category(val category: SettingsCategory) : SettingsSearchTarget
+    data object Updates : SettingsSearchTarget
+    data object CreatorProfile : SettingsSearchTarget
+    data object BuyMeACoffee : SettingsSearchTarget
 }
 
 data class SettingsSearchEntry(
     val id: String,
     val title: String,
     val subtitle: String,
-    val sectionLabel: String,
+    val categoryLabel: String,
     val keywords: List<String>,
     val target: SettingsSearchTarget
 )
 
-fun buildSettingsSearchCatalog(): List<SettingsSearchEntry> = listOf(
-    SettingsSearchEntry(
-        id = "appearance",
-        title = SettingsCategory.APPEARANCE.title,
-        subtitle = "Liquid Glass, themes, AMOLED Black, app icons, thumbnails & haptics",
-        sectionLabel = "UI & Appearance",
-        keywords = listOf(
-            "global appearance", "material 3", "glass", "liquid glass", "frost", "backdrop opacity",
-            "refraction", "edge width", "refraction strength", "depth effect", "chromatic aberration",
-            "glass glow", "theme", "light", "dark", "amoled", "black", "system", "dynamic color",
-            "material you", "accent", "palette", "app icon", "custom icon", "launcher",
-            "material premium", "glass premium", "liquid crystal", "frosted obsidian",
-            "aurora prism", "reduced motion", "reduce motion", "artwork", "wavy",
-            "new video", "unplayed", "badge", "label", "days",
-            "thumbnail", "thumbnails", "generator", "android thumbnails", "native fallback",
-            "strategy", "smart", "tap thumbnail", "select", "network thumbnails",
-            "haptics", "vibration", "tactile"
+object SettingsSearchIndex {
+
+    val entries: List<SettingsSearchEntry> = listOf(
+        // 1. Appearance
+        SettingsSearchEntry(
+            id = "theme_mode",
+            title = "App Theme & AMOLED Black",
+            subtitle = "System Default, Light, Dark, and pure AMOLED Black",
+            categoryLabel = "Appearance",
+            keywords = listOf("theme", "dark", "light", "system", "amoled", "oled", "black", "appearance"),
+            target = SettingsSearchTarget.Category(SettingsCategory.APPEARANCE)
         ),
-        target = SettingsSearchTarget.Category(SettingsCategory.APPEARANCE)
-    ),
-    SettingsSearchEntry(
-        id = "liquid_glass",
-        title = "Liquid Glass Customization",
-        subtitle = "Frost, backdrop opacity, refraction, depth, chromatic aberration & glow",
-        sectionLabel = "Appearance",
-        keywords = listOf(
-            "liquid glass", "glass", "frost", "blur", "opacity", "refraction",
-            "edge width", "strength", "depth", "chromatic", "aberration", "glow", "material 3"
+        SettingsSearchEntry(
+            id = "liquid_glass",
+            title = "Liquid Glass & Material 3",
+            subtitle = "Switch global surface mode and customize blur, frost, and refraction",
+            categoryLabel = "Appearance",
+            keywords = listOf("glass", "liquid", "material", "frost", "blur", "refraction", "glow"),
+            target = SettingsSearchTarget.Category(SettingsCategory.APPEARANCE)
         ),
-        target = SettingsSearchTarget.Category(SettingsCategory.APPEARANCE)
-    ),
-    SettingsSearchEntry(
-        id = "thumbnails_settings",
-        title = "Thumbnails & New Video Labels",
-        subtitle = "Thumbnail generator, Smart 36% strategy, tap-to-select & unplayed NEW labels",
-        sectionLabel = "Appearance",
-        keywords = listOf(
-            "thumbnail", "thumbnails", "generator", "strategy", "smart", "midpoint",
-            "tap thumbnail", "network thumbnails", "mobile data", "new video", "unplayed", "badge"
+        SettingsSearchEntry(
+            id = "accent_palette",
+            title = "Material You & Accent Palette",
+            subtitle = "Dynamic wallpaper colors and expressive color presets",
+            categoryLabel = "Appearance",
+            keywords = listOf("material you", "dynamic color", "wallpaper", "accent", "palette", "color"),
+            target = SettingsSearchTarget.Category(SettingsCategory.APPEARANCE)
         ),
-        target = SettingsSearchTarget.Category(SettingsCategory.APPEARANCE)
-    ),
-    SettingsSearchEntry(
-        id = "haptics_settings",
-        title = "Haptics",
-        subtitle = "Global tactile vibration feedback across controls",
-        sectionLabel = "Appearance",
-        keywords = listOf("haptics", "haptic", "vibration", "tactile", "feedback"),
-        target = SettingsSearchTarget.Category(SettingsCategory.APPEARANCE)
-    ),
-    SettingsSearchEntry(
-        id = "dock_customization",
-        title = SettingsCategory.DOCK.title,
-        subtitle = "Main dock, control pill, mini player, Liquid Glass & opacity",
-        sectionLabel = "UI & Appearance",
-        keywords = listOf(
-            "dock", "pill", "glass", "liquid glass", "blur", "opacity", "transparency",
-            "corner radius", "length", "mini player", "music control", "material 3", "reset dock"
+        SettingsSearchEntry(
+            id = "overall_settings",
+            title = "Overall Corner Radius & Opacity",
+            subtitle = "Global corner radius and surface transparency across UI elements",
+            categoryLabel = "Appearance",
+            keywords = listOf("overall", "corner", "radius", "opacity", "transparency", "global", "roundness"),
+            target = SettingsSearchTarget.Category(SettingsCategory.APPEARANCE)
         ),
-        target = SettingsSearchTarget.Category(SettingsCategory.DOCK)
-    ),
-    SettingsSearchEntry(
-        id = "player_layout",
-        title = SettingsCategory.PLAYER_LAYOUT.title,
-        subtitle = "Video controls styling, orientation, aspect ratio & shortcuts",
-        sectionLabel = "UI & Appearance",
-        keywords = listOf(
-            "player layout", "controls", "glass controls", "orientation", "landscape", "portrait",
-            "aspect ratio", "shortcuts", "bottom bar", "lock", "zoom", "pip"
+
+        // 2. Customization
+        SettingsSearchEntry(
+            id = "launcher_icon",
+            title = "App Icon Style",
+            subtitle = "Choose launcher icon design for VISH PLAYER",
+            categoryLabel = "Customization",
+            keywords = listOf("icon", "launcher", "logo", "home screen", "app icon"),
+            target = SettingsSearchTarget.Category(SettingsCategory.CUSTOMIZATION)
         ),
-        target = SettingsSearchTarget.Category(SettingsCategory.PLAYER_LAYOUT)
-    ),
-    SettingsSearchEntry(
-        id = "player",
-        title = SettingsCategory.PLAYER.title,
-        subtitle = "Resume playback, custom zoom, PiP & video background play",
-        sectionLabel = "Playback & Controls",
-        keywords = listOf(
-            "player", "video", "resume", "remember position", "custom zoom", "picture in picture",
-            "pip", "background play", "orientation", "aspect"
+        SettingsSearchEntry(
+            id = "video_thumbnails",
+            title = "Video Thumbnails & New Labels",
+            subtitle = "Thumbnail generator, smart frame capture, and new video badges",
+            categoryLabel = "Customization",
+            keywords = listOf("thumbnail", "preview", "new label", "badge", "network thumbnails", "select"),
+            target = SettingsSearchTarget.Category(SettingsCategory.CUSTOMIZATION)
         ),
-        target = SettingsSearchTarget.Category(SettingsCategory.PLAYER)
-    ),
-    SettingsSearchEntry(
-        id = "audio",
-        title = SettingsCategory.AUDIO.title,
-        subtitle = "Audio focus, hardware/software audio decoder & background music",
-        sectionLabel = "Playback & Controls",
-        keywords = listOf(
-            "audio", "sound", "focus", "headphones", "background music", "decoder", "sync", "track"
+        SettingsSearchEntry(
+            id = "motion_haptics",
+            title = "Haptics, Motion & Media Visuals",
+            subtitle = "Dynamic artwork backdrop, artwork animation, haptics, and reduced motion",
+            categoryLabel = "Customization",
+            keywords = listOf("haptic", "vibration", "reduced motion", "artwork", "animation", "visuals"),
+            target = SettingsSearchTarget.Category(SettingsCategory.CUSTOMIZATION)
         ),
-        target = SettingsSearchTarget.Category(SettingsCategory.AUDIO)
-    ),
-    SettingsSearchEntry(
-        id = "gestures",
-        title = SettingsCategory.GESTURES.title,
-        subtitle = "Double-tap seek, hold & swipe speed, brightness, volume & zoom",
-        sectionLabel = "Playback & Controls",
-        keywords = listOf(
-            "gestures", "double tap", "seek", "long press", "speed", "hold", "swipe",
-            "brightness", "volume", "pinch", "zoom", "2x", "4x"
+
+        // 3. Layouts
+        SettingsSearchEntry(
+            id = "dock_layout",
+            title = "Dock Layout & Height From Bottom",
+            subtitle = "Dock length, height from bottom, icon scale, and selection indicator style",
+            categoryLabel = "Layouts",
+            keywords = listOf("dock", "layout", "height", "bottom", "scale", "indicator", "length", "pill"),
+            target = SettingsSearchTarget.Category(SettingsCategory.LAYOUTS)
         ),
-        target = SettingsSearchTarget.Category(SettingsCategory.GESTURES)
-    ),
-    SettingsSearchEntry(
-        id = "subtitles",
-        title = SettingsCategory.SUBTITLES.title,
-        subtitle = "Dual subtitles, font size, colors, outline & vertical position",
-        sectionLabel = "Playback & Controls",
-        keywords = listOf(
-            "subtitles", "captions", "srt", "vtt", "dual", "primary", "secondary", "font", "delay"
+        SettingsSearchEntry(
+            id = "mini_player_layout",
+            title = "Mini Player Layout & Control Order",
+            subtitle = "Mini player length, width, control visibility & ordering, background style",
+            categoryLabel = "Layouts",
+            keywords = listOf("mini player", "popup", "order", "length", "width", "background", "controls"),
+            target = SettingsSearchTarget.Category(SettingsCategory.LAYOUTS)
         ),
-        target = SettingsSearchTarget.Category(SettingsCategory.SUBTITLES)
-    ),
-    SettingsSearchEntry(
-        id = "library",
-        title = SettingsCategory.LIBRARY.title,
-        subtitle = "Auto-scan library, sorting, SAF folders & playback history",
-        sectionLabel = "File Management",
-        keywords = listOf(
-            "library", "storage", "folders", "saf", "scan", "sort", "history", "clear history", "files"
+        SettingsSearchEntry(
+            id = "music_pill_layout",
+            title = "Music Player Pill & Favorite Position",
+            subtitle = "Music control pill length and relocate favorite icon to top bar",
+            categoryLabel = "Layouts",
+            keywords = listOf("music pill", "favorite", "heart", "favourite", "control pill", "top bar"),
+            target = SettingsSearchTarget.Category(SettingsCategory.LAYOUTS)
         ),
-        target = SettingsSearchTarget.Category(SettingsCategory.LIBRARY)
-    ),
-    SettingsSearchEntry(
-        id = "codecs",
-        title = SettingsCategory.CODECS.title,
-        subtitle = "HW, HW+ and SW decoders, network buffering & stream profiles",
-        sectionLabel = "Media Settings",
-        keywords = listOf(
-            "codecs", "hardware", "software", "hw", "hw+", "sw", "decoder", "buffer", "network", "stream"
+
+        // 4. Video Player
+        SettingsSearchEntry(
+            id = "video_player_preview",
+            title = "Interactive Video Player Controls",
+            subtitle = "Tap top-right or bottom-left preview regions to customize controls",
+            categoryLabel = "Video Player",
+            keywords = listOf("video player", "controls", "layout", "shortcuts", "top right", "bottom left", "preview"),
+            target = SettingsSearchTarget.Category(SettingsCategory.VIDEO_PLAYER)
         ),
-        target = SettingsSearchTarget.Category(SettingsCategory.CODECS)
-    ),
-    SettingsSearchEntry(
-        id = "music_player",
-        title = SettingsCategory.MUSIC_PLAYER.title,
-        subtitle = "Mini player popup, lyrics display, translation & playback speed",
-        sectionLabel = "Media Settings",
-        keywords = listOf(
-            "music", "popup", "mini player", "lyrics", "translation", "lrc", "ttml", "songs", "audio"
+        SettingsSearchEntry(
+            id = "video_seek_bar_style",
+            title = "Seek Bar Style & Controls Opacity",
+            subtitle = "Choose Wavy, Thick, or Liquid iOS seek bar and controls transparency",
+            categoryLabel = "Video Player",
+            keywords = listOf("seek bar", "wavy", "thick", "liquid ios", "scrubber", "opacity", "transparency"),
+            target = SettingsSearchTarget.Category(SettingsCategory.VIDEO_PLAYER)
         ),
-        target = SettingsSearchTarget.Category(SettingsCategory.MUSIC_PLAYER)
-    ),
-    SettingsSearchEntry(
-        id = "check_for_update",
-        title = "Check for Update",
-        subtitle = "GitHub Releases updates & device codec diagnostics",
-        sectionLabel = "About & Support",
-        keywords = listOf("update", "version", "github", "release", "changelog", "diagnostics", "apk"),
-        target = SettingsSearchTarget.Updates
-    ),
-    SettingsSearchEntry(
-        id = "connect",
-        title = "Connect",
-        subtitle = "VISHY • Creator Profile, Instagram & GitHub",
-        sectionLabel = "About & Support",
-        keywords = listOf("connect", "creator", "profile", "vishy", "vishay", "vikas", "instagram", "github", "contact"),
-        target = SettingsSearchTarget.CreatorProfile
-    ),
-    SettingsSearchEntry(
-        id = "buy_me_a_coffee",
-        title = "Buy Me a Coffee",
-        subtitle = "Support ongoing VISH PLAYER development",
-        sectionLabel = "About & Support",
-        keywords = listOf("coffee", "donate", "support", "sponsor", "tip"),
-        target = SettingsSearchTarget.BuyMeACoffee
+        SettingsSearchEntry(
+            id = "preferred_audio_track",
+            title = "Preferred Audio Track & Long Press Speed",
+            subtitle = "Auto-select Hindi or preferred audio language and hold-to-speed multiplier",
+            categoryLabel = "Video Player",
+            keywords = listOf("preferred track", "audio language", "hindi", "long press", "speed", "2x", "pip", "resume"),
+            target = SettingsSearchTarget.Category(SettingsCategory.VIDEO_PLAYER)
+        ),
+
+        // 5. Music Player
+        SettingsSearchEntry(
+            id = "music_mini_settings",
+            title = "Mini Player Display & Progress Intensity",
+            subtitle = "Show floating mini player, artwork, title, artist, and progress color intensity",
+            categoryLabel = "Music Player",
+            keywords = listOf("mini player", "artwork", "progress", "intensity", "title", "artist", "floating"),
+            target = SettingsSearchTarget.Category(SettingsCategory.MUSIC_PLAYER)
+        ),
+        SettingsSearchEntry(
+            id = "music_lyrics_settings",
+            title = "Lyrics Providers & Animations",
+            subtitle = "Synced sources, scroll smoothness, inactive dim, bounce, and word-sync",
+            categoryLabel = "Music Player",
+            keywords = listOf("lyrics", "lrc", "word synced", "bounce", "scroll", "dim", "provider", "lrclib", "betterlyrics"),
+            target = SettingsSearchTarget.Category(SettingsCategory.MUSIC_PLAYER)
+        ),
+        SettingsSearchEntry(
+            id = "music_gestures_settings",
+            title = "Music Player Gestures",
+            subtitle = "Double-tap center play/pause and left/right seek interval (5s–30s)",
+            categoryLabel = "Music Player",
+            keywords = listOf("music gestures", "double tap", "seek", "interval", "center", "play pause"),
+            target = SettingsSearchTarget.Category(SettingsCategory.MUSIC_PLAYER)
+        ),
+
+        // 6. Subtitles
+        SettingsSearchEntry(
+            id = "subtitles_language_ass",
+            title = "Preferred Subtitle Language & ASS Override",
+            subtitle = "Default English track selection and force override ASS/SSA styling",
+            categoryLabel = "Subtitles",
+            keywords = listOf("subtitles", "language", "english", "ass", "ssa", "override", "captions"),
+            target = SettingsSearchTarget.Category(SettingsCategory.SUBTITLES)
+        ),
+        SettingsSearchEntry(
+            id = "subtitles_fonts_sources",
+            title = "Subtitle Fonts, Sources & Colors",
+            subtitle = "Fonts folder, custom .ttf/.otf font picker, subtitle sources, sizes, and colors",
+            categoryLabel = "Subtitles",
+            keywords = listOf("font", "ttf", "otf", "subtitle sources", "size", "color", "primary", "secondary"),
+            target = SettingsSearchTarget.Category(SettingsCategory.SUBTITLES)
+        ),
+
+        // 7. Folders
+        SettingsSearchEntry(
+            id = "folders_blacklist_filter",
+            title = "Blacklist Folders & Scan Filters",
+            subtitle = "Hide folders from library, hidden folder scan, and filter small files",
+            categoryLabel = "Folders",
+            keywords = listOf("folders", "blacklist", "hidden", "small files", "filter", "scan", "library"),
+            target = SettingsSearchTarget.Category(SettingsCategory.FOLDERS)
+        ),
+        SettingsSearchEntry(
+            id = "folders_rescan_cache",
+            title = "Force Rescan & Clear Cache",
+            subtitle = "Re-index device videos and audio or clear regeneratable thumbnail caches",
+            categoryLabel = "Folders",
+            keywords = listOf("rescan", "refresh", "clear cache", "cache", "storage", "thumbnails"),
+            target = SettingsSearchTarget.Category(SettingsCategory.FOLDERS)
+        ),
+
+        // 8. Codecs
+        SettingsSearchEntry(
+            id = "codecs_capabilities",
+            title = "Codecs & Decoder Capabilities",
+            subtitle = "Real device HW/SW video, audio, subtitle, and container support diagnostics",
+            categoryLabel = "Codecs",
+            keywords = listOf("codec", "decoder", "hw", "hw+", "sw", "hevc", "av1", "vp9", "ac3", "dts", "mkv", "buffer"),
+            target = SettingsSearchTarget.Category(SettingsCategory.CODECS)
+        ),
+
+        // 9. Backup & Restore
+        SettingsSearchEntry(
+            id = "backup_restore",
+            title = "Backup & Restore Settings",
+            subtitle = "Export validated JSON settings backup or restore from file",
+            categoryLabel = "Backup & Restore",
+            keywords = listOf("backup", "restore", "export", "import", "json", "save settings"),
+            target = SettingsSearchTarget.Category(SettingsCategory.BACKUP_RESTORE)
+        ),
+
+        // 10. Updates
+        SettingsSearchEntry(
+            id = "updates",
+            title = "App Updates",
+            subtitle = "Check GitHub releases and automatic update notifications",
+            categoryLabel = "Updates",
+            keywords = listOf("update", "version", "release", "github", "apk", "download"),
+            target = SettingsSearchTarget.Updates
+        ),
+
+        // 11. Connect
+        SettingsSearchEntry(
+            id = "connect",
+            title = "Connect with Creator",
+            subtitle = "Instagram, GitHub repository, and project updates",
+            categoryLabel = "Connect",
+            keywords = listOf("connect", "creator", "developer", "instagram", "github", "social", "profile"),
+            target = SettingsSearchTarget.CreatorProfile
+        ),
+
+        // 12. Buy Me a Coffee
+        SettingsSearchEntry(
+            id = "buy_me_a_coffee",
+            title = "Buy Me a Coffee",
+            subtitle = "Support VISH PLAYER development",
+            categoryLabel = "Buy Me a Coffee",
+            keywords = listOf("coffee", "buy me a coffee", "donate", "support", "tip"),
+            target = SettingsSearchTarget.BuyMeACoffee
+        ),
+
+        // 13. About
+        SettingsSearchEntry(
+            id = "about_diagnostics",
+            title = "About, Diagnostics, Feedback & Report",
+            subtitle = "App info, opt-in diagnostics toggle, send feedback, or report a bug",
+            categoryLabel = "About",
+            keywords = listOf("about", "diagnostics", "logs", "feedback", "report", "bug", "version", "credits"),
+            target = SettingsSearchTarget.Category(SettingsCategory.ABOUT)
+        )
     )
-)
 
-fun filterSettingsSearchEntries(
-    query: String,
-    catalog: List<SettingsSearchEntry> = buildSettingsSearchCatalog()
-): List<SettingsSearchEntry> {
-    val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
-    if (tokens.isEmpty()) return catalog
-
-    return catalog
-        .mapNotNull { entry ->
+    fun search(query: String): List<SettingsSearchEntry> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val tokens = trimmed.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return emptyList()
+        return entries.mapNotNull { entry ->
             val titleLower = entry.title.lowercase()
             val subtitleLower = entry.subtitle.lowercase()
-            val sectionLower = entry.sectionLabel.lowercase()
+            val categoryLower = entry.categoryLabel.lowercase()
             val keywordsLower = entry.keywords.map { it.lowercase() }
-
             val matchesAll = tokens.all { token ->
                 titleLower.contains(token) ||
                     subtitleLower.contains(token) ||
-                    sectionLower.contains(token) ||
+                    categoryLower.contains(token) ||
                     keywordsLower.any { it.contains(token) }
             }
             if (!matchesAll) return@mapNotNull null
-
-            val score = tokens.sumOf { token ->
-                when {
-                    titleLower.startsWith(token) -> 4
-                    titleLower.contains(token) -> 3
-                    keywordsLower.any { it.startsWith(token) } -> 2
-                    else -> 1
-                }
+            val score = when {
+                titleLower.startsWith(trimmed.lowercase()) -> 100
+                titleLower.contains(trimmed.lowercase()) -> 80
+                keywordsLower.any { it == trimmed.lowercase() } -> 70
+                categoryLower.contains(trimmed.lowercase()) -> 50
+                else -> 30
             }
             entry to score
         }
-        .sortedByDescending { it.second }
-        .map { it.first }
+            .sortedByDescending { it.second }
+            .map { it.first }
+    }
 }
+
+fun buildSettingsSearchCatalog(): List<SettingsSearchEntry> = SettingsSearchIndex.entries
+
+fun filterSettingsSearchEntries(
+    query: String,
+    catalog: List<SettingsSearchEntry> = SettingsSearchIndex.entries
+): List<SettingsSearchEntry> {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return catalog
+    return SettingsSearchIndex.search(trimmed)
+}
+

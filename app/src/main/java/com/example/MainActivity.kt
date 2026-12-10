@@ -631,8 +631,7 @@ private fun VishPlayerNavRoot(
             }
         ) { backStackEntry ->
             val route = backStackEntry.toRoute<SettingsDetailRoute>()
-            val category = SettingsCategory.entries.find { it.name == route.categoryId }
-                ?: SettingsCategory.APPEARANCE
+            val category = SettingsCategory.fromRouteId(route.categoryId)
             SettingsDetailScreen(
                 category = category,
                 viewModel = libraryViewModel,

@@ -139,18 +139,7 @@ internal fun playerContainerFrame(
 }
 
 internal fun musicMiniPillHeightDp(popupConfig: PopupPlayerConfig): Dp {
-    val verticalPad = when (popupConfig.sizePreset) {
-        PopupSizePreset.COMPACT -> 6.dp
-        PopupSizePreset.STANDARD -> 8.dp
-        PopupSizePreset.LARGE -> 10.dp
-    }
-    val artworkSize = when (popupConfig.sizePreset) {
-        PopupSizePreset.COMPACT -> 38.dp
-        PopupSizePreset.STANDARD -> popupConfig.artworkSizeDp.coerceIn(38, 48).dp
-        PopupSizePreset.LARGE -> popupConfig.artworkSizeDp.coerceIn(44, 52).dp
-    }
-    val contentHeight = maxOf(artworkSize, 40.dp)
-    return contentHeight + verticalPad * 2
+    return popupConfig.clampedHeightDp.dp
 }
 
 private fun lerpFloat(start: Float, stop: Float, fraction: Float): Float =
@@ -583,7 +572,11 @@ fun UnifiedMusicOverlayHost(
 
     val scrubInteraction = remember { MutableInteractionSource() }
     val scrubReturnPoint = remember(track.uri) { ScrubReturnPoint() }
-    val coverSeek = rememberCoverSeek { deltaMs -> musicViewModel.seekBy(deltaMs) }
+    val coverSeek = rememberCoverSeek(
+        stepMs = preferences.musicDoubleTapSeekSec * 1000L,
+        enableCenterPlayPause = preferences.musicDoubleTapCenterPlayPause,
+        onCenterDoubleTap = { musicViewModel.togglePlayPause() }
+    ) { deltaMs -> musicViewModel.seekBy(deltaMs) }
 
     CompositionLocalProvider(
         LocalPlaybackSpeed provides musicState.playbackSpeed,
@@ -623,7 +616,7 @@ fun UnifiedMusicOverlayHost(
             val pillHeightDp = musicMiniPillHeightDp(preferences.popupPlayerConfig)
             val pillHeightPx = with(density) { pillHeightDp.toPx() }
             val pillBottomInsetPx = if (dockVisible) {
-                navBarBottomPx + dockPillHeightPx + with(density) { 24.dp.toPx() }
+                navBarBottomPx + dockPillHeightPx + with(density) { (14 + preferences.dockConfig.clampedBottomOffsetDp).dp.toPx() }
             } else {
                 navBarBottomPx + with(density) { 12.dp.toPx() }
             }
@@ -978,6 +971,7 @@ fun UnifiedMusicOverlayHost(
                                 },
                                 onQueueVisibilityChange = { isQueueSheetOpen = it },
                                 controlPillAppearance = preferences.effectiveMusicControlPillAppearance,
+                                hideFavoriteInMusicPill = preferences.hideFavoriteInMusicPill,
                                 longPressBoostBaseSpeed = preferences.longPressSpeed,
                                 onStartLongPressBoost = { musicViewModel.startLongPressSpeedBoost(it) },
                                 onUpdateLongPressBoostSpeed = { musicViewModel.updateLongPressBoostSpeed(it) },

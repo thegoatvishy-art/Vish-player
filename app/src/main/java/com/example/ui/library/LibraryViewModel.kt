@@ -60,10 +60,18 @@ import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoFolder
 import com.example.data.model.VideoItem
 import com.example.data.model.VideoPropertiesInfo
+import com.example.data.model.CodecCapabilityEntry
+import com.example.data.model.MiniPlayerControlId
+import com.example.data.model.SubtitleSourceProvider
+import com.example.data.model.VideoSeekBarStyle
+import com.example.data.model.VideoTopRightControlId
 import com.example.data.repository.MediaLibraryRepository
+import com.example.player.CodecCatalogInspector
 import com.example.player.DeviceDecoderInspector
+import com.example.util.BackupValidationResult
 import com.example.util.FormatUtils
 import com.example.util.LauncherIconManager
+import com.example.util.SettingsBackupManager
 import com.example.util.VideoThumbnailEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -116,7 +124,11 @@ data class LibraryUiState(
     val historyFilter: HistoryFilter = HistoryFilter.ALL,
     val unifiedSearchQuery: String = "",
     val unifiedSearchCategory: SearchCategory = SearchCategory.ALL,
-    val thumbnailCacheEpoch: Int = 0
+    val thumbnailCacheEpoch: Int = 0,
+    val allDiscoveredFolders: List<VideoFolder> = emptyList(),
+    val codecCapabilitiesCatalog: List<CodecCapabilityEntry> = emptyList(),
+    val isForceRescanning: Boolean = false,
+    val isClearingCache: Boolean = false
 ) {
     val isFolderSelectionMode: Boolean get() = selectedFolderIds.isNotEmpty()
     val isVideoSelectionMode: Boolean get() = selectedVideoUris.isNotEmpty()
@@ -162,6 +174,14 @@ private data class AuxLibraryMeta(
     val savedStreams: List<SavedStreamEntity>,
     val favouriteUris: Set<String>,
     val preferences: PlayerPreferences
+)
+
+private data class FolderFilterAndSortKey(
+    val sortOption: SortOption,
+    val sortOrder: SortOrder,
+    val blacklistedFolderIds: Set<String>,
+    val scanHiddenFolders: Boolean,
+    val minMediaFileSizeBytes: Long
 )
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
@@ -215,8 +235,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         viewModelScope.launch {
-            val caps = withContext(Dispatchers.Default) { DeviceDecoderInspector.inspect() }
-            _uiState.update { it.copy(decoderCapabilities = caps) }
+            val (caps, catalog) = withContext(Dispatchers.Default) {
+                DeviceDecoderInspector.inspect() to CodecCatalogInspector.inspectAll()
+            }
+            _uiState.update {
+                it.copy(
+                    decoderCapabilities = caps,
+                    codecCapabilitiesCatalog = catalog
+                )
+            }
         }
         viewModelScope.launch {
             val initialIcon = initialPreferences.launcherIcon
@@ -226,18 +253,26 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch {
             val distinctHistoryFlow = repository.allHistory.distinctUntilChanged()
-            val sortKeyFlow = prefsRepository.preferencesFlow
-                .map { it.sortOption to it.sortOrder }
+            val filterAndSortKeyFlow = prefsRepository.preferencesFlow
+                .map {
+                    FolderFilterAndSortKey(
+                        sortOption = it.sortOption,
+                        sortOrder = it.sortOrder,
+                        blacklistedFolderIds = it.blacklistedFolderIds,
+                        scanHiddenFolders = it.scanHiddenFolders,
+                        minMediaFileSizeBytes = it.minMediaFileSizeBytes
+                    )
+                }
                 .distinctUntilChanged()
 
             val sortedVideoDataFlow = combine(
                 rawFoldersFlow,
                 distinctHistoryFlow,
-                sortKeyFlow
-            ) { rawFolders, allHist, (sortOption, sortOrder) ->
+                filterAndSortKeyFlow
+            ) { rawFolders, allHist, key ->
                 librarySortRecomputeCountForTest.incrementAndGet()
                 val historyMap = allHist.associateBy { it.uri }
-                val enrichedFolders = rawFolders.map { folder ->
+                val enrichedAll = rawFolders.map { folder ->
                     val enrichedVideos = folder.videos.map { video ->
                         val saved = historyMap[video.uri]
                         if (saved != null) {
@@ -250,30 +285,56 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                             )
                         } else video
                     }
+                    folder.copy(videos = sortVideos(enrichedVideos, key.sortOption, key.sortOrder))
+                }
+                val filteredFolders = enrichedAll.mapNotNull { folder ->
+                    if (folder.id in key.blacklistedFolderIds) return@mapNotNull null
+                    if (!key.scanHiddenFolders && folder.name.startsWith(".")) return@mapNotNull null
+                    val filteredVideos = if (key.minMediaFileSizeBytes > 0L) {
+                        folder.videos.filter { video ->
+                            video.sizeBytes <= 0L || video.sizeBytes >= key.minMediaFileSizeBytes
+                        }
+                    } else {
+                        folder.videos
+                    }
+                    if (key.minMediaFileSizeBytes > 0L && filteredVideos.isEmpty() && folder.videos.isNotEmpty()) {
+                        return@mapNotNull null
+                    }
                     folder.copy(
-                        videos = sortVideos(enrichedVideos, sortOption, sortOrder)
+                        videos = filteredVideos,
+                        previewUri = filteredVideos.firstOrNull()?.uri ?: folder.previewUri
                     )
                 }
-                val sortedFolders = sortFolders(enrichedFolders, sortOption, sortOrder)
+                val sortedFolders = sortFolders(filteredFolders, key.sortOption, key.sortOrder)
                 val flatVideos = sortVideos(
                     sortedFolders.flatMap { it.videos },
-                    sortOption,
-                    sortOrder
+                    key.sortOption,
+                    key.sortOrder
                 )
-                sortedFolders to flatVideos
+                Triple(sortedFolders, flatVideos, sortFolders(enrichedAll, SortOption.NAME, SortOrder.ASCENDING))
             }.flowOn(Dispatchers.Default)
 
             val sortedAudioDataFlow = combine(
                 rawAudioFlow,
-                distinctHistoryFlow
-            ) { rawAudio, allHist ->
+                distinctHistoryFlow,
+                filterAndSortKeyFlow
+            ) { rawAudio, allHist, key ->
                 val historyMap = allHist.associateBy { it.uri }
-                val enrichedAudio = rawAudio.map { track ->
-                    val saved = historyMap[track.uri]
-                    if (saved != null) {
-                        track.copy(lastPositionMs = saved.lastPositionMs)
-                    } else track
-                }
+                val enrichedAudio = rawAudio
+                    .filter { track ->
+                        if (track.folderId in key.blacklistedFolderIds) return@filter false
+                        if (!key.scanHiddenFolders && track.folderName.startsWith(".")) return@filter false
+                        if (key.minMediaFileSizeBytes > 0L && track.sizeBytes in 1L until key.minMediaFileSizeBytes) {
+                            return@filter false
+                        }
+                        true
+                    }
+                    .map { track ->
+                        val saved = historyMap[track.uri]
+                        if (saved != null) {
+                            track.copy(lastPositionMs = saved.lastPositionMs)
+                        } else track
+                    }
                 val audioFolders = enrichedAudio
                     .groupBy { it.folderId }
                     .values
@@ -308,24 +369,26 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 sortedVideoDataFlow,
                 sortedAudioDataFlow,
                 auxMetaFlow
-            ) { videoPair, audioPair, aux ->
-                val (sortedFolders, flatVideos) = videoPair
+            ) { videoTriple, audioPair, aux ->
+                val (sortedFolders, flatVideos, allDiscovered) = videoTriple
                 val (enrichedAudio, audioFolders) = audioPair
                 val validFolderIds = sortedFolders.mapTo(HashSet()) { it.id }
                 val validVideoUris = flatVideos.mapTo(HashSet()) { it.uri }
                 val validAudioUris = enrichedAudio.mapTo(HashSet()) { it.uri }
                 Triple(
-                    Triple(sortedFolders, flatVideos, validFolderIds),
+                    Triple(sortedFolders, flatVideos, allDiscovered to validFolderIds),
                     Triple(enrichedAudio, audioFolders, validVideoUris to validAudioUris),
                     aux
                 )
             }.collect { (videoTriple, audioTriple, aux) ->
-                val (sortedFolders, flatVideos, validFolderIds) = videoTriple
+                val (sortedFolders, flatVideos, discoveredAndValid) = videoTriple
+                val (allDiscovered, validFolderIds) = discoveredAndValid
                 val (enrichedAudio, audioFolders, validUrisPair) = audioTriple
                 val (validVideoUris, validAudioUris) = validUrisPair
                 _uiState.update { state ->
                     state.copy(
                         folders = sortedFolders,
+                        allDiscoveredFolders = allDiscovered,
                         allVideos = flatVideos,
                         recentHistory = aux.recentHistory,
                         safFolders = aux.safFolders,
@@ -387,7 +450,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 if (!_uiState.value.hasCompletedInitialScan) {
                     _uiState.update { it.copy(isLoading = true) }
                 }
-                val scanned = repository.scanVideoFolders()
+                val scanned = repository.scanVideoFolders(_uiState.value.preferences.scanHiddenFolders)
                 if (!testFoldersOverrideActive) {
                     rawFoldersFlow.value = scanned
                 }
@@ -415,7 +478,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true) }
             try {
-                val scanned = repository.scanVideoFolders()
+                val scanned = repository.scanVideoFolders(_uiState.value.preferences.scanHiddenFolders)
                 rawFoldersFlow.value = scanned
             } catch (_: Exception) {
                 _uiState.update { it.copy(statusMessage = "Refresh failed. Try again.") }
@@ -468,7 +531,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         if (!isScanning.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
-                val scanned = repository.scanVideoFolders()
+                val scanned = repository.scanVideoFolders(_uiState.value.preferences.scanHiddenFolders)
                 rawFoldersFlow.value = scanned
             } catch (_: Exception) {
             } finally {
@@ -1491,6 +1554,254 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleFavourite(uri: String) {
         viewModelScope.launch { repository.toggleFavourite(uri) }
+    }
+
+    // --- Complete Settings Architecture Actions ---
+
+    fun setOverallCornerRadiusDp(radiusDp: Int) {
+        viewModelScope.launch { prefsRepository.setOverallCornerRadiusDp(radiusDp) }
+    }
+
+    fun setOverallSurfaceOpacity(opacity: Float) {
+        viewModelScope.launch { prefsRepository.setOverallSurfaceOpacity(opacity) }
+    }
+
+    fun setHideFavoriteInMusicPill(hide: Boolean) {
+        viewModelScope.launch { prefsRepository.setHideFavoriteInMusicPill(hide) }
+    }
+
+    fun setVideoSeekBarStyle(style: VideoSeekBarStyle) {
+        viewModelScope.launch { prefsRepository.setVideoSeekBarStyle(style) }
+    }
+
+    fun setPreferredAudioLanguage(langCode: String) {
+        viewModelScope.launch { prefsRepository.setPreferredAudioLanguage(langCode) }
+    }
+
+    fun setVideoTopRightControls(controls: List<VideoTopRightControlId>) {
+        viewModelScope.launch { prefsRepository.setVideoTopRightControls(controls) }
+    }
+
+    fun setMusicDoubleTapCenterPlayPause(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setMusicDoubleTapCenterPlayPause(enabled) }
+    }
+
+    fun setMusicDoubleTapSeekSec(seconds: Int) {
+        viewModelScope.launch { prefsRepository.setMusicDoubleTapSeekSec(seconds) }
+    }
+
+    fun toggleFolderBlacklisted(folderId: String) {
+        val current = _uiState.value.preferences.blacklistedFolderIds
+        val updated = if (folderId in current) current - folderId else current + folderId
+        viewModelScope.launch { prefsRepository.setBlacklistedFolderIds(updated) }
+    }
+
+    fun setBlacklistedFolderIds(folderIds: Set<String>) {
+        viewModelScope.launch { prefsRepository.setBlacklistedFolderIds(folderIds) }
+    }
+
+    fun setScanHiddenFolders(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setScanHiddenFolders(enabled)
+            refreshLibrarySilent()
+        }
+    }
+
+    fun setMinMediaFileSizeBytes(bytes: Long) {
+        viewModelScope.launch { prefsRepository.setMinMediaFileSizeBytes(bytes) }
+    }
+
+    fun forceRescanAllMedia() {
+        if (_uiState.value.isForceRescanning) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isForceRescanning = true) }
+            try {
+                val videos = if (testFoldersOverrideActive) {
+                    rawFoldersFlow.value
+                } else {
+                    repository.scanVideoFolders(_uiState.value.preferences.scanHiddenFolders)
+                }
+                val audios = if (testAudioOverrideActive) {
+                    rawAudioFlow.value
+                } else {
+                    repository.scanAudioTracks()
+                }
+                if (!testFoldersOverrideActive) rawFoldersFlow.value = videos
+                if (!testAudioOverrideActive) rawAudioFlow.value = audios
+                val videoCount = videos.sumOf { it.videos.size }
+                _uiState.update {
+                    it.copy(
+                        hasCompletedInitialScan = true,
+                        hasCompletedAudioScan = true,
+                        statusMessage = "Rescan complete: $videoCount video(s) & ${audios.size} song(s) indexed."
+                    )
+                }
+            } catch (_: Exception) {
+                _uiState.update { it.copy(statusMessage = "Rescan failed. Please try again.") }
+            } finally {
+                _uiState.update { it.copy(isForceRescanning = false) }
+            }
+        }
+    }
+
+    fun clearRegeneratableCaches() {
+        if (_uiState.value.isClearingCache) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isClearingCache = true) }
+            try {
+                val (freedBytes, epoch) = withContext(Dispatchers.IO) {
+                    var totalFreed = 0L
+                    val cacheDir = appContext.cacheDir
+                    if (cacheDir != null && cacheDir.exists()) {
+                        cacheDir.listFiles()?.forEach { child ->
+                            // Never delete pending downloaded APKs or databases; only regeneratable caches
+                            val name = child.name.lowercase(java.util.Locale.US)
+                            if (name.endsWith(".apk") || name.contains("update")) return@forEach
+                            totalFreed += deleteRecursivelyCountingBytes(child)
+                        }
+                    }
+                    val newEpoch = VideoThumbnailEngine.clearThumbnailCache(appContext)
+                    totalFreed to newEpoch
+                }
+                val readableSize = FormatUtils.formatFileSize(freedBytes.coerceAtLeast(0L))
+                _uiState.update {
+                    it.copy(
+                        thumbnailCacheEpoch = epoch,
+                        statusMessage = "Cache cleared ($readableSize freed). Media, playlists, and preferences were preserved."
+                    )
+                }
+            } catch (_: Exception) {
+                _uiState.update { it.copy(statusMessage = "Unable to clear cache completely.") }
+            } finally {
+                _uiState.update { it.copy(isClearingCache = false) }
+            }
+        }
+    }
+
+    private fun deleteRecursivelyCountingBytes(file: java.io.File): Long {
+        if (!file.exists()) return 0L
+        var freed = 0L
+        if (file.isDirectory) {
+            file.listFiles()?.forEach { freed += deleteRecursivelyCountingBytes(it) }
+            runCatching { file.delete() }
+        } else {
+            val len = runCatching { file.length() }.getOrDefault(0L)
+            if (runCatching { file.delete() }.getOrDefault(false)) {
+                freed += len
+            }
+        }
+        return freed
+    }
+
+    fun setPreferredSubtitleLanguage(langCode: String) {
+        viewModelScope.launch { prefsRepository.setPreferredSubtitleLanguage(langCode) }
+    }
+
+    fun setOverrideAssSsaSubtitles(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setOverrideAssSsaSubtitles(enabled) }
+    }
+
+    fun setSubtitleFontsFolderUri(uri: Uri?) {
+        if (uri != null) {
+            runCatching {
+                appContext.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+        }
+        viewModelScope.launch {
+            prefsRepository.setSubtitleFontsFolderUri(uri?.toString())
+            if (uri != null) {
+                _uiState.update { it.copy(statusMessage = "Subtitle fonts folder updated.") }
+            }
+        }
+    }
+
+    fun setSelectedSubtitleFont(uri: Uri?, displayName: String?) {
+        if (uri != null) {
+            runCatching {
+                appContext.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+        }
+        viewModelScope.launch {
+            prefsRepository.setSelectedSubtitleFont(uri?.toString(), displayName)
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (uri != null) {
+                        "Subtitle font set to ${displayName ?: "Custom Font"}."
+                    } else {
+                        "Subtitle font reset to Default."
+                    }
+                )
+            }
+        }
+    }
+
+    fun setEnabledSubtitleSources(sources: List<SubtitleSourceProvider>) {
+        viewModelScope.launch { prefsRepository.setEnabledSubtitleSources(sources) }
+    }
+
+    fun setIncludeDiagnosticsInFeedback(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setIncludeDiagnosticsInFeedback(enabled) }
+    }
+
+    fun exportSettingsBackupToUri(uri: Uri, appVersion: String) {
+        viewModelScope.launch {
+            val json = SettingsBackupManager.exportToJson(
+                preferences = _uiState.value.preferences,
+                appVersion = appVersion
+            )
+            val result = withContext(Dispatchers.IO) {
+                SettingsBackupManager.writeBackupToUri(appContext, uri, json)
+            }
+            _uiState.update {
+                it.copy(
+                    statusMessage = if (result.isSuccess) {
+                        "Settings backup exported successfully."
+                    } else {
+                        "Failed to export backup: ${result.exceptionOrNull()?.message ?: "Write error"}"
+                    }
+                )
+            }
+        }
+    }
+
+    fun validateBackupFromUri(
+        uri: Uri,
+        onResult: (BackupValidationResult) -> Unit
+    ) {
+        viewModelScope.launch {
+            val readRes = withContext(Dispatchers.IO) {
+                SettingsBackupManager.readBackupFromUri(appContext, uri)
+            }
+            val validation = if (readRes.isSuccess) {
+                SettingsBackupManager.parseAndValidate(
+                    rawJson = readRes.getOrThrow(),
+                    currentPreferences = _uiState.value.preferences
+                )
+            } else {
+                BackupValidationResult.Invalid(
+                    readRes.exceptionOrNull()?.message ?: "Unable to read the selected backup file."
+                )
+            }
+            onResult(validation)
+        }
+    }
+
+    fun applyRestoredBackup(restored: PlayerPreferences) {
+        viewModelScope.launch {
+            prefsRepository.restoreAllPreferences(restored)
+            withContext(Dispatchers.Default) {
+                LauncherIconManager.applyLauncherIcon(appContext, restored.launcherIcon)
+            }
+            _uiState.update {
+                it.copy(statusMessage = "Settings restored successfully.")
+            }
+        }
     }
 
     private fun sortVideos(

@@ -95,9 +95,11 @@ class FinalRefinementUpgradeTest {
         val amoledResults = filterSettingsSearchEntries("amoled", catalog)
         assertTrue(amoledResults.any { it.target == SettingsSearchTarget.Category(SettingsCategory.APPEARANCE) })
 
-        val glassResults = filterSettingsSearchEntries("glass", catalog)
-        assertTrue(glassResults.any { it.target == SettingsSearchTarget.Category(SettingsCategory.DOCK) })
-        assertTrue(glassResults.any { it.target == SettingsSearchTarget.Category(SettingsCategory.PLAYER_LAYOUT) })
+        val layoutResults = filterSettingsSearchEntries("dock", catalog)
+        assertTrue(layoutResults.any { it.target == SettingsSearchTarget.Category(SettingsCategory.LAYOUTS) })
+
+        val videoResults = filterSettingsSearchEntries("seek bar", catalog)
+        assertTrue(videoResults.any { it.target == SettingsSearchTarget.Category(SettingsCategory.VIDEO_PLAYER) })
 
         val updateResults = filterSettingsSearchEntries("update", catalog)
         assertTrue(updateResults.any { it.target == SettingsSearchTarget.Updates })
@@ -107,7 +109,7 @@ class FinalRefinementUpgradeTest {
     }
 
     @Test
-    fun `redesigned settings screen supports live search, clear restore, and clean 3-item about section`() {
+    fun `redesigned settings screen supports live search, clear restore, and all 13 expressive categories`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val viewModel = LibraryViewModel(app)
         var openedCategory: SettingsCategory? = null
@@ -130,36 +132,33 @@ class FinalRefinementUpgradeTest {
         composeRule.onNodeWithTag("settings_search_input").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_search_input").performTextInput("amoled")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_search_results_group").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_search_result_appearance").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("settings_search_result_theme_mode").assertIsDisplayed().performClick()
         assertEquals(SettingsCategory.APPEARANCE, openedCategory)
 
-        // Clear search restores full expressive grid layout
-        composeRule.onNodeWithTag("settings_search_clear").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_category_appearance").assertIsDisplayed()
+        // Restore full expressive grid layout after search click cleared query
+        composeRule.onNodeWithTag("settings_card_appearance").assertIsDisplayed()
 
         // Unmatched query renders clean empty state
         composeRule.onNodeWithTag("settings_search_input").performTextInput("qwerty_no_match")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_search_empty").assertIsDisplayed()
+        composeRule.onNodeWithText("No matching settings found", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("settings_search_clear").performClick()
         composeRule.waitForIdle()
 
-        // 2. Verify compact expressive grid categories and Support & Updates tiles
-        val list = composeRule.onNodeWithTag("settings_root_list")
-        list.performScrollToNode(hasTestTag("settings_category_player_layout"))
-        composeRule.onNodeWithTag("settings_category_player_layout").assertIsDisplayed()
+        // 2. Verify compact expressive grid categories across sections
+        val list = composeRule.onNodeWithTag("settings_home_list")
+        list.performScrollToNode(hasTestTag("settings_card_video_player"))
+        composeRule.onNodeWithTag("settings_card_video_player").assertIsDisplayed()
 
-        list.performScrollToNode(hasTestTag("settings_category_library"))
-        composeRule.onNodeWithTag("settings_category_library").assertIsDisplayed()
+        list.performScrollToNode(hasTestTag("settings_card_folders"))
+        composeRule.onNodeWithTag("settings_card_folders").assertIsDisplayed()
 
-        list.performScrollToNode(hasTestTag("settings_updates_row"))
-        composeRule.onNodeWithTag("settings_updates_row").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_creator_profile_row").assertIsDisplayed()
+        list.performScrollToNode(hasTestTag("settings_card_updates"))
+        composeRule.onNodeWithTag("settings_card_updates").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_card_connect").assertIsDisplayed()
 
-        list.performScrollToNode(hasTestTag("settings_coffee_row"))
-        composeRule.onNodeWithTag("settings_coffee_row").assertIsDisplayed()
+        list.performScrollToNode(hasTestTag("settings_card_buy_me_a_coffee"))
+        composeRule.onNodeWithTag("settings_card_buy_me_a_coffee").assertIsDisplayed()
     }
 
     @Test
@@ -192,14 +191,14 @@ class FinalRefinementUpgradeTest {
     }
 
     @Test
-    fun `player layout detail screen exposes video player controls glass customization`() {
+    fun `video player detail screen exposes interactive 16-9 landscape preview and region customization`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val viewModel = LibraryViewModel(app)
 
         composeRule.setContent {
             VishPlayerTheme(darkTheme = true, dynamicColor = false, amoledBlack = false) {
                 SettingsDetailScreen(
-                    category = SettingsCategory.PLAYER_LAYOUT,
+                    category = SettingsCategory.VIDEO_PLAYER,
                     viewModel = viewModel,
                     onBack = {},
                     onOpenUpdates = {},
@@ -210,9 +209,10 @@ class FinalRefinementUpgradeTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("preview_player_controls").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("player_controls_style_glass").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("reset_player_controls_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("video_player_interactive_preview").assertIsDisplayed()
+        composeRule.onNodeWithTag("video_preview_top_right_region").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("video_top_right_editor_panel").assertIsDisplayed()
     }
 
     @Test

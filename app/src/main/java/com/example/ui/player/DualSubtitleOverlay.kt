@@ -31,9 +31,14 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import android.content.Context
+import android.graphics.Typeface
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -43,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.SubtitleEdgeStyle
 import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleStyleConfig
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -105,6 +111,34 @@ object DualSubtitleLayoutMath {
  * customization, compact cohesive vertical spacing, and long-press drag-to-move positioning
  * directly on the video viewport without interfering with playback gestures elsewhere.
  */
+private val ASS_OVERRIDE_TAG_REGEX = Regex("\\{[^}]*\\}")
+
+internal fun sanitizeSubtitleText(raw: String, overrideAssSsa: Boolean): String {
+    if (!overrideAssSsa) return raw
+    return raw.replace(ASS_OVERRIDE_TAG_REGEX, "")
+        .replace("\\N", "\n")
+        .replace("\\n", "\n")
+        .trim()
+}
+
+private fun loadCustomSubtitleFontFamily(context: Context, uriString: String?): FontFamily? {
+    if (uriString.isNullOrBlank()) return null
+    return runCatching {
+        val uri = Uri.parse(uriString)
+        val cacheFile = File(context.cacheDir, "active_sub_font_${uriString.hashCode()}.ttf")
+        if (!cacheFile.exists() || cacheFile.length() == 0L) {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                cacheFile.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        if (cacheFile.exists() && cacheFile.length() > 0L) {
+            FontFamily(Typeface.createFromFile(cacheFile))
+        } else {
+            null
+        }
+    }.getOrNull()
+}
+
 @Composable
 fun DualSubtitleOverlay(
     primaryEnabled: Boolean,
@@ -115,12 +149,19 @@ fun DualSubtitleOverlay(
     secondaryStyle: SubtitleStyleConfig,
     isControlsLocked: Boolean,
     onUpdateVerticalPosition: (SubtitleSlot, Float) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    customFontUri: String? = null,
+    overrideAssSsa: Boolean = false
 ) {
-    val showPrimary = primaryEnabled && primaryText.isNotBlank()
-    val showSecondary = secondaryEnabled && secondaryText.isNotBlank()
+    val cleanPrimary = remember(primaryText, overrideAssSsa) { sanitizeSubtitleText(primaryText, overrideAssSsa) }
+    val cleanSecondary = remember(secondaryText, overrideAssSsa) { sanitizeSubtitleText(secondaryText, overrideAssSsa) }
+    val showPrimary = primaryEnabled && cleanPrimary.isNotBlank()
+    val showSecondary = secondaryEnabled && cleanSecondary.isNotBlank()
 
     if (!showPrimary && !showSecondary) return
+
+    val context = LocalContext.current
+    val customFontFamily = remember(customFontUri) { loadCustomSubtitleFontFamily(context, customFontUri) }
 
     var draggingSlot by remember { mutableStateOf<SubtitleSlot?>(null) }
     var dragPreviewFraction by remember { mutableFloatStateOf(0.5f) }
@@ -163,8 +204,9 @@ fun DualSubtitleOverlay(
         if (showSecondary) {
             DraggableSubtitleLine(
                 slot = SubtitleSlot.SECONDARY,
-                text = secondaryText,
+                text = cleanSecondary,
                 style = secondaryStyle,
+                customFontFamily = customFontFamily,
                 verticalFraction = secondaryFraction,
                 topOffsetPx = secondaryTopPx,
                 maxWidthDp = containerWidthDp * 0.92f,
@@ -191,8 +233,9 @@ fun DualSubtitleOverlay(
         if (showPrimary) {
             DraggableSubtitleLine(
                 slot = SubtitleSlot.PRIMARY,
-                text = primaryText,
+                text = cleanPrimary,
                 style = primaryStyle,
+                customFontFamily = customFontFamily,
                 verticalFraction = primaryFraction,
                 topOffsetPx = primaryTopPx,
                 maxWidthDp = containerWidthDp * 0.92f,
@@ -248,6 +291,7 @@ private fun DraggableSubtitleLine(
     slot: SubtitleSlot,
     text: String,
     style: SubtitleStyleConfig,
+    customFontFamily: FontFamily?,
     verticalFraction: Float,
     topOffsetPx: Float,
     maxWidthDp: Dp,
@@ -316,6 +360,7 @@ private fun DraggableSubtitleLine(
                     fontSize = fontSize,
                     lineHeight = lineHeight,
                     fontWeight = FontWeight.Medium,
+                    fontFamily = customFontFamily,
                     textAlign = TextAlign.Center
                 )
                 val density = LocalDensity.current

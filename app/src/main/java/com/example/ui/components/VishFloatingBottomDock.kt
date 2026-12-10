@@ -394,7 +394,12 @@ fun VishFloatingBottomDock(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(
+                start = 14.dp,
+                end = 14.dp,
+                top = 10.dp,
+                bottom = dockConfig.clampedBottomOffsetDp.dp
+            )
     ) {
         BoxWithConstraints(
             contentAlignment = Alignment.Center,

@@ -214,9 +214,6 @@ class AmoledBlackThemeTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("settings_detail_appearance")
-            .performScrollToNode(hasTestTag("appearance_theme_mode_group"))
-        composeRule.onNodeWithTag("appearance_theme_mode_group").assertIsDisplayed()
         composeRule.onNodeWithTag("theme_mode_light").assertIsDisplayed()
         composeRule.onNodeWithTag("theme_mode_dark").assertIsDisplayed()
         composeRule.onNodeWithTag("theme_mode_system").assertIsDisplayed()
@@ -224,8 +221,8 @@ class AmoledBlackThemeTest {
 
         composeRule.onNodeWithText("Light").assertIsDisplayed()
         composeRule.onNodeWithText("Dark").assertIsDisplayed()
-        composeRule.onNodeWithText("System Default").assertIsDisplayed()
-        composeRule.onNodeWithText("AMOLED Black").assertIsDisplayed()
+        composeRule.onNodeWithText("System").assertIsDisplayed()
+        composeRule.onNodeWithText("AMOLED").assertIsDisplayed()
 
         composeRule.onNodeWithTag("theme_mode_amoled_black").performClick()
         composeRule.waitForIdle()

@@ -127,7 +127,7 @@ class Phase1SyncMusicSelectionAndDefaultsTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `switching Global Appearance between Material 3 and Glass updates all Dock Customization selectors live without restart`() {
+    fun `switching Global Appearance between Material 3 and Glass updates all Dock surfaces live without restart`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val repo = PreferencesRepository(app)
         runBlocking {
@@ -139,7 +139,7 @@ class Phase1SyncMusicSelectionAndDefaultsTest {
         composeRule.setContent {
             VishPlayerTheme(darkTheme = true, dynamicColor = false, amoledBlack = false) {
                 SettingsDetailScreen(
-                    category = SettingsCategory.DOCK,
+                    category = SettingsCategory.LAYOUTS,
                     viewModel = viewModel,
                     onBack = {},
                     onOpenUpdates = {},
@@ -150,35 +150,34 @@ class Phase1SyncMusicSelectionAndDefaultsTest {
         }
         composeRule.waitForIdle()
 
-        // Fresh install starts in MATERIAL_3 -> all four dock selectors reflect Material 3 & Follow App Appearance
-        listOf("main_dock", "music_control_pill", "mini_player_pill", "player_controls").forEach { key ->
-            composeRule.onNodeWithTag("${key}_style_follow_global").performScrollTo().assertIsSelected()
-            composeRule.onNodeWithTag("${key}_style_material_3").performScrollTo().assertIsSelected()
-            composeRule.onNodeWithTag("${key}_style_glass").performScrollTo().assertIsNotSelected()
-            composeRule.onNodeWithTag("${key}_glass_blur_slider").assertDoesNotExist()
-        }
+        // Fresh install starts in MATERIAL_3 -> all four dock surfaces follow global Material 3
+        val initial = viewModel.uiState.value.preferences
+        assertEquals(DockVisualStyle.MATERIAL_3, initial.effectiveMainDockAppearance.style)
+        assertEquals(DockVisualStyle.MATERIAL_3, initial.effectiveMusicControlPillAppearance.style)
+        assertEquals(DockVisualStyle.MATERIAL_3, initial.effectiveMiniPlayerPillAppearance.style)
+        assertEquals(DockVisualStyle.MATERIAL_3, initial.effectivePlayerControlsAppearance.style)
 
-        // Switch Global Appearance to Glass -> all selectors reflect Glass immediately without restart
+        // Switch Global Appearance to Glass -> all surfaces reflect Glass immediately without restart
         viewModel.setGlobalAppearanceMode(GlobalAppearanceMode.GLASS)
         waitUntil { viewModel.uiState.value.preferences.globalAppearanceMode == GlobalAppearanceMode.GLASS }
         composeRule.waitForIdle()
 
-        listOf("main_dock", "music_control_pill", "mini_player_pill", "player_controls").forEach { key ->
-            composeRule.onNodeWithTag("${key}_style_follow_global").performScrollTo().assertIsSelected()
-            composeRule.onNodeWithTag("${key}_style_glass").performScrollTo().assertIsSelected()
-            composeRule.onNodeWithTag("${key}_style_material_3").performScrollTo().assertIsNotSelected()
-            composeRule.onNodeWithTag("${key}_glass_blur_slider").performScrollTo().assertIsDisplayed()
-        }
+        val glassPrefs = viewModel.uiState.value.preferences
+        assertEquals(DockVisualStyle.GLASS, glassPrefs.effectiveMainDockAppearance.style)
+        assertEquals(DockVisualStyle.GLASS, glassPrefs.effectiveMusicControlPillAppearance.style)
+        assertEquals(DockVisualStyle.GLASS, glassPrefs.effectiveMiniPlayerPillAppearance.style)
+        assertEquals(DockVisualStyle.GLASS, glassPrefs.effectivePlayerControlsAppearance.style)
 
-        // Switch back to Material 3 -> all selectors reflect Material 3 again
+        // Switch back to Material 3 -> all surfaces reflect Material 3 again
         viewModel.setGlobalAppearanceMode(GlobalAppearanceMode.MATERIAL_3)
         waitUntil { viewModel.uiState.value.preferences.globalAppearanceMode == GlobalAppearanceMode.MATERIAL_3 }
         composeRule.waitForIdle()
 
-        listOf("main_dock", "music_control_pill", "mini_player_pill", "player_controls").forEach { key ->
-            composeRule.onNodeWithTag("${key}_style_material_3").performScrollTo().assertIsSelected()
-            composeRule.onNodeWithTag("${key}_glass_blur_slider").assertDoesNotExist()
-        }
+        val backToM3 = viewModel.uiState.value.preferences
+        assertEquals(DockVisualStyle.MATERIAL_3, backToM3.effectiveMainDockAppearance.style)
+        assertEquals(DockVisualStyle.MATERIAL_3, backToM3.effectiveMusicControlPillAppearance.style)
+        assertEquals(DockVisualStyle.MATERIAL_3, backToM3.effectiveMiniPlayerPillAppearance.style)
+        assertEquals(DockVisualStyle.MATERIAL_3, backToM3.effectivePlayerControlsAppearance.style)
     }
 
     @Test
@@ -194,7 +193,7 @@ class Phase1SyncMusicSelectionAndDefaultsTest {
         composeRule.setContent {
             VishPlayerTheme(darkTheme = true, dynamicColor = false, amoledBlack = false) {
                 SettingsDetailScreen(
-                    category = SettingsCategory.DOCK,
+                    category = SettingsCategory.LAYOUTS,
                     viewModel = viewModel,
                     onBack = {},
                     onOpenUpdates = {},
@@ -206,17 +205,17 @@ class Phase1SyncMusicSelectionAndDefaultsTest {
         composeRule.waitForIdle()
 
         // Global is MATERIAL_3. Override ONLY Main Dock to Glass.
-        composeRule.onNodeWithTag("main_dock_style_glass").performScrollTo().performClick()
+        viewModel.updateMainDockAppearance(
+            viewModel.uiState.value.preferences.mainDockAppearance.copy(
+                style = DockVisualStyle.GLASS,
+                followsGlobalAppearance = false
+            )
+        )
         waitUntil {
             val prefs = viewModel.uiState.value.preferences
             !prefs.mainDockAppearance.followsGlobalAppearance &&
                 prefs.effectiveMainDockAppearance.style == DockVisualStyle.GLASS
         }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("main_dock_style_follow_global").performScrollTo().assertIsNotSelected()
-        composeRule.onNodeWithTag("main_dock_style_glass").performScrollTo().assertIsSelected()
-        composeRule.onNodeWithTag("main_dock_glass_blur_slider").performScrollTo().assertIsDisplayed()
 
         // Other surfaces remain synced to Global MATERIAL_3
         assertEquals(DockVisualStyle.MATERIAL_3, viewModel.uiState.value.preferences.effectiveMusicControlPillAppearance.style)
@@ -228,23 +227,20 @@ class Phase1SyncMusicSelectionAndDefaultsTest {
         waitUntil { viewModel.uiState.value.preferences.globalAppearanceMode == GlobalAppearanceMode.GLASS }
         viewModel.setGlobalAppearanceMode(GlobalAppearanceMode.MATERIAL_3)
         waitUntil { viewModel.uiState.value.preferences.globalAppearanceMode == GlobalAppearanceMode.MATERIAL_3 }
-        composeRule.waitForIdle()
 
         assertEquals(DockVisualStyle.GLASS, viewModel.uiState.value.preferences.effectiveMainDockAppearance.style)
         assertEquals(DockVisualStyle.MATERIAL_3, viewModel.uiState.value.preferences.effectiveMiniPlayerPillAppearance.style)
 
-        // Tap Follow App Appearance on Main Dock -> immediately resyncs with Global MATERIAL_3
-        composeRule.onNodeWithTag("main_dock_style_follow_global").performScrollTo().performClick()
+        // Re-enable Follow App Appearance on Main Dock -> immediately resyncs with Global MATERIAL_3
+        viewModel.updateMainDockAppearance(
+            viewModel.uiState.value.preferences.mainDockAppearance.copy(followsGlobalAppearance = true)
+        )
         waitUntil {
             val prefs = viewModel.uiState.value.preferences
             prefs.mainDockAppearance.followsGlobalAppearance &&
                 prefs.effectiveMainDockAppearance.style == DockVisualStyle.MATERIAL_3
         }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("main_dock_style_follow_global").performScrollTo().assertIsSelected()
-        composeRule.onNodeWithTag("main_dock_style_material_3").performScrollTo().assertIsSelected()
-        composeRule.onNodeWithTag("main_dock_glass_blur_slider").assertDoesNotExist()
+        assertEquals(DockVisualStyle.MATERIAL_3, viewModel.uiState.value.preferences.effectiveMainDockAppearance.style)
     }
 
     // -------------------------------------------------------------------------

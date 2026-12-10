@@ -65,11 +65,14 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.data.model.GlobalAppearanceMode
+import com.example.data.model.VideoSeekBarStyle
 import com.example.ui.theme.LocalGlobalAppearanceMode
 import com.example.ui.theme.LocalIsAmoledBlack
 import kotlinx.coroutines.CancellationException
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Maps a horizontal pointer coordinate inside the SeekBar bounds onto `[0f, 1f]`, aligned 1:1
@@ -106,6 +109,7 @@ fun VishLiquidGlassSlider(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
     onValueChangeStarted: (() -> Unit)? = null,
     onValueChangeFinished: (() -> Unit)? = null,
     onValueChangeCancelled: (() -> Unit)? = null,
@@ -115,13 +119,19 @@ fun VishLiquidGlassSlider(
     forceGlass: Boolean? = null,
     reducedMotion: Boolean = false,
     bufferedFraction: Float = 0f,
+    seekBarStyle: VideoSeekBarStyle? = null,
     colors: SliderColors = vishAdaptiveSliderColors(
         isOnDarkMediaBackdrop = isOnDarkMediaBackdrop,
         accentColor = accentColor,
         isGlassOverride = forceGlass
     )
 ) {
-    val isGlass = forceGlass ?: (LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS)
+    val isGlass = when {
+        seekBarStyle == VideoSeekBarStyle.LIQUID_IOS -> true
+        seekBarStyle != null -> false
+        forceGlass != null -> forceGlass
+        else -> LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS
+    }
     val clampedBuffered = bufferedFraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
 
     val latestEnabled by rememberUpdatedState(enabled)
@@ -211,6 +221,7 @@ fun VishLiquidGlassSlider(
                     .testTag("material3_seek_slider"),
                 enabled = enabled,
                 valueRange = valueRange,
+                steps = steps,
                 onValueChangeFinished = handleM3Finished,
                 interactionSource = interactionSource,
                 colors = colors,
@@ -223,34 +234,119 @@ fun VishLiquidGlassSlider(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        androidx.compose.material3.SliderDefaults.Track(
-                            colors = colors,
-                            enabled = enabled,
-                            sliderState = sliderState
-                        )
-                        val bufStartFrac = (activeFrac + 0.025f).coerceAtMost(1f)
-                        if (clampedBuffered > bufStartFrac + 0.005f) {
-                            Canvas(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                            ) {
-                                val startX = (size.width * bufStartFrac).coerceIn(0f, size.width)
-                                val endX = (size.width * clampedBuffered).coerceIn(startX, size.width)
-                                val bufWidth = (endX - startX).coerceAtLeast(0f)
-                                if (bufWidth > 1f) {
-                                    val h = 4.dp.toPx()
-                                    val top = (size.height - h) / 2f
-                                    drawRoundRect(
-                                        color = if (isOnDarkMediaBackdrop) {
-                                            Color.White.copy(alpha = 0.42f)
-                                        } else {
-                                            accentColor.copy(alpha = 0.30f)
-                                        },
-                                        topLeft = Offset(startX, top),
-                                        size = Size(bufWidth, h),
-                                        cornerRadius = CornerRadius(h / 2f, h / 2f)
+                        when (seekBarStyle) {
+                            VideoSeekBarStyle.WAVY -> {
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(16.dp)
+                                        .testTag("video_seek_track_wavy")
+                                ) {
+                                    val cy = size.height / 2f
+                                    val activeX = (size.width * activeFrac).coerceIn(0f, size.width)
+                                    val bufX = (size.width * clampedBuffered).coerceIn(activeX, size.width)
+                                    val trackStroke = 3.5.dp.toPx()
+                                    drawLine(
+                                        color = if (isOnDarkMediaBackdrop) Color.White.copy(alpha = 0.25f) else accentColor.copy(alpha = 0.22f),
+                                        start = Offset(activeX, cy),
+                                        end = Offset(size.width, cy),
+                                        strokeWidth = trackStroke,
+                                        cap = androidx.compose.ui.graphics.StrokeCap.Round
                                     )
+                                    if (bufX > activeX + 2f) {
+                                        drawLine(
+                                            color = if (isOnDarkMediaBackdrop) Color.White.copy(alpha = 0.44f) else accentColor.copy(alpha = 0.36f),
+                                            start = Offset(activeX, cy),
+                                            end = Offset(bufX, cy),
+                                            strokeWidth = trackStroke,
+                                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                                        )
+                                    }
+                                    if (activeX > 2f) {
+                                        val wavePath = Path()
+                                        val amp = 3.0.dp.toPx()
+                                        val wavelength = 14.dp.toPx()
+                                        val count = (activeX / 2.5f).toInt().coerceAtLeast(8)
+                                        for (i in 0..count) {
+                                            val x = activeX * i / count
+                                            val y = cy + sin((x / wavelength) * 2.0 * PI).toFloat() * amp
+                                            if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
+                                        }
+                                        drawPath(
+                                            path = wavePath,
+                                            color = accentColor,
+                                            style = Stroke(width = trackStroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                                        )
+                                    }
+                                }
+                            }
+                            VideoSeekBarStyle.THICK -> {
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(14.dp)
+                                        .testTag("video_seek_track_thick")
+                                ) {
+                                    val trackH = 9.dp.toPx()
+                                    val top = (size.height - trackH) / 2f
+                                    val radius = CornerRadius(trackH / 2f, trackH / 2f)
+                                    val activeX = (size.width * activeFrac).coerceIn(0f, size.width)
+                                    val bufX = (size.width * clampedBuffered).coerceIn(activeX, size.width)
+                                    drawRoundRect(
+                                        color = if (isOnDarkMediaBackdrop) Color.White.copy(alpha = 0.24f) else accentColor.copy(alpha = 0.20f),
+                                        topLeft = Offset(0f, top),
+                                        size = Size(size.width, trackH),
+                                        cornerRadius = radius
+                                    )
+                                    if (bufX > activeX + 2f) {
+                                        drawRoundRect(
+                                            color = if (isOnDarkMediaBackdrop) Color.White.copy(alpha = 0.42f) else accentColor.copy(alpha = 0.34f),
+                                            topLeft = Offset(0f, top),
+                                            size = Size(bufX, trackH),
+                                            cornerRadius = radius
+                                        )
+                                    }
+                                    if (activeX > 2f) {
+                                        drawRoundRect(
+                                            color = accentColor,
+                                            topLeft = Offset(0f, top),
+                                            size = Size(activeX, trackH),
+                                            cornerRadius = radius
+                                        )
+                                    }
+                                }
+                            }
+                            else -> {
+                                androidx.compose.material3.SliderDefaults.Track(
+                                    colors = colors,
+                                    enabled = enabled,
+                                    sliderState = sliderState
+                                )
+                                val bufStartFrac = (activeFrac + 0.025f).coerceAtMost(1f)
+                                if (clampedBuffered > bufStartFrac + 0.005f) {
+                                    Canvas(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                    ) {
+                                        val startX = (size.width * bufStartFrac).coerceIn(0f, size.width)
+                                        val endX = (size.width * clampedBuffered).coerceIn(startX, size.width)
+                                        val bufWidth = (endX - startX).coerceAtLeast(0f)
+                                        if (bufWidth > 1f) {
+                                            val h = 4.dp.toPx()
+                                            val top = (size.height - h) / 2f
+                                            drawRoundRect(
+                                                color = if (isOnDarkMediaBackdrop) {
+                                                    Color.White.copy(alpha = 0.42f)
+                                                } else {
+                                                    accentColor.copy(alpha = 0.30f)
+                                                },
+                                                topLeft = Offset(startX, top),
+                                                size = Size(bufWidth, h),
+                                                cornerRadius = CornerRadius(h / 2f, h / 2f)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -208,6 +208,9 @@ fun Modifier.swipeToSkipFollow(
 class CoverSeek internal constructor(
     private val scope: CoroutineScope,
     private val seekBy: (Long) -> Unit,
+    private val stepMsProvider: () -> Long = { STEP_MS },
+    private val enableCenterPlayPauseProvider: () -> Boolean = { true },
+    private val onCenterDoubleTap: () -> Unit = {},
     private val nowMs: () -> Long = { System.currentTimeMillis() }
 ) {
     /** -1 back, 1 forward, 0 before the first tap. */
@@ -218,16 +221,26 @@ class CoverSeek internal constructor(
     var taps by mutableIntStateOf(0)
         private set
 
+    var activeStepMs by mutableIntStateOf(STEP_MS.toInt())
+        private set
+
     internal val flash = Animatable(0f)
     private var lastTapAt = 0L
 
     fun onDoubleTap(x: Float, width: Int) {
-        val direction = coverSeekDirection(x, width)
+        val centerEnabled = enableCenterPlayPauseProvider()
+        val direction = coverSeekDirection(x, width, centerEnabled)
+        if (direction == 0) {
+            onCenterDoubleTap()
+            return
+        }
+        val step = stepMsProvider().coerceIn(5_000L, 30_000L)
+        activeStepMs = step.toInt()
         val now = nowMs()
         taps = if (direction == side && now - lastTapAt < RUN_WINDOW_MS) taps + 1 else 1
         side = direction
         lastTapAt = now
-        seekBy(direction * STEP_MS)
+        seekBy(direction * step)
         scope.launch {
             flash.snapTo(1f)
             flash.animateTo(0f, tween(durationMillis = FADE_MS, delayMillis = HOLD_MS))
@@ -242,16 +255,42 @@ class CoverSeek internal constructor(
     }
 }
 
-internal fun coverSeekDirection(x: Float, width: Int): Int =
-    if (width > 0 && x < width / 2f) -1 else 1
+internal fun coverSeekDirection(x: Float, width: Int, enableCenterZone: Boolean = false): Int {
+    if (width <= 0) return 1
+    if (enableCenterZone) {
+        val frac = (x / width.toFloat()).coerceIn(0f, 1f)
+        return when {
+            frac < 0.35f -> -1
+            frac > 0.65f -> 1
+            else -> 0
+        }
+    }
+    return if (x < width / 2f) -1 else 1
+}
 
 internal val LocalCoverSeek = staticCompositionLocalOf<CoverSeek?> { null }
 
 @Composable
-internal fun rememberCoverSeek(seekBy: (Long) -> Unit): CoverSeek {
+internal fun rememberCoverSeek(
+    stepMs: Long = CoverSeek.STEP_MS,
+    enableCenterPlayPause: Boolean = true,
+    onCenterDoubleTap: () -> Unit = {},
+    seekBy: (Long) -> Unit
+): CoverSeek {
     val scope = rememberCoroutineScope()
-    val current by rememberUpdatedState(seekBy)
-    return remember(scope) { CoverSeek(scope = scope, seekBy = { current(it) }) }
+    val currentSeekBy by rememberUpdatedState(seekBy)
+    val currentStepMs by rememberUpdatedState(stepMs)
+    val currentCenterEnabled by rememberUpdatedState(enableCenterPlayPause)
+    val currentCenterTap by rememberUpdatedState(onCenterDoubleTap)
+    return remember(scope) {
+        CoverSeek(
+            scope = scope,
+            seekBy = { currentSeekBy(it) },
+            stepMsProvider = { currentStepMs },
+            enableCenterPlayPauseProvider = { currentCenterEnabled },
+            onCenterDoubleTap = { currentCenterTap() }
+        )
+    }
 }
 
 fun Modifier.coverSeekFeedback(seek: CoverSeek?): Modifier = if (seek == null) this else composed {
@@ -270,7 +309,7 @@ fun Modifier.coverSeekFeedback(seek: CoverSeek?): Modifier = if (seek == null) t
             topLeft = Offset(left, 0f),
             size = Size(half, size.height)
         )
-        val seconds = seek.taps * (CoverSeek.STEP_MS / 1000L)
+        val seconds = seek.taps * (seek.activeStepMs / 1000L)
         val label = if (seek.side < 0) "-$seconds s" else "+$seconds s"
         val layout = measurer.measure(
             label,

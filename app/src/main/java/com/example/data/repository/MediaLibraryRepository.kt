@@ -193,7 +193,7 @@ class MediaLibraryRepository(
         }
     }
 
-    suspend fun scanVideoFolders(): List<VideoFolder> = withContext(Dispatchers.IO) {
+    suspend fun scanVideoFolders(scanHiddenFolders: Boolean = false): List<VideoFolder> = withContext(Dispatchers.IO) {
         val foldersById = LinkedHashMap<String, MutableList<VideoItem>>()
         val folderNames = HashMap<String, String>()
         val folderTreeUris = HashMap<String, String?>()
@@ -209,7 +209,7 @@ class MediaLibraryRepository(
         val persistedFolders = safFolderDao.getFolders()
         for (safFolder in persistedFolders) {
             val treeUri = Uri.parse(safFolder.treeUri)
-            val discovered = scanSafTree(treeUri, safFolder.displayName)
+            val discovered = scanSafTree(treeUri, safFolder.displayName, scanHiddenFolders)
             if (discovered.isEmpty()) {
                 val emptyId = "saf:${safFolder.treeUri}"
                 foldersById.putIfAbsent(emptyId, mutableListOf())
@@ -444,7 +444,11 @@ class MediaLibraryRepository(
         return result
     }
 
-    private fun scanSafTree(treeUri: Uri, rootFolderName: String): List<VideoItem> {
+    private fun scanSafTree(
+        treeUri: Uri,
+        rootFolderName: String,
+        scanHiddenFolders: Boolean = false
+    ): List<VideoItem> {
         val result = mutableListOf<VideoItem>()
         try {
             val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
@@ -455,6 +459,7 @@ class MediaLibraryRepository(
                 folderName = rootFolderName,
                 depth = 0,
                 maxDepth = 3,
+                scanHiddenFolders = scanHiddenFolders,
                 output = result
             )
         } catch (_: Exception) {
@@ -470,6 +475,7 @@ class MediaLibraryRepository(
         folderName: String,
         depth: Int,
         maxDepth: Int,
+        scanHiddenFolders: Boolean = false,
         output: MutableList<VideoItem>
     ) {
         if (depth > maxDepth) return
@@ -497,7 +503,7 @@ class MediaLibraryRepository(
                     val lastModMs = if (dateIdx >= 0) cursor.getLong(dateIdx).coerceAtLeast(0L) else 0L
 
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        if (!name.startsWith(".")) {
+                        if (scanHiddenFolders || !name.startsWith(".")) {
                             scanSafDirectoryRecursive(
                                 treeUri = treeUri,
                                 documentId = childId,
@@ -505,6 +511,7 @@ class MediaLibraryRepository(
                                 folderName = name,
                                 depth = depth + 1,
                                 maxDepth = maxDepth,
+                                scanHiddenFolders = scanHiddenFolders,
                                 output = output
                             )
                         }

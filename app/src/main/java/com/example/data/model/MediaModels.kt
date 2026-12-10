@@ -1395,6 +1395,114 @@ data class VideoPlayerPlayPauseVisualState(
     }
 }
 
+enum class VideoSeekBarStyle(val label: String, val subtitle: String) {
+    WAVY("Wavy", "Expressive animated wave rail"),
+    THICK("Thick", "Bold Material capsule track"),
+    LIQUID_IOS("Liquid iOS", "Sleek translucent glass rail")
+}
+
+enum class MiniPlayerControlId(val label: String) {
+    FAVOURITE("Favorite"),
+    QUEUE("Queue"),
+    PREVIOUS("Previous"),
+    PLAY_PAUSE("Play / Pause"),
+    NEXT("Next");
+
+    companion object {
+        val DefaultOrder: List<MiniPlayerControlId> = listOf(
+            FAVOURITE,
+            QUEUE,
+            PREVIOUS,
+            PLAY_PAUSE,
+            NEXT
+        )
+
+        fun normalizeOrder(input: List<MiniPlayerControlId>): List<MiniPlayerControlId> {
+            val seen = LinkedHashSet<MiniPlayerControlId>()
+            input.forEach { seen.add(it) }
+            DefaultOrder.forEach { seen.add(it) }
+            return seen.toList()
+        }
+    }
+}
+
+enum class VideoTopRightControlId(val label: String) {
+    ORIENTATION_LOCK("Orientation"),
+    DECODER("Decoder"),
+    AUDIO_TRACK("Audio"),
+    SUBTITLES("Subtitles"),
+    SPEED("Speed"),
+    PIP("PiP"),
+    MORE("More");
+
+    companion object {
+        val DefaultOrder: List<VideoTopRightControlId> = listOf(
+            ORIENTATION_LOCK,
+            DECODER,
+            AUDIO_TRACK,
+            SUBTITLES,
+            MORE
+        )
+    }
+}
+
+enum class SubtitleSourceProvider(
+    val label: String,
+    val host: String,
+    val description: String
+) {
+    EMBEDDED("Embedded Tracks", "In-file", "Subtitle streams inside video containers"),
+    LOCAL_STORAGE("Local Storage", "Device", "Pick .srt, .ass, .ssa, or .vtt files locally"),
+    OPENSUBTITLES("OpenSubtitles", "opensubtitles.org", "Community multilingual subtitle catalog"),
+    SUBDL("SubDL", "subdl.com", "Fast movie and series subtitle database"),
+    PODNAPISI("Podnapisi", "podnapisi.net", "Archive of multi-language subtitles")
+}
+
+enum class MinFileSizeFilterPreset(val label: String, val bytes: Long) {
+    NO_LIMIT("No Limit", 0L),
+    KB_100("100 KB", 100L * 1024L),
+    KB_500("500 KB", 500L * 1024L),
+    MB_1("1 MB", 1L * 1024L * 1024L),
+    MB_5("5 MB", 5L * 1024L * 1024L),
+    MB_10("10 MB", 10L * 1024L * 1024L),
+    MB_50("50 MB", 50L * 1024L * 1024L);
+
+    companion object {
+        fun fromBytes(bytes: Long): MinFileSizeFilterPreset =
+            entries.minByOrNull { kotlin.math.abs(it.bytes - bytes.coerceAtLeast(0L)) } ?: NO_LIMIT
+    }
+}
+
+enum class LyricsLineAnimationStyle(val label: String) {
+    FLUID_SLIDE("Fluid Slide"),
+    ELASTIC_POP("Elastic Pop"),
+    FADE_GLOW("Fade Glow"),
+    MINIMAL("Minimal")
+}
+
+enum class CodecCategory(val label: String) {
+    VIDEO("Video Codecs"),
+    AUDIO("Audio Codecs"),
+    SUBTITLE("Subtitle Formats"),
+    CONTAINER("Container Formats")
+}
+
+enum class CodecSupportTier(val label: String, val isSupported: Boolean) {
+    HARDWARE_AND_SOFTWARE("HW + SW", true),
+    HARDWARE_ONLY("Hardware", true),
+    SOFTWARE_ENGINE("Software", true),
+    UNSUPPORTED("Unsupported", false)
+}
+
+data class CodecCapabilityEntry(
+    val name: String,
+    val shortCode: String,
+    val mimeType: String,
+    val category: CodecCategory,
+    val supportTier: CodecSupportTier,
+    val detail: String
+)
+
 data class DockCustomizationConfig(
     val isVisible: Boolean = true,
     val showLabels: Boolean = false,
@@ -1405,10 +1513,17 @@ data class DockCustomizationConfig(
     val dockSpacingDp: Int = 16,
     val searchButtonStyle: DockSearchButtonStyle = DockSearchButtonStyle.PRIMARY_CIRCLE,
     val iconScale: Float = 1.16f,
+    val bottomOffsetDp: Int = 10,
     val dockOrder: List<DockDestination> = DockDestination.DEFAULT_ORDER
 ) {
     val showPlayResumeButton: Boolean get() = showSearchButton
     val normalizedOrder: List<DockDestination> get() = DockDestination.normalizeOrder(dockOrder)
+    val clampedBottomOffsetDp: Int get() = bottomOffsetDp.coerceIn(MIN_BOTTOM_OFFSET_DP, MAX_BOTTOM_OFFSET_DP)
+
+    companion object {
+        const val MIN_BOTTOM_OFFSET_DP = 0
+        const val MAX_BOTTOM_OFFSET_DP = 44
+    }
 }
 
 enum class PopupSizePreset(val label: String) {
@@ -1441,18 +1556,47 @@ data class PopupPlayerConfig(
     val showQueue: Boolean = false,
     val showProgress: Boolean = true,
     val sizePreset: PopupSizePreset = PopupSizePreset.STANDARD,
+    val heightDp: Int = 66,
     val artworkSizeDp: Int = 46,
     val backgroundStyle: PopupBackgroundStyle = PopupBackgroundStyle.ARTWORK_TINT,
     val cornerRadiusDp: Int = 26,
     val animateArtwork: Boolean = true,
     val animationIntensity: Float = 1.0f,
     val animationSpeed: Float = 1.0f,
+    val progressColorIntensity: Float = 0.72f,
     val controlOrder: PopupControlOrder = PopupControlOrder.PLAY_THEN_NEXT,
+    val controlOrderList: List<MiniPlayerControlId> = MiniPlayerControlId.DefaultOrder,
     val swipeRightNext: Boolean = true,
     val swipeLeftPrev: Boolean = true,
     val swipeUpExpand: Boolean = true,
     val swipeDownCollapse: Boolean = true
-)
+) {
+    val clampedHeightDp: Int get() = heightDp.coerceIn(MIN_HEIGHT_DP, MAX_HEIGHT_DP)
+    val clampedProgressIntensity: Float get() = progressColorIntensity.coerceIn(0.15f, 1.0f)
+    val normalizedControlOrder: List<MiniPlayerControlId>
+        get() = MiniPlayerControlId.normalizeOrder(controlOrderList)
+
+    fun isControlEnabled(id: MiniPlayerControlId): Boolean = when (id) {
+        MiniPlayerControlId.FAVOURITE -> showFavourite
+        MiniPlayerControlId.QUEUE -> showQueue
+        MiniPlayerControlId.PREVIOUS -> showPrevious
+        MiniPlayerControlId.PLAY_PAUSE -> showPlayPause
+        MiniPlayerControlId.NEXT -> showNext
+    }
+
+    fun withControlEnabled(id: MiniPlayerControlId, enabled: Boolean): PopupPlayerConfig = when (id) {
+        MiniPlayerControlId.FAVOURITE -> copy(showFavourite = enabled)
+        MiniPlayerControlId.QUEUE -> copy(showQueue = enabled)
+        MiniPlayerControlId.PREVIOUS -> copy(showPrevious = enabled)
+        MiniPlayerControlId.PLAY_PAUSE -> copy(showPlayPause = enabled)
+        MiniPlayerControlId.NEXT -> copy(showNext = enabled)
+    }
+
+    companion object {
+        const val MIN_HEIGHT_DP = 56
+        const val MAX_HEIGHT_DP = 84
+    }
+}
 
 enum class LyricsFontStyle(val label: String, val sampleTag: String) {
     BOLD_EXPRESSIVE("Expressive Bold", "Default Bold"),
@@ -1621,6 +1765,7 @@ data class LyricsConfig(
     val fontSizeSp: Float = 26f,
     val fontStyle: LyricsFontStyle = LyricsFontStyle.BOLD_EXPRESSIVE,
     val highlightStyle: LyricsHighlightStyle = LyricsHighlightStyle.GLOW_AND_SCALE,
+    val lineAnimationStyle: LyricsLineAnimationStyle = LyricsLineAnimationStyle.FLUID_SLIDE,
     val inactiveOpacity: Float = 0.42f,
     val bounceAnimation: Boolean = true,
     val animationIntensity: Float = 1.0f,
@@ -1710,48 +1855,69 @@ enum class SettingsCategory(
 ) {
     APPEARANCE(
         title = "Appearance",
-        helpText = "Customize app theme (Light, Dark, System Default, AMOLED Black), Material You Dynamic Color, accent color presets, reduced motion, and dynamic artwork backdrops."
+        helpText = "Choose Light, Dark, System, or AMOLED Black theme, Material You dynamic color, Liquid Glass mode, accent palette, and global corner radius and surface opacity."
     ),
-    PLAYER(
-        title = "Player",
-        helpText = "Configure default screen orientation, aspect ratio, zoom memory, PiP, background playback, resume behavior, and bottom-left player shortcuts."
+    CUSTOMIZATION(
+        title = "Customization",
+        helpText = "Personalize app launcher icon, video thumbnail generation, new video badges, dynamic artwork backdrops, haptics, and reduced motion."
     ),
-    PLAYER_LAYOUT(
-        title = "Player Layout",
-        helpText = "Customize player screen orientation, aspect ratio, bottom-left player shortcuts, and video player control pill Material 3 or Glass styling."
+    LAYOUTS(
+        title = "Layouts",
+        helpText = "Live-preview and customize the Main Floating Dock, Mini Player bar, Music Player Control Pill, and global surface corner radius and opacity."
     ),
-    CODECS(
-        title = "Codecs and Playback",
-        helpText = "Choose Hardware, Hardware+, or Software decoders, adjust streaming buffer size, and toggle seek compatibility flags for local MP4/TS files."
-    ),
-    AUDIO(
-        title = "Audio",
-        helpText = "Manage audio focus handling, background music/video playback defaults, and default audio decoding preferences."
-    ),
-    SUBTITLES(
-        title = "Subtitles",
-        helpText = "Style primary and secondary subtitle tracks independently: font size, text color, background box opacity, outline/shadow edges, and vertical position."
-    ),
-    GESTURES(
-        title = "Gestures",
-        helpText = "Enable or disable double-tap seek, long-press speed boost, brightness/volume vertical swipes, pinch-to-zoom, horizontal scrub, and sensitivity."
-    ),
-    LIBRARY(
-        title = "Library and Storage",
-        helpText = "Manage video folders via Storage Access Framework, sorting rules, automatic MediaStore scanning, and playback history."
+    VIDEO_PLAYER(
+        title = "Video Player",
+        helpText = "Interactively customize video player top-right and bottom-left controls, controls opacity, seek bar style, preferred audio language, and long-press speed."
     ),
     MUSIC_PLAYER(
         title = "Music Player",
-        helpText = "Customize the floating Popup Mini Player layout, artwork animation, swipe gestures, and Fullscreen Lyrics typography and motion."
+        helpText = "Configure Mini Player visibility and progress intensity, synced Lyrics providers and motion, and Music Player touch gestures."
     ),
-    DOCK(
-        title = "Dock Customization",
-        helpText = "Independently customize the Main Bottom Dock, Music Player Control Pill, and Mini Player Dock Pill: Material 3 or Glass style, transparency, length, corner radius, blur, and live previews."
+    SUBTITLES(
+        title = "Subtitles",
+        helpText = "Configure preferred subtitle language, ASS/SSA formatting override, custom subtitle fonts, subtitle sources, dual track font sizes, and colors."
+    ),
+    FOLDERS(
+        title = "Folders",
+        helpText = "Blacklist folders from scanning, scan hidden directories, filter out small files, trigger a full library rescan, and safely clear regeneratable caches."
+    ),
+    CODECS(
+        title = "Codecs",
+        helpText = "Inspect real device hardware and LibVLC software codec capabilities across video, audio, subtitle, and container formats, and select decoder modes."
+    ),
+    BACKUP_RESTORE(
+        title = "Backup & Restore",
+        helpText = "Export all VISH PLAYER settings to a validated JSON backup file or safely restore settings from a previous backup."
+    ),
+    UPDATES(
+        title = "Updates",
+        helpText = "Check GitHub releases for new versions, configure automatic checks, and download ABI-matched updates."
+    ),
+    CONNECT(
+        title = "Connect",
+        helpText = "Connect with the creator on Instagram and GitHub, and explore VISH PLAYER release updates."
+    ),
+    BUY_ME_A_COFFEE(
+        title = "Buy Me a Coffee",
+        helpText = "Support ongoing VISH PLAYER development through Buy Me a Coffee."
     ),
     ABOUT(
-        title = "About, Updates and Credits",
-        helpText = "Inspect app version and device hardware decoders, check creator Profile links, open Buy Me a Coffee, and view credits."
-    )
+        title = "About",
+        helpText = "Inspect app version and architecture, opt into attaching diagnostics when sending feedback or reporting bugs, and view credits."
+    );
+
+    companion object {
+        fun fromRouteId(routeId: String): SettingsCategory {
+            entries.find { it.name == routeId }?.let { return it }
+            return when (routeId) {
+                "DOCK" -> LAYOUTS
+                "PLAYER", "PLAYER_LAYOUT", "GESTURES" -> VIDEO_PLAYER
+                "AUDIO" -> MUSIC_PLAYER
+                "LIBRARY" -> FOLDERS
+                else -> APPEARANCE
+            }
+        }
+    }
 }
 
 enum class HistoryFilter(val label: String) {

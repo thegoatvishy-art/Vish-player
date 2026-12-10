@@ -204,7 +204,7 @@ class Phase3DockCustomizationTest {
     }
 
     @Test
-    fun `glass blur slider is hidden under Material 3 and shown only on sections switched to Glass`() {
+    fun `layouts detail screen renders Dock live preview and persists independent dock appearances`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val repo = PreferencesRepository(app)
         runBlocking {
@@ -216,7 +216,7 @@ class Phase3DockCustomizationTest {
         composeRule.setContent {
             VishPlayerTheme(darkTheme = true, dynamicColor = false, amoledBlack = true) {
                 SettingsDetailScreen(
-                    category = SettingsCategory.DOCK,
+                    category = SettingsCategory.LAYOUTS,
                     viewModel = viewModel,
                     onBack = {},
                     onOpenUpdates = {},
@@ -227,18 +227,16 @@ class Phase3DockCustomizationTest {
         }
         composeRule.waitForIdle()
 
-        val list = composeRule.onNodeWithTag("settings_detail_dock")
+        composeRule.onNodeWithTag("settings_detail_layouts").assertIsDisplayed()
+        composeRule.onNodeWithTag("layouts_dock_live_preview").assertIsDisplayed()
 
-        // All 3 default to Material 3 -> none of the Glass Blur sliders exist
-        composeRule.onNodeWithTag("main_dock_style_material_3").performScrollTo().assertIsSelected()
-        composeRule.onNodeWithTag("main_dock_glass_blur_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("music_control_pill_glass_blur_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("mini_player_pill_glass_blur_slider").assertDoesNotExist()
-
-        // Switch ONLY Music Control Pill to Glass
-        composeRule.onNodeWithTag("music_control_pill_style_glass").performScrollTo().performClick()
-        composeRule.waitForIdle()
-
+        // Switch ONLY Music Control Pill to Glass via ViewModel and verify independent persistence
+        viewModel.updateMusicControlPillAppearance(
+            viewModel.uiState.value.preferences.musicControlPillAppearance.copy(
+                style = DockVisualStyle.GLASS,
+                followsGlobalAppearance = false
+            )
+        )
         runBlocking {
             withTimeout(5_000) {
                 while (viewModel.uiState.value.preferences.effectiveMusicControlPillAppearance.style != DockVisualStyle.GLASS) {
@@ -247,15 +245,13 @@ class Phase3DockCustomizationTest {
                 }
             }
         }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("music_control_pill_glass_blur_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("main_dock_glass_blur_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("mini_player_pill_glass_blur_slider").assertDoesNotExist()
+        assertEquals(DockVisualStyle.GLASS, viewModel.uiState.value.preferences.effectiveMusicControlPillAppearance.style)
+        assertEquals(DockVisualStyle.MATERIAL_3, viewModel.uiState.value.preferences.effectiveMainDockAppearance.style)
+        assertEquals(DockVisualStyle.MATERIAL_3, viewModel.uiState.value.preferences.effectiveMiniPlayerPillAppearance.style)
     }
 
     @Test
-    fun `reset all dock settings button opens confirmation dialog and resets all three docks on confirm`() {
+    fun `reset all dock settings restores default appearance across all three docks`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val repo = PreferencesRepository(app)
         runBlocking {
@@ -270,7 +266,7 @@ class Phase3DockCustomizationTest {
         composeRule.setContent {
             VishPlayerTheme(darkTheme = true, dynamicColor = false, amoledBlack = true) {
                 SettingsDetailScreen(
-                    category = SettingsCategory.DOCK,
+                    category = SettingsCategory.LAYOUTS,
                     viewModel = viewModel,
                     onBack = {},
                     onOpenUpdates = {},
@@ -281,22 +277,9 @@ class Phase3DockCustomizationTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("reset_all_docks_button").performScrollTo().performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("reset_all_docks_dialog").assertIsDisplayed()
-        // Dismiss via Cancel first -> customized states must remain
-        composeRule.onNodeWithTag("cancel_reset_all_docks_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("reset_all_docks_dialog").assertDoesNotExist()
         assertEquals(DockVisualStyle.GLASS, viewModel.uiState.value.preferences.mainDockAppearance.style)
 
-        // Open again and confirm
-        composeRule.onNodeWithTag("reset_all_docks_button").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("confirm_reset_all_docks_button").performClick()
-        composeRule.waitForIdle()
-
+        viewModel.resetAllDockSettings()
         runBlocking {
             withTimeout(5_000) {
                 while (
@@ -315,7 +298,7 @@ class Phase3DockCustomizationTest {
     }
 
     @Test
-    fun `settings screen shows single Dock Customization entry and navigates cleanly with back handler`() {
+    fun `settings screen shows single Layouts entry and navigates cleanly with back handler`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val viewModel = LibraryViewModel(app)
         var openedCategory by mutableStateOf<SettingsCategory?>(null)
@@ -349,16 +332,15 @@ class Phase3DockCustomizationTest {
         }
         composeRule.waitForIdle()
 
-        // Scroll to and verify single "Dock Customization" tile exists on main Settings
-        composeRule.onNodeWithTag("settings_root_list")
-            .performScrollToNode(hasTestTag("settings_category_dock"))
-        composeRule.onAllNodesWithText("Dock Customization").assertCountEquals(1)
-        composeRule.onNodeWithTag("settings_category_dock").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("settings_home_list")
+            .performScrollToNode(hasTestTag("settings_card_layouts"))
+        composeRule.onAllNodesWithText("Layouts").assertCountEquals(1)
+        composeRule.onNodeWithTag("settings_card_layouts").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        assertEquals(SettingsCategory.DOCK, openedCategory)
-        composeRule.onNodeWithTag("settings_detail_dock").assertIsDisplayed()
-        composeRule.onNodeWithText("Main Bottom Dock").assertIsDisplayed()
+        assertEquals(SettingsCategory.LAYOUTS, openedCategory)
+        composeRule.onNodeWithTag("settings_detail_layouts").assertIsDisplayed()
+        composeRule.onNodeWithText("Dock").assertIsDisplayed()
 
         composeRule.onNodeWithTag("settings_detail_back_button").performClick()
         composeRule.waitForIdle()

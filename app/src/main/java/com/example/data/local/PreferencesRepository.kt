@@ -30,8 +30,10 @@ import com.example.data.model.LyricsBackgroundStyle
 import com.example.data.model.LyricsConfig
 import com.example.data.model.LyricsFontStyle
 import com.example.data.model.LyricsHighlightStyle
+import com.example.data.model.LyricsLineAnimationStyle
 import com.example.data.model.LyricsTranslationCatalog
 import com.example.data.model.LyricsTranslationMode
+import com.example.data.model.MiniPlayerControlId
 import com.example.data.model.NetworkBufferProfile
 import com.example.data.model.NewVideoLabelPolicy
 import com.example.data.model.PlayerShortcutDefaults
@@ -45,6 +47,7 @@ import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.SubtitleEdgeStyle
 import com.example.data.model.SubtitleSlot
+import com.example.data.model.SubtitleSourceProvider
 import com.example.data.model.VideoPlayerButtonConfig
 import com.example.data.model.VideoPlayerControlButtonId
 import com.example.data.model.VideoPlayerControlButtonsConfig
@@ -53,6 +56,8 @@ import com.example.data.model.ThemeMode
 import com.example.data.model.ThumbnailGenerationStrategy
 import com.example.data.model.ThumbnailGeneratorMode
 import com.example.data.model.VideoDecoderMode
+import com.example.data.model.VideoSeekBarStyle
+import com.example.data.model.VideoTopRightControlId
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomMode
 import com.example.data.model.ZoomState
@@ -117,8 +122,36 @@ data class PlayerPreferences(
     val thumbnailGenerationStrategy: ThumbnailGenerationStrategy = ThumbnailGenerationStrategy.SMART_EMBEDDED_36,
     val tapThumbnailToSelect: Boolean = false,
     val showNetworkThumbnails: Boolean = false,
-    val hapticsEnabled: Boolean = true
+    val hapticsEnabled: Boolean = true,
+    // Complete Settings Architecture fields (backward-compatible defaults)
+    val overallCornerRadiusDp: Int = DEFAULT_OVERALL_CORNER_RADIUS_DP,
+    val overallSurfaceOpacity: Float = DEFAULT_OVERALL_SURFACE_OPACITY,
+    val hideFavoriteInMusicPill: Boolean = false,
+    val videoSeekBarStyle: VideoSeekBarStyle = VideoSeekBarStyle.WAVY,
+    val preferredAudioLanguage: String = "hi",
+    val videoTopRightControls: List<VideoTopRightControlId> = VideoTopRightControlId.DefaultOrder,
+    val musicDoubleTapCenterPlayPause: Boolean = true,
+    val musicDoubleTapSeekSec: Int = 10,
+    val blacklistedFolderIds: Set<String> = emptySet(),
+    val scanHiddenFolders: Boolean = false,
+    val minMediaFileSizeBytes: Long = 0L,
+    val preferredSubtitleLanguage: String = "en",
+    val overrideAssSsaSubtitles: Boolean = false,
+    val subtitleFontsFolderUri: String? = null,
+    val selectedSubtitleFontUri: String? = null,
+    val selectedSubtitleFontName: String? = null,
+    val enabledSubtitleSources: List<SubtitleSourceProvider> = SubtitleSourceProvider.entries,
+    val includeDiagnosticsInFeedback: Boolean = false
 ) {
+    companion object {
+        const val MIN_OVERALL_CORNER_RADIUS_DP = 8
+        const val MAX_OVERALL_CORNER_RADIUS_DP = 36
+        const val DEFAULT_OVERALL_CORNER_RADIUS_DP = 24
+        const val MIN_OVERALL_SURFACE_OPACITY = 0.35f
+        const val MAX_OVERALL_SURFACE_OPACITY = 1.0f
+        const val DEFAULT_OVERALL_SURFACE_OPACITY = 1.0f
+    }
+
     val isGlobalGlass: Boolean
         get() = globalAppearanceMode == GlobalAppearanceMode.GLASS
 
@@ -336,6 +369,31 @@ class PreferencesRepository(context: Context) {
         val UPDATE_LAST_KNOWN_URL = stringPreferencesKey("update_last_known_url")
         val UPDATE_PENDING_APK_PATH = stringPreferencesKey("update_pending_apk_path")
         val UPDATE_PENDING_APK_VERSION = stringPreferencesKey("update_pending_apk_version")
+
+        // Complete Settings Architecture keys
+        val OVERALL_CORNER_RADIUS_DP = intPreferencesKey("overall_corner_radius_dp")
+        val OVERALL_SURFACE_OPACITY = floatPreferencesKey("overall_surface_opacity")
+        val DOCK_BOTTOM_OFFSET_DP = intPreferencesKey("dock_bottom_offset_dp")
+        val POPUP_HEIGHT_DP = intPreferencesKey("popup_height_dp")
+        val POPUP_PROGRESS_INTENSITY = floatPreferencesKey("popup_progress_intensity")
+        val POPUP_CONTROL_ORDER_LIST = stringPreferencesKey("popup_control_order_list")
+        val HIDE_FAV_IN_MUSIC_PILL = booleanPreferencesKey("hide_fav_in_music_pill")
+        val VIDEO_SEEK_BAR_STYLE = stringPreferencesKey("video_seek_bar_style")
+        val PREFERRED_AUDIO_LANGUAGE = stringPreferencesKey("preferred_audio_language")
+        val VIDEO_TOP_RIGHT_CONTROLS = stringPreferencesKey("video_top_right_controls")
+        val LYRICS_LINE_ANIMATION_STYLE = stringPreferencesKey("lyrics_line_animation_style")
+        val MUSIC_DOUBLE_TAP_CENTER = booleanPreferencesKey("music_double_tap_center_play_pause")
+        val MUSIC_DOUBLE_TAP_SEEK_SEC = intPreferencesKey("music_double_tap_seek_sec")
+        val BLACKLISTED_FOLDERS = stringPreferencesKey("blacklisted_folder_ids")
+        val SCAN_HIDDEN_FOLDERS = booleanPreferencesKey("scan_hidden_folders")
+        val MIN_MEDIA_FILE_SIZE_BYTES = longPreferencesKey("min_media_file_size_bytes")
+        val PREFERRED_SUBTITLE_LANGUAGE = stringPreferencesKey("preferred_subtitle_language")
+        val OVERRIDE_ASS_SSA_SUBTITLES = booleanPreferencesKey("override_ass_ssa_subtitles")
+        val SUBTITLE_FONTS_FOLDER_URI = stringPreferencesKey("subtitle_fonts_folder_uri")
+        val SELECTED_SUBTITLE_FONT_URI = stringPreferencesKey("selected_subtitle_font_uri")
+        val SELECTED_SUBTITLE_FONT_NAME = stringPreferencesKey("selected_subtitle_font_name")
+        val ENABLED_SUBTITLE_SOURCES = stringPreferencesKey("enabled_subtitle_sources")
+        val INCLUDE_DIAGNOSTICS_IN_FEEDBACK = booleanPreferencesKey("include_diagnostics_in_feedback")
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.vishDataStore.data.map { prefs ->
@@ -503,6 +561,8 @@ class PreferencesRepository(context: Context) {
                 dockSpacingDp = (prefs[Keys.DOCK_SPACING_DP] ?: fallbackDockSpacingDp).coerceIn(6, 24),
                 searchButtonStyle = prefs[Keys.DOCK_SEARCH_STYLE]?.let { n -> DockSearchButtonStyle.entries.find { it.name == n } } ?: defDock.searchButtonStyle,
                 iconScale = (prefs[Keys.DOCK_ICON_SCALE] ?: fallbackIconScale).coerceIn(0.85f, 1.25f),
+                bottomOffsetDp = (prefs[Keys.DOCK_BOTTOM_OFFSET_DP] ?: defDock.bottomOffsetDp)
+                    .coerceIn(DockCustomizationConfig.MIN_BOTTOM_OFFSET_DP, DockCustomizationConfig.MAX_BOTTOM_OFFSET_DP),
                 dockOrder = parsedDockOrder
             ),
             mainDockAppearance = readDockAppearance(
@@ -561,22 +621,33 @@ class PreferencesRepository(context: Context) {
                 showQueue = prefs[Keys.POPUP_QUEUE] ?: defPopup.showQueue,
                 showProgress = prefs[Keys.POPUP_PROGRESS] ?: defPopup.showProgress,
                 sizePreset = prefs[Keys.POPUP_SIZE]?.let { n -> PopupSizePreset.entries.find { it.name == n } } ?: defPopup.sizePreset,
+                heightDp = (prefs[Keys.POPUP_HEIGHT_DP] ?: defPopup.heightDp)
+                    .coerceIn(PopupPlayerConfig.MIN_HEIGHT_DP, PopupPlayerConfig.MAX_HEIGHT_DP),
                 artworkSizeDp = (prefs[Keys.POPUP_ARTWORK_SIZE] ?: defPopup.artworkSizeDp).coerceIn(38, 64),
                 backgroundStyle = prefs[Keys.POPUP_BG_STYLE]?.let { n -> PopupBackgroundStyle.entries.find { it.name == n } } ?: defPopup.backgroundStyle,
                 cornerRadiusDp = (prefs[Keys.POPUP_CORNER_RADIUS] ?: defPopup.cornerRadiusDp).coerceIn(14, 36),
                 animateArtwork = prefs[Keys.POPUP_ANIMATE_ART] ?: defPopup.animateArtwork,
                 animationIntensity = (prefs[Keys.POPUP_ANIM_INTENSITY] ?: defPopup.animationIntensity).coerceIn(0.2f, 1.5f),
                 animationSpeed = (prefs[Keys.POPUP_ANIM_SPEED] ?: defPopup.animationSpeed).coerceIn(0.5f, 2.0f),
+                progressColorIntensity = (prefs[Keys.POPUP_PROGRESS_INTENSITY] ?: defPopup.progressColorIntensity).coerceIn(0.15f, 1.0f),
                 controlOrder = prefs[Keys.POPUP_CONTROL_ORDER]?.let { n -> PopupControlOrder.entries.find { it.name == n } } ?: defPopup.controlOrder,
-                swipeRightNext = prefs[Keys.POPUP_SWIPE_RIGHT] ?: defPopup.swipeRightNext,
-                swipeLeftPrev = prefs[Keys.POPUP_SWIPE_LEFT] ?: defPopup.swipeLeftPrev,
-                swipeUpExpand = prefs[Keys.POPUP_SWIPE_UP] ?: defPopup.swipeUpExpand,
-                swipeDownCollapse = prefs[Keys.POPUP_SWIPE_DOWN] ?: defPopup.swipeDownCollapse
+                controlOrderList = prefs[Keys.POPUP_CONTROL_ORDER_LIST]?.let { raw ->
+                    MiniPlayerControlId.normalizeOrder(
+                        raw.split(',').mapNotNull { t -> MiniPlayerControlId.entries.find { it.name == t.trim() } }
+                    )
+                } ?: defPopup.controlOrderList,
+                swipeRightNext = true,
+                swipeLeftPrev = true,
+                swipeUpExpand = true,
+                swipeDownCollapse = true
             ),
             lyricsConfig = LyricsConfig(
                 fontSizeSp = (prefs[Keys.LYRICS_FONT_SIZE] ?: defLyrics.fontSizeSp).coerceIn(16f, 40f),
                 fontStyle = prefs[Keys.LYRICS_FONT_STYLE]?.let { n -> LyricsFontStyle.entries.find { it.name == n } } ?: defLyrics.fontStyle,
                 highlightStyle = prefs[Keys.LYRICS_HIGHLIGHT_STYLE]?.let { n -> LyricsHighlightStyle.entries.find { it.name == n } } ?: defLyrics.highlightStyle,
+                lineAnimationStyle = prefs[Keys.LYRICS_LINE_ANIMATION_STYLE]?.let { n ->
+                    LyricsLineAnimationStyle.entries.find { it.name == n }
+                } ?: defLyrics.lineAnimationStyle,
                 inactiveOpacity = (prefs[Keys.LYRICS_INACTIVE_OPACITY] ?: defLyrics.inactiveOpacity).coerceIn(0.15f, 0.75f),
                 bounceAnimation = prefs[Keys.LYRICS_BOUNCE] ?: defLyrics.bounceAnimation,
                 animationIntensity = (prefs[Keys.LYRICS_ANIM_INTENSITY] ?: defLyrics.animationIntensity).coerceIn(0.2f, 1.5f),
@@ -633,7 +704,54 @@ class PreferencesRepository(context: Context) {
             } ?: ThumbnailGenerationStrategy.SMART_EMBEDDED_36,
             tapThumbnailToSelect = prefs[Keys.TAP_THUMBNAIL_TO_SELECT] ?: false,
             showNetworkThumbnails = prefs[Keys.SHOW_NETWORK_THUMBNAILS] ?: false,
-            hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true
+            hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+            overallCornerRadiusDp = (prefs[Keys.OVERALL_CORNER_RADIUS_DP] ?: PlayerPreferences.DEFAULT_OVERALL_CORNER_RADIUS_DP)
+                .coerceIn(PlayerPreferences.MIN_OVERALL_CORNER_RADIUS_DP, PlayerPreferences.MAX_OVERALL_CORNER_RADIUS_DP),
+            overallSurfaceOpacity = (prefs[Keys.OVERALL_SURFACE_OPACITY] ?: PlayerPreferences.DEFAULT_OVERALL_SURFACE_OPACITY)
+                .coerceIn(PlayerPreferences.MIN_OVERALL_SURFACE_OPACITY, PlayerPreferences.MAX_OVERALL_SURFACE_OPACITY),
+            hideFavoriteInMusicPill = prefs[Keys.HIDE_FAV_IN_MUSIC_PILL] ?: false,
+            videoSeekBarStyle = prefs[Keys.VIDEO_SEEK_BAR_STYLE]?.let { n ->
+                VideoSeekBarStyle.entries.find { it.name == n }
+            } ?: VideoSeekBarStyle.WAVY,
+            preferredAudioLanguage = prefs[Keys.PREFERRED_AUDIO_LANGUAGE]
+                ?.takeIf { it.isNotBlank() } ?: "hi",
+            videoTopRightControls = prefs[Keys.VIDEO_TOP_RIGHT_CONTROLS]?.let { raw ->
+                when {
+                    raw == "__NONE__" -> emptyList()
+                    raw.isBlank() -> VideoTopRightControlId.DefaultOrder
+                    else -> raw.split(',')
+                        .mapNotNull { t -> VideoTopRightControlId.entries.find { it.name == t.trim() } }
+                        .distinct()
+                        .ifEmpty { VideoTopRightControlId.DefaultOrder }
+                }
+            } ?: VideoTopRightControlId.DefaultOrder,
+            musicDoubleTapCenterPlayPause = prefs[Keys.MUSIC_DOUBLE_TAP_CENTER] ?: true,
+            musicDoubleTapSeekSec = (prefs[Keys.MUSIC_DOUBLE_TAP_SEEK_SEC] ?: 10).coerceIn(5, 30),
+            blacklistedFolderIds = prefs[Keys.BLACKLISTED_FOLDERS]
+                ?.split('\n')
+                ?.map { it.trim() }
+                ?.filter { it.isNotBlank() }
+                ?.toSet()
+                ?: emptySet(),
+            scanHiddenFolders = prefs[Keys.SCAN_HIDDEN_FOLDERS] ?: false,
+            minMediaFileSizeBytes = (prefs[Keys.MIN_MEDIA_FILE_SIZE_BYTES] ?: 0L).coerceAtLeast(0L),
+            preferredSubtitleLanguage = prefs[Keys.PREFERRED_SUBTITLE_LANGUAGE]
+                ?.takeIf { it.isNotBlank() } ?: "en",
+            overrideAssSsaSubtitles = prefs[Keys.OVERRIDE_ASS_SSA_SUBTITLES] ?: false,
+            subtitleFontsFolderUri = prefs[Keys.SUBTITLE_FONTS_FOLDER_URI]?.takeIf { it.isNotBlank() },
+            selectedSubtitleFontUri = prefs[Keys.SELECTED_SUBTITLE_FONT_URI]?.takeIf { it.isNotBlank() },
+            selectedSubtitleFontName = prefs[Keys.SELECTED_SUBTITLE_FONT_NAME]?.takeIf { it.isNotBlank() },
+            enabledSubtitleSources = prefs[Keys.ENABLED_SUBTITLE_SOURCES]?.let { raw ->
+                if (raw == "__NONE__") {
+                    emptyList()
+                } else {
+                    raw.split(',')
+                        .mapNotNull { t -> SubtitleSourceProvider.entries.find { it.name == t.trim() } }
+                        .distinct()
+                        .ifEmpty { SubtitleSourceProvider.entries }
+                }
+            } ?: SubtitleSourceProvider.entries,
+            includeDiagnosticsInFeedback = prefs[Keys.INCLUDE_DIAGNOSTICS_IN_FEEDBACK] ?: false
         )
     }.onEach { cachedLatestPrefs = it }
 
@@ -807,6 +925,7 @@ class PreferencesRepository(context: Context) {
             it[Keys.DOCK_SPACING_DP] = config.dockSpacingDp.coerceIn(6, 24)
             it[Keys.DOCK_SEARCH_STYLE] = config.searchButtonStyle.name
             it[Keys.DOCK_ICON_SCALE] = config.iconScale.coerceIn(0.85f, 1.25f)
+            it[Keys.DOCK_BOTTOM_OFFSET_DP] = config.clampedBottomOffsetDp
             it[Keys.DOCK_ORDER] = fixedOrder.joinToString(",") { d -> d.name }
         }
     }
@@ -1212,17 +1331,20 @@ class PreferencesRepository(context: Context) {
             it[Keys.POPUP_QUEUE] = config.showQueue
             it[Keys.POPUP_PROGRESS] = config.showProgress
             it[Keys.POPUP_SIZE] = config.sizePreset.name
+            it[Keys.POPUP_HEIGHT_DP] = config.clampedHeightDp
             it[Keys.POPUP_ARTWORK_SIZE] = config.artworkSizeDp.coerceIn(38, 64)
             it[Keys.POPUP_BG_STYLE] = config.backgroundStyle.name
             it[Keys.POPUP_CORNER_RADIUS] = config.cornerRadiusDp.coerceIn(14, 36)
             it[Keys.POPUP_ANIMATE_ART] = config.animateArtwork
             it[Keys.POPUP_ANIM_INTENSITY] = config.animationIntensity.coerceIn(0.2f, 1.5f)
             it[Keys.POPUP_ANIM_SPEED] = config.animationSpeed.coerceIn(0.5f, 2.0f)
+            it[Keys.POPUP_PROGRESS_INTENSITY] = config.clampedProgressIntensity
             it[Keys.POPUP_CONTROL_ORDER] = config.controlOrder.name
-            it[Keys.POPUP_SWIPE_RIGHT] = config.swipeRightNext
-            it[Keys.POPUP_SWIPE_LEFT] = config.swipeLeftPrev
-            it[Keys.POPUP_SWIPE_UP] = config.swipeUpExpand
-            it[Keys.POPUP_SWIPE_DOWN] = config.swipeDownCollapse
+            it[Keys.POPUP_CONTROL_ORDER_LIST] = config.normalizedControlOrder.joinToString(",") { c -> c.name }
+            it[Keys.POPUP_SWIPE_RIGHT] = true
+            it[Keys.POPUP_SWIPE_LEFT] = true
+            it[Keys.POPUP_SWIPE_UP] = true
+            it[Keys.POPUP_SWIPE_DOWN] = true
         }
     }
 
@@ -1231,6 +1353,7 @@ class PreferencesRepository(context: Context) {
             it[Keys.LYRICS_FONT_SIZE] = config.fontSizeSp.coerceIn(16f, 40f)
             it[Keys.LYRICS_FONT_STYLE] = config.fontStyle.name
             it[Keys.LYRICS_HIGHLIGHT_STYLE] = config.highlightStyle.name
+            it[Keys.LYRICS_LINE_ANIMATION_STYLE] = config.lineAnimationStyle.name
             it[Keys.LYRICS_INACTIVE_OPACITY] = config.inactiveOpacity.coerceIn(0.15f, 0.75f)
             it[Keys.LYRICS_BOUNCE] = config.bounceAnimation
             it[Keys.LYRICS_ANIM_INTENSITY] = config.animationIntensity.coerceIn(0.2f, 1.5f)
@@ -1347,5 +1470,351 @@ class PreferencesRepository(context: Context) {
 
     suspend fun setHapticsEnabled(enabled: Boolean) {
         context.vishDataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
+    }
+
+    suspend fun setOverallCornerRadiusDp(radiusDp: Int) {
+        val clamped = radiusDp.coerceIn(
+            PlayerPreferences.MIN_OVERALL_CORNER_RADIUS_DP,
+            PlayerPreferences.MAX_OVERALL_CORNER_RADIUS_DP
+        )
+        val dockClamped = clamped.coerceIn(
+            DockSurfaceAppearance.MIN_CORNER_DP,
+            DockSurfaceAppearance.MAX_CORNER_DP
+        )
+        context.vishDataStore.edit {
+            it[Keys.OVERALL_CORNER_RADIUS_DP] = clamped
+            it[Keys.MAIN_DOCK_CORNER_DP] = dockClamped
+            it[Keys.MINI_PILL_CORNER_DP] = dockClamped
+            it[Keys.MUSIC_CTRL_CORNER_DP] = dockClamped
+            it[Keys.PLAYER_CTRL_CORNER_DP] = dockClamped
+            it[Keys.POPUP_CORNER_RADIUS] = dockClamped
+        }
+    }
+
+    suspend fun setOverallSurfaceOpacity(opacity: Float) {
+        val clamped = opacity.coerceIn(
+            PlayerPreferences.MIN_OVERALL_SURFACE_OPACITY,
+            PlayerPreferences.MAX_OVERALL_SURFACE_OPACITY
+        )
+        val dockClamped = clamped.coerceIn(
+            DockSurfaceAppearance.MIN_OPACITY,
+            DockSurfaceAppearance.MAX_OPACITY
+        )
+        context.vishDataStore.edit {
+            it[Keys.OVERALL_SURFACE_OPACITY] = clamped
+            it[Keys.MAIN_DOCK_OPACITY] = dockClamped
+            it[Keys.MINI_PILL_OPACITY] = dockClamped
+            it[Keys.MUSIC_CTRL_OPACITY] = dockClamped
+            it[Keys.PLAYER_CTRL_OPACITY] = dockClamped
+        }
+    }
+
+    suspend fun setHideFavoriteInMusicPill(hide: Boolean) {
+        context.vishDataStore.edit { it[Keys.HIDE_FAV_IN_MUSIC_PILL] = hide }
+    }
+
+    suspend fun setVideoSeekBarStyle(style: VideoSeekBarStyle) {
+        context.vishDataStore.edit { it[Keys.VIDEO_SEEK_BAR_STYLE] = style.name }
+    }
+
+    suspend fun setPreferredAudioLanguage(langCode: String) {
+        val norm = langCode.trim().lowercase(java.util.Locale.ROOT).ifBlank { "hi" }
+        context.vishDataStore.edit { it[Keys.PREFERRED_AUDIO_LANGUAGE] = norm }
+    }
+
+    suspend fun setVideoTopRightControls(controls: List<VideoTopRightControlId>) {
+        context.vishDataStore.edit {
+            it[Keys.VIDEO_TOP_RIGHT_CONTROLS] = if (controls.isEmpty()) {
+                "__NONE__"
+            } else {
+                controls.distinct().joinToString(",") { c -> c.name }
+            }
+        }
+    }
+
+    suspend fun setMusicDoubleTapCenterPlayPause(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.MUSIC_DOUBLE_TAP_CENTER] = enabled }
+    }
+
+    suspend fun setMusicDoubleTapSeekSec(seconds: Int) {
+        val valid = listOf(5, 10, 15, 20, 30)
+        val snapped = valid.minByOrNull { kotlin.math.abs(it - seconds) } ?: 10
+        context.vishDataStore.edit { it[Keys.MUSIC_DOUBLE_TAP_SEEK_SEC] = snapped }
+    }
+
+    suspend fun setBlacklistedFolderIds(folderIds: Set<String>) {
+        val cleaned = folderIds.map { it.trim() }.filter { it.isNotBlank() }.toSortedSet()
+        context.vishDataStore.edit {
+            if (cleaned.isEmpty()) {
+                it.remove(Keys.BLACKLISTED_FOLDERS)
+            } else {
+                it[Keys.BLACKLISTED_FOLDERS] = cleaned.joinToString("\n")
+            }
+        }
+    }
+
+    suspend fun setScanHiddenFolders(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.SCAN_HIDDEN_FOLDERS] = enabled }
+    }
+
+    suspend fun setMinMediaFileSizeBytes(bytes: Long) {
+        context.vishDataStore.edit { it[Keys.MIN_MEDIA_FILE_SIZE_BYTES] = bytes.coerceAtLeast(0L) }
+    }
+
+    suspend fun setPreferredSubtitleLanguage(langCode: String) {
+        val norm = langCode.trim().lowercase(java.util.Locale.ROOT).ifBlank { "en" }
+        context.vishDataStore.edit { it[Keys.PREFERRED_SUBTITLE_LANGUAGE] = norm }
+    }
+
+    suspend fun setOverrideAssSsaSubtitles(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.OVERRIDE_ASS_SSA_SUBTITLES] = enabled }
+    }
+
+    suspend fun setSubtitleFontsFolderUri(uri: String?) {
+        context.vishDataStore.edit {
+            if (uri.isNullOrBlank()) {
+                it.remove(Keys.SUBTITLE_FONTS_FOLDER_URI)
+            } else {
+                it[Keys.SUBTITLE_FONTS_FOLDER_URI] = uri.trim()
+            }
+        }
+    }
+
+    suspend fun setSelectedSubtitleFont(uri: String?, displayName: String?) {
+        context.vishDataStore.edit {
+            if (uri.isNullOrBlank()) {
+                it.remove(Keys.SELECTED_SUBTITLE_FONT_URI)
+                it.remove(Keys.SELECTED_SUBTITLE_FONT_NAME)
+            } else {
+                it[Keys.SELECTED_SUBTITLE_FONT_URI] = uri.trim()
+                it[Keys.SELECTED_SUBTITLE_FONT_NAME] = displayName?.trim().orEmpty().ifBlank { "Custom Font" }
+            }
+        }
+    }
+
+    suspend fun setEnabledSubtitleSources(sources: List<SubtitleSourceProvider>) {
+        context.vishDataStore.edit {
+            it[Keys.ENABLED_SUBTITLE_SOURCES] = if (sources.isEmpty()) {
+                "__NONE__"
+            } else {
+                sources.distinct().joinToString(",") { s -> s.name }
+            }
+        }
+    }
+
+    suspend fun setIncludeDiagnosticsInFeedback(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.INCLUDE_DIAGNOSTICS_IN_FEEDBACK] = enabled }
+    }
+
+    suspend fun restoreAllPreferences(snapshot: PlayerPreferences) {
+        context.vishDataStore.edit { prefs ->
+            prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] = CURRENT_FIRST_INSTALL_DEFAULTS_VERSION
+            prefs[Keys.SORT_OPTION] = snapshot.sortOption.name
+            prefs[Keys.SORT_ORDER] = snapshot.sortOrder.name
+            prefs[Keys.LONG_PRESS_SPEED] = snapshot.longPressSpeed.coerceIn(1.25f, 4.0f)
+            prefs[Keys.DOUBLE_TAP_SEEK_SEC] = snapshot.doubleTapSeekSec.coerceIn(5, 60)
+            prefs[Keys.DOUBLE_TAP_CENTER_ACTION] = snapshot.doubleTapCenterAction.name
+            prefs[Keys.REMEMBER_POSITION] = snapshot.rememberPosition
+            prefs[Keys.DEFAULT_VIDEO_DECODER] = snapshot.defaultVideoDecoder.name
+            prefs[Keys.DEFAULT_AUDIO_DECODER] = snapshot.defaultAudioDecoder.name
+            prefs[Keys.SUB1_TEXT_COLOR] = snapshot.primarySubtitleStyle.textColorArgb
+            prefs[Keys.SUB1_FONT_SIZE] = snapshot.primarySubtitleStyle.fontSizeSp.coerceIn(12f, 36f)
+            prefs[Keys.SUB1_BG_COLOR] = snapshot.primarySubtitleStyle.backgroundColorArgb
+            prefs[Keys.SUB1_BG_OPACITY] = snapshot.primarySubtitleStyle.backgroundOpacity.coerceIn(0f, 1f)
+            prefs[Keys.SUB1_EDGE_STYLE] = snapshot.primarySubtitleStyle.edgeStyle.name
+            prefs[Keys.SUB1_POS_Y] = snapshot.primarySubtitleStyle.verticalPositionFraction.coerceIn(0.06f, 0.94f)
+            prefs[Keys.SUB2_TEXT_COLOR] = snapshot.secondarySubtitleStyle.textColorArgb
+            prefs[Keys.SUB2_FONT_SIZE] = snapshot.secondarySubtitleStyle.fontSizeSp.coerceIn(12f, 36f)
+            prefs[Keys.SUB2_BG_COLOR] = snapshot.secondarySubtitleStyle.backgroundColorArgb
+            prefs[Keys.SUB2_BG_OPACITY] = snapshot.secondarySubtitleStyle.backgroundOpacity.coerceIn(0f, 1f)
+            prefs[Keys.SUB2_EDGE_STYLE] = snapshot.secondarySubtitleStyle.edgeStyle.name
+            prefs[Keys.SUB2_POS_Y] = snapshot.secondarySubtitleStyle.verticalPositionFraction.coerceIn(0.06f, 0.94f)
+            prefs[Keys.THEME_MODE] = snapshot.themeMode.name
+            prefs[Keys.GLOBAL_APPEARANCE_MODE] = snapshot.globalAppearanceMode.name
+            prefs[Keys.APP_LAUNCHER_ICON] = snapshot.launcherIcon.name
+            prefs[Keys.DYNAMIC_COLOR] = snapshot.dynamicColor
+            prefs[Keys.REDUCED_MOTION] = snapshot.reducedMotion
+            prefs[Keys.ACCENT_PRESET] = snapshot.accentPreset.name
+            prefs[Keys.DYNAMIC_ARTWORK_BG] = snapshot.dynamicArtworkBackground
+            prefs[Keys.MUSIC_ARTWORK_ANIM] = snapshot.musicArtworkAnimation
+            prefs[Keys.DEFAULT_ORIENTATION] = snapshot.defaultOrientationMode.name
+            prefs[Keys.DEFAULT_ASPECT_RATIO] = snapshot.defaultAspectRatio.name
+            prefs[Keys.DEFAULT_BG_PLAY_VIDEO] = snapshot.defaultBackgroundPlayVideo
+            prefs[Keys.DEFAULT_BG_PLAY_MUSIC] = snapshot.defaultBackgroundPlayMusic
+            prefs[Keys.MUSIC_PLAYBACK_SPEED] = snapshot.musicPlaybackSpeed.coerceIn(0.5f, 4.0f)
+            prefs[Keys.PIP_ENABLED] = snapshot.pipEnabled
+            prefs[Keys.REMEMBER_CUSTOM_ZOOM] = snapshot.rememberCustomZoom
+            prefs[Keys.AUTO_SCAN_LIBRARY] = snapshot.autoScanLibrary
+            prefs[Keys.NETWORK_BUFFER_PROFILE] = snapshot.networkBufferProfile.name
+            prefs[Keys.IGNORE_MP4_EDIT_LISTS] = snapshot.ignoreMp4EditLists
+            prefs[Keys.ALLOW_NON_IDR_KEYFRAMES] = snapshot.allowNonIdrKeyframes
+            prefs[Keys.HANDLE_AUDIO_FOCUS] = snapshot.handleAudioFocus
+            prefs[Keys.PLAYER_SHORTCUTS] = if (snapshot.playerShortcuts.isEmpty()) {
+                "__NONE__"
+            } else {
+                snapshot.playerShortcuts.distinct().joinToString(",") { s -> s.name }
+            }
+            prefs[Keys.GESTURE_DOUBLE_TAP] = snapshot.gestureConfig.doubleTapSeekEnabled
+            prefs[Keys.GESTURE_LONG_PRESS] = snapshot.gestureConfig.longPressSpeedEnabled
+            prefs[Keys.GESTURE_BRIGHTNESS_VOL] = snapshot.gestureConfig.brightnessVolumeEnabled
+            prefs[Keys.GESTURE_ZOOM] = snapshot.gestureConfig.zoomGesturesEnabled
+            prefs[Keys.GESTURE_HORIZ_SEEK] = snapshot.gestureConfig.horizontalSeekEnabled
+            prefs[Keys.GESTURE_SENSITIVITY] = snapshot.gestureConfig.gestureSensitivity.coerceIn(0.5f, 1.8f)
+            prefs[Keys.DOCK_VISIBLE] = snapshot.dockConfig.isVisible
+            prefs[Keys.DOCK_SHOW_LABELS] = snapshot.dockConfig.showLabels
+            prefs[Keys.DOCK_SHOW_SEARCH] = snapshot.dockConfig.showSearchButton
+            prefs[Keys.DOCK_PILL_STYLE] = snapshot.dockConfig.pillStyle.name
+            prefs[Keys.DOCK_INDICATOR_STYLE] = snapshot.dockConfig.indicatorStyle.name
+            prefs[Keys.DOCK_INDICATOR_ANIM] = snapshot.dockConfig.indicatorAnimation.name
+            prefs[Keys.DOCK_SPACING_DP] = snapshot.dockConfig.dockSpacingDp.coerceIn(6, 24)
+            prefs[Keys.DOCK_SEARCH_STYLE] = snapshot.dockConfig.searchButtonStyle.name
+            prefs[Keys.DOCK_ICON_SCALE] = snapshot.dockConfig.iconScale.coerceIn(0.85f, 1.25f)
+            prefs[Keys.DOCK_BOTTOM_OFFSET_DP] = snapshot.dockConfig.clampedBottomOffsetDp
+            writeDockAppearance(
+                prefs = prefs,
+                styleKey = Keys.MAIN_DOCK_STYLE,
+                followGlobalKey = Keys.MAIN_DOCK_FOLLOW_GLOBAL,
+                opacityKey = Keys.MAIN_DOCK_OPACITY,
+                lengthKey = Keys.MAIN_DOCK_LENGTH,
+                cornerKey = Keys.MAIN_DOCK_CORNER_DP,
+                blurKey = Keys.MAIN_DOCK_GLASS_BLUR_DP,
+                appearance = snapshot.mainDockAppearance.normalized()
+            )
+            writeDockAppearance(
+                prefs = prefs,
+                styleKey = Keys.MUSIC_CTRL_STYLE,
+                followGlobalKey = Keys.MUSIC_CTRL_FOLLOW_GLOBAL,
+                opacityKey = Keys.MUSIC_CTRL_OPACITY,
+                lengthKey = Keys.MUSIC_CTRL_LENGTH,
+                cornerKey = Keys.MUSIC_CTRL_CORNER_DP,
+                blurKey = Keys.MUSIC_CTRL_GLASS_BLUR_DP,
+                appearance = snapshot.musicControlPillAppearance.normalized()
+            )
+            writeDockAppearance(
+                prefs = prefs,
+                styleKey = Keys.MINI_PILL_STYLE,
+                followGlobalKey = Keys.MINI_PILL_FOLLOW_GLOBAL,
+                opacityKey = Keys.MINI_PILL_OPACITY,
+                lengthKey = Keys.MINI_PILL_LENGTH,
+                cornerKey = Keys.MINI_PILL_CORNER_DP,
+                blurKey = Keys.MINI_PILL_GLASS_BLUR_DP,
+                appearance = snapshot.miniPlayerPillAppearance.normalized()
+            )
+            writeDockAppearance(
+                prefs = prefs,
+                styleKey = Keys.PLAYER_CTRL_STYLE,
+                followGlobalKey = Keys.PLAYER_CTRL_FOLLOW_GLOBAL,
+                opacityKey = Keys.PLAYER_CTRL_OPACITY,
+                lengthKey = Keys.PLAYER_CTRL_LENGTH,
+                cornerKey = Keys.PLAYER_CTRL_CORNER_DP,
+                blurKey = Keys.PLAYER_CTRL_GLASS_BLUR_DP,
+                appearance = snapshot.playerControlsAppearance.normalized()
+            )
+            prefs[Keys.PLAYER_CTRL_REMOVE_BG_PILL] = snapshot.removePlayerControlsBackgroundPill
+            prefs[Keys.PLAYER_CONTROL_BUTTONS_CONFIG] = snapshot.playerControlButtonsConfig.serialize()
+            prefs[Keys.POPUP_SHOW] = snapshot.popupPlayerConfig.showPopupPlayer
+            prefs[Keys.POPUP_ARTWORK] = snapshot.popupPlayerConfig.showArtwork
+            prefs[Keys.POPUP_TITLE] = snapshot.popupPlayerConfig.showTitle
+            prefs[Keys.POPUP_ARTIST] = snapshot.popupPlayerConfig.showArtist
+            prefs[Keys.POPUP_PREV] = snapshot.popupPlayerConfig.showPrevious
+            prefs[Keys.POPUP_PLAY_PAUSE] = snapshot.popupPlayerConfig.showPlayPause
+            prefs[Keys.POPUP_NEXT] = snapshot.popupPlayerConfig.showNext
+            prefs[Keys.POPUP_FAV] = snapshot.popupPlayerConfig.showFavourite
+            prefs[Keys.POPUP_QUEUE] = snapshot.popupPlayerConfig.showQueue
+            prefs[Keys.POPUP_PROGRESS] = snapshot.popupPlayerConfig.showProgress
+            prefs[Keys.POPUP_SIZE] = snapshot.popupPlayerConfig.sizePreset.name
+            prefs[Keys.POPUP_HEIGHT_DP] = snapshot.popupPlayerConfig.clampedHeightDp
+            prefs[Keys.POPUP_ARTWORK_SIZE] = snapshot.popupPlayerConfig.artworkSizeDp.coerceIn(38, 64)
+            prefs[Keys.POPUP_BG_STYLE] = snapshot.popupPlayerConfig.backgroundStyle.name
+            prefs[Keys.POPUP_CORNER_RADIUS] = snapshot.popupPlayerConfig.cornerRadiusDp.coerceIn(14, 36)
+            prefs[Keys.POPUP_ANIMATE_ART] = snapshot.popupPlayerConfig.animateArtwork
+            prefs[Keys.POPUP_ANIM_INTENSITY] = snapshot.popupPlayerConfig.animationIntensity.coerceIn(0.2f, 1.5f)
+            prefs[Keys.POPUP_ANIM_SPEED] = snapshot.popupPlayerConfig.animationSpeed.coerceIn(0.5f, 2.0f)
+            prefs[Keys.POPUP_PROGRESS_INTENSITY] = snapshot.popupPlayerConfig.clampedProgressIntensity
+            prefs[Keys.POPUP_CONTROL_ORDER] = snapshot.popupPlayerConfig.controlOrder.name
+            prefs[Keys.POPUP_CONTROL_ORDER_LIST] = snapshot.popupPlayerConfig.normalizedControlOrder.joinToString(",") { it.name }
+            prefs[Keys.LYRICS_FONT_SIZE] = snapshot.lyricsConfig.fontSizeSp.coerceIn(16f, 40f)
+            prefs[Keys.LYRICS_FONT_STYLE] = snapshot.lyricsConfig.fontStyle.name
+            prefs[Keys.LYRICS_HIGHLIGHT_STYLE] = snapshot.lyricsConfig.highlightStyle.name
+            prefs[Keys.LYRICS_LINE_ANIMATION_STYLE] = snapshot.lyricsConfig.lineAnimationStyle.name
+            prefs[Keys.LYRICS_INACTIVE_OPACITY] = snapshot.lyricsConfig.inactiveOpacity.coerceIn(0.15f, 0.75f)
+            prefs[Keys.LYRICS_BOUNCE] = snapshot.lyricsConfig.bounceAnimation
+            prefs[Keys.LYRICS_ANIM_INTENSITY] = snapshot.lyricsConfig.animationIntensity.coerceIn(0.2f, 1.5f)
+            prefs[Keys.LYRICS_SCROLL_SPEED] = snapshot.lyricsConfig.scrollSpeed.coerceIn(0.5f, 2.0f)
+            prefs[Keys.LYRICS_BG_STYLE] = snapshot.lyricsConfig.backgroundStyle.name
+            prefs[Keys.LYRICS_ANIMS_ENABLED] = snapshot.lyricsConfig.animationsEnabled
+            prefs[Keys.LYRICS_AUTO_SCROLL] = snapshot.lyricsConfig.autoScrollEnabled
+            prefs[Keys.LYRICS_SOURCE] = snapshot.lyricsConfig.selectedSource.name
+            prefs[Keys.LYRICS_SYNC_OFFSET_MS] = snapshot.lyricsConfig.syncOffsetMs.coerceIn(-10_000L, 10_000L)
+            prefs[Keys.LYRICS_PREFER_WORD_SYNCED] = snapshot.lyricsConfig.preferWordSynced
+            prefs[Keys.LYRICS_AUTO_FALLBACK_LINE] = snapshot.lyricsConfig.autoFallbackLineSynced
+            prefs[Keys.LYRICS_TRANSLATION_MODE] = snapshot.lyricsConfig.translationMode.name
+            prefs[Keys.LYRICS_TRANSLATION_LANG] = snapshot.lyricsConfig.translationLanguageCode
+            val glass = snapshot.liquidGlassConfig.normalized()
+            prefs[Keys.GLASS_FROST] = glass.frost
+            prefs[Keys.GLASS_BACKDROP_OPACITY] = glass.backdropOpacity
+            prefs[Keys.GLASS_REFRACTION_EDGE_WIDTH] = glass.refractionEdgeWidth
+            prefs[Keys.GLASS_REFRACTION_STRENGTH] = glass.refractionStrength
+            prefs[Keys.GLASS_DEPTH_EFFECT] = glass.depthEffect
+            prefs[Keys.GLASS_CHROMATIC_ABERRATION] = glass.chromaticAberration
+            prefs[Keys.GLASS_GLOW] = glass.glassGlow
+            prefs[Keys.SHOW_NEW_VIDEO_LABEL] = snapshot.showNewVideoLabel
+            prefs[Keys.NEW_VIDEO_LABEL_DAYS] = snapshot.newVideoLabelDays.coerceIn(
+                NewVideoLabelPolicy.MIN_DAYS,
+                NewVideoLabelPolicy.MAX_DAYS
+            )
+            prefs[Keys.SHOW_VIDEO_THUMBNAILS] = snapshot.showVideoThumbnails
+            prefs[Keys.THUMBNAIL_GENERATOR_MODE] = snapshot.thumbnailGeneratorMode.name
+            prefs[Keys.THUMBNAIL_GENERATION_STRATEGY] = snapshot.thumbnailGenerationStrategy.name
+            prefs[Keys.TAP_THUMBNAIL_TO_SELECT] = snapshot.tapThumbnailToSelect
+            prefs[Keys.SHOW_NETWORK_THUMBNAILS] = snapshot.showNetworkThumbnails
+            prefs[Keys.HAPTICS_ENABLED] = snapshot.hapticsEnabled
+            prefs[Keys.OVERALL_CORNER_RADIUS_DP] = snapshot.overallCornerRadiusDp.coerceIn(
+                PlayerPreferences.MIN_OVERALL_CORNER_RADIUS_DP,
+                PlayerPreferences.MAX_OVERALL_CORNER_RADIUS_DP
+            )
+            prefs[Keys.OVERALL_SURFACE_OPACITY] = snapshot.overallSurfaceOpacity.coerceIn(
+                PlayerPreferences.MIN_OVERALL_SURFACE_OPACITY,
+                PlayerPreferences.MAX_OVERALL_SURFACE_OPACITY
+            )
+            prefs[Keys.HIDE_FAV_IN_MUSIC_PILL] = snapshot.hideFavoriteInMusicPill
+            prefs[Keys.VIDEO_SEEK_BAR_STYLE] = snapshot.videoSeekBarStyle.name
+            prefs[Keys.PREFERRED_AUDIO_LANGUAGE] = snapshot.preferredAudioLanguage.ifBlank { "hi" }
+            prefs[Keys.VIDEO_TOP_RIGHT_CONTROLS] = if (snapshot.videoTopRightControls.isEmpty()) {
+                "__NONE__"
+            } else {
+                snapshot.videoTopRightControls.distinct().joinToString(",") { it.name }
+            }
+            prefs[Keys.MUSIC_DOUBLE_TAP_CENTER] = snapshot.musicDoubleTapCenterPlayPause
+            prefs[Keys.MUSIC_DOUBLE_TAP_SEEK_SEC] = snapshot.musicDoubleTapSeekSec.coerceIn(5, 30)
+            if (snapshot.blacklistedFolderIds.isEmpty()) {
+                prefs.remove(Keys.BLACKLISTED_FOLDERS)
+            } else {
+                prefs[Keys.BLACKLISTED_FOLDERS] = snapshot.blacklistedFolderIds.toSortedSet().joinToString("\n")
+            }
+            prefs[Keys.SCAN_HIDDEN_FOLDERS] = snapshot.scanHiddenFolders
+            prefs[Keys.MIN_MEDIA_FILE_SIZE_BYTES] = snapshot.minMediaFileSizeBytes.coerceAtLeast(0L)
+            prefs[Keys.PREFERRED_SUBTITLE_LANGUAGE] = snapshot.preferredSubtitleLanguage.ifBlank { "en" }
+            prefs[Keys.OVERRIDE_ASS_SSA_SUBTITLES] = snapshot.overrideAssSsaSubtitles
+            if (snapshot.subtitleFontsFolderUri.isNullOrBlank()) {
+                prefs.remove(Keys.SUBTITLE_FONTS_FOLDER_URI)
+            } else {
+                prefs[Keys.SUBTITLE_FONTS_FOLDER_URI] = snapshot.subtitleFontsFolderUri
+            }
+            if (snapshot.selectedSubtitleFontUri.isNullOrBlank()) {
+                prefs.remove(Keys.SELECTED_SUBTITLE_FONT_URI)
+                prefs.remove(Keys.SELECTED_SUBTITLE_FONT_NAME)
+            } else {
+                prefs[Keys.SELECTED_SUBTITLE_FONT_URI] = snapshot.selectedSubtitleFontUri
+                prefs[Keys.SELECTED_SUBTITLE_FONT_NAME] = snapshot.selectedSubtitleFontName ?: "Custom Font"
+            }
+            prefs[Keys.ENABLED_SUBTITLE_SOURCES] = if (snapshot.enabledSubtitleSources.isEmpty()) {
+                "__NONE__"
+            } else {
+                snapshot.enabledSubtitleSources.distinct().joinToString(",") { it.name }
+            }
+            prefs[Keys.INCLUDE_DIAGNOSTICS_IN_FEEDBACK] = snapshot.includeDiagnosticsInFeedback
+            prefs[Keys.UPDATE_AUTO_CHECK] = snapshot.updatePreferences.autoCheckEnabled
+        }
     }
 }
