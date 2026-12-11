@@ -163,19 +163,17 @@ class Phase15LiquidGlassEngineTest {
         val visuals = requireNotNull(resolved)
         assertTrue(visuals.isGlass)
         assertTrue(visuals.isLightGlassSurface)
-        // Must stay genuinely translucent (neither invisible nor 100% opaque)
-        assertTrue("Light glass alpha should be translucent: ${visuals.containerColor.alpha}", visuals.containerColor.alpha in 0.28f..0.66f)
+        // Must stay genuinely translucent oily glass (neither invisible nor milky opaque)
+        assertTrue("Light glass alpha should be translucent: ${visuals.containerColor.alpha}", visuals.containerColor.alpha in 0.14f..0.48f)
         // Body must NOT be pure white (#FFFFFF)
         val bodyOpaqueLuminance = visuals.containerColor.copy(alpha = 1f).luminance()
         assertTrue("Light glass tint must separate visually from white (#FFFFFF), got lum=$bodyOpaqueLuminance", bodyOpaqueLuminance < 0.90f)
-        // Dual-layer rim: dark refractive outer contour + bright specular white inner bezel
-        assertTrue("Outer rim must have visible contrast on white", visuals.glassRimTopColor.alpha >= 0.14f)
-        assertTrue("Outer rim should be dark cool contour on light background", visuals.glassRimTopColor.copy(alpha = 1f).luminance() < 0.25f)
-        assertTrue("Inner specular bezel should carry bright catchlight", visuals.glassInnerBezelTopLeftColor.alpha >= 0.80f)
+        // Borderless optical highlights: inner specular catchlight + zero hard stroke border
+        assertTrue("Inner specular bezel should carry bright catchlight", visuals.glassInnerBezelTopLeftColor.alpha >= 0.72f)
         // Soft outside-only ambient shadow lifts glass off white backgrounds while RenderNode shadow stays 0.dp
-        assertTrue("Ambient shadow must be active on Light Theme", visuals.glassAmbientShadowColor.alpha >= 0.12f)
+        assertTrue("Ambient shadow must be active on Light Theme", visuals.glassAmbientShadowColor.alpha >= 0.10f)
         assertEquals(0.dp, visuals.shadowElevation)
-        assertNotNull(visuals.borderStroke)
+        assertEquals("Liquid Glass controls must not draw hard stroke borders", null, visuals.borderStroke)
     }
 
     @Test
@@ -215,7 +213,7 @@ class Phase15LiquidGlassEngineTest {
         val dark = requireNotNull(darkVisuals)
         assertTrue(dark.isGlass)
         assertFalse(dark.isLightGlassSurface)
-        assertTrue("Dark glass must remain translucent, got ${dark.containerColor.alpha}", dark.containerColor.alpha in 0.22f..0.60f)
+        assertTrue("Dark glass must remain translucent, got ${dark.containerColor.alpha}", dark.containerColor.alpha in 0.12f..0.46f)
         assertTrue("Dark glass should have grounding ambient shadow", dark.glassAmbientShadowColor.alpha > 0.15f)
         assertTrue("Dark glass inner specular bezel should be present", dark.glassInnerBezelTopLeftColor.alpha >= 0.35f)
 
@@ -224,8 +222,9 @@ class Phase15LiquidGlassEngineTest {
         assertTrue(amoled.isGlass)
         assertFalse(amoled.isLightGlassSurface)
         assertEquals("AMOLED must not paint muddy ambient shadow wash", Color.Transparent, amoled.glassAmbientShadowColor)
-        assertTrue("AMOLED glass must remain translucent", amoled.containerColor.alpha in 0.24f..0.62f)
-        assertTrue("AMOLED glass must have refined luminous rim", amoled.glassRimTopColor.alpha >= 0.28f)
+        assertTrue("AMOLED glass must remain translucent", amoled.containerColor.alpha in 0.12f..0.46f)
+        assertTrue("AMOLED glass must have feathered inner specular highlight", amoled.glassInnerBezelTopLeftColor.alpha >= 0.35f)
+        assertEquals("AMOLED glass must stay borderless", null, amoled.borderStroke)
     }
 
     @Test

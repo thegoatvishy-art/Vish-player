@@ -1357,6 +1357,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepository.setAccentPreset(preset) }
     }
 
+    fun setCustomAccentColorHex(colorHex: Long) {
+        viewModelScope.launch { prefsRepository.setCustomAccentColorHex(colorHex) }
+    }
+
+    fun setAccentColorIntensity(intensity: Float) {
+        viewModelScope.launch { prefsRepository.setAccentColorIntensity(intensity) }
+    }
+
     fun setDynamicArtworkBackground(enabled: Boolean) {
         viewModelScope.launch { prefsRepository.setDynamicArtworkBackground(enabled) }
     }

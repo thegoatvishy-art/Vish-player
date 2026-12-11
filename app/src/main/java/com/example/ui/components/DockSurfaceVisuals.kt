@@ -86,21 +86,7 @@ data class DockResolvedVisuals(
     fun scaledGlassRimBorder(
         alphaScale: Float = 1f,
         width: Dp = if (isLightGlassSurface) 0.75.dp else 0.70.dp
-    ): BorderStroke? {
-        val s = alphaScale.coerceIn(0f, 1f)
-        if (!isGlass || s <= 0.02f) return null
-        val glowMod = if (glassGlowEnabled) 1f else 0.35f
-        return BorderStroke(
-            width = width,
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    glassRimTopColor.copy(alpha = (glassRimTopColor.alpha * s * glowMod).coerceIn(0f, 1f)),
-                    glassRimMidColor.copy(alpha = (glassRimMidColor.alpha * s * glowMod).coerceIn(0f, 1f)),
-                    glassRimBottomColor.copy(alpha = (glassRimBottomColor.alpha * s * glowMod).coerceIn(0f, 1f))
-                )
-            )
-        )
-    }
+    ): BorderStroke? = null
 }
 
 @Composable
@@ -120,17 +106,10 @@ fun rememberDockResolvedVisuals(
         !isAmoledBlack &&
         MaterialTheme.colorScheme.background.luminance() > 0.5f
 
-    // Material 3 mode: 100% pure Material 3 tonal surfaces with zero Glass blur, refraction, or Glass rim.
+    // Material 3 mode: 100% pure borderless Material 3 tonal surfaces with zero Glass blur or outlines.
     if (norm.style == DockVisualStyle.MATERIAL_3) {
         val alpha = norm.opacity
-        val resolvedBorder = when {
-            activeHighlightColor != null -> BorderStroke(1.dp, activeHighlightColor)
-            m3BorderColor != null -> BorderStroke(
-                width = 1.dp,
-                color = m3BorderColor.copy(alpha = (m3BorderColor.alpha * (0.45f + 0.55f * alpha)).coerceIn(0f, 1f))
-            )
-            else -> null
-        }
+        val resolvedBorder: BorderStroke? = null
         val translucent = alpha < 0.96f
         return DockResolvedVisuals(
             isGlass = false,
@@ -177,119 +156,100 @@ fun rememberDockResolvedVisuals(
             (DockSurfaceAppearance.MAX_OPACITY - DockSurfaceAppearance.MIN_OPACITY)
         ).coerceIn(0f, 1f)
 
-    // Calibrated optical glass density:
-    // - Fallback tint (containerColor): translucent even at 100%, airy at 35%, cleanly distinct on #FFFFFF.
-    // - Live backdrop tint (liveGlassTintColor): lighter veil painted OVER blurred/refracted pixels
-    //   so real underlying colors & thumbnails shine through vividly (never milky grey mud).
+    // Calibrated Oily Liquid Glass optical density (Reference Image 1):
+    // Clear, glossy, reflective liquid cushion — NEVER milky/cloudy frosted glass!
     val fallbackGlassAlpha = when {
-        isLightSurface -> 0.28f + 0.36f * opacityT           // 0.28 .. 0.64
-        isOnDarkMediaBackdrop -> 0.20f + 0.44f * opacityT    // 0.20 .. 0.64
-        isAmoledBlack -> 0.24f + 0.36f * opacityT            // 0.24 .. 0.60
-        else -> 0.22f + 0.38f * opacityT                     // 0.22 .. 0.60
+        isLightSurface -> 0.16f + 0.20f * opacityT           // 0.16 .. 0.36
+        isOnDarkMediaBackdrop -> 0.14f + 0.22f * opacityT    // 0.14 .. 0.36
+        isAmoledBlack -> 0.14f + 0.22f * opacityT            // 0.14 .. 0.36
+        else -> 0.15f + 0.21f * opacityT                     // 0.15 .. 0.36
     }
     val liveTintAlpha = when {
-        isLightSurface -> 0.14f + 0.36f * opacityT           // 0.14 .. 0.50
-        isOnDarkMediaBackdrop -> 0.12f + 0.40f * opacityT    // 0.12 .. 0.52
-        isAmoledBlack -> 0.14f + 0.38f * opacityT            // 0.14 .. 0.52
-        else -> 0.10f + 0.36f * opacityT                     // 0.10 .. 0.46
+        isLightSurface -> 0.08f + 0.16f * opacityT           // 0.08 .. 0.24
+        isOnDarkMediaBackdrop -> 0.06f + 0.16f * opacityT    // 0.06 .. 0.22
+        isAmoledBlack -> 0.08f + 0.16f * opacityT            // 0.08 .. 0.24
+        else -> 0.07f + 0.15f * opacityT                     // 0.07 .. 0.22
     }
 
+    // Neutral liquid-optical base tint so underlying video/content colors shine warmly through
     val baseGlassColor = when {
-        isOnDarkMediaBackdrop -> lerp(Color(0xFF10161F), glassTintColor, 0.18f)
-        isAmoledBlack -> lerp(Color(0xFF0E131A), glassTintColor, 0.16f)
-        isLightSurface -> lerp(Color(0xFFDCE7F4), glassTintColor, 0.22f)
-        else -> lerp(Color(0xFF161E29), glassTintColor, 0.18f)
+        isOnDarkMediaBackdrop -> Color(0xFF1C1C1E)
+        isAmoledBlack -> Color(0xFF18191C)
+        isLightSurface -> lerp(Color(0xFFEAF0F7), glassTintColor, 0.10f)
+        else -> lerp(Color(0xFF1B1E24), glassTintColor, 0.08f)
     }
     val liveTintBaseColor = when {
-        isOnDarkMediaBackdrop -> lerp(Color(0xFF0E141D), glassTintColor, 0.20f)
-        isAmoledBlack -> lerp(Color(0xFF0C1118), glassTintColor, 0.18f)
-        isLightSurface -> lerp(Color(0xFFE6EEF8), glassTintColor, 0.20f)
-        else -> lerp(Color(0xFF141C27), glassTintColor, 0.20f)
+        isOnDarkMediaBackdrop -> Color(0xFF1A1B1E)
+        isAmoledBlack -> Color(0xFF16181B)
+        isLightSurface -> lerp(Color(0xFFF0F4FA), glassTintColor, 0.08f)
+        else -> lerp(Color(0xFF181B21), glassTintColor, 0.08f)
     }
 
     val glowMod = if (glassConfig.glassGlow) 1f else 0f
+    val highlightScale = (
+        0.55f + 0.70f * (
+            (glassConfig.refractionEdgeWidth - LiquidGlassConfig.MIN_REFRACTION_EDGE_WIDTH) /
+                (LiquidGlassConfig.MAX_REFRACTION_EDGE_WIDTH - LiquidGlassConfig.MIN_REFRACTION_EDGE_WIDTH)
+            ).coerceIn(0f, 1f)
+        ) * glowMod
 
-    // Restrained optical meniscus highlights (keeps interior crystalline instead of milky fog)
+    // Glossy oily liquid surface reflections (curved specular meniscus + subtle volumetric bottom shadow)
     val sheenTop = when {
-        isLightSurface -> Color.White.copy(alpha = (0.26f + 0.20f * opacityT) * glowMod)
-        isAmoledBlack -> Color.White.copy(alpha = (0.08f + 0.10f * opacityT) * glowMod)
-        else -> Color.White.copy(alpha = (0.10f + 0.12f * opacityT) * glowMod)
+        isLightSurface -> Color.White.copy(alpha = (0.34f + 0.18f * opacityT) * highlightScale.coerceAtMost(1.25f))
+        isOnDarkMediaBackdrop -> Color.White.copy(alpha = (0.16f + 0.12f * opacityT) * highlightScale.coerceAtMost(1.25f))
+        isAmoledBlack -> Color.White.copy(alpha = (0.14f + 0.10f * opacityT) * highlightScale.coerceAtMost(1.25f))
+        else -> Color.White.copy(alpha = (0.15f + 0.11f * opacityT) * highlightScale.coerceAtMost(1.25f))
     }
     val sheenBottom = when {
-        isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.04f + 0.05f * opacityT)
-        isAmoledBlack -> Color.Black.copy(alpha = 0.08f + 0.12f * opacityT)
-        else -> Color.Black.copy(alpha = 0.07f + 0.11f * opacityT)
+        isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.05f + 0.06f * opacityT)
+        isOnDarkMediaBackdrop -> Color.Black.copy(alpha = 0.10f + 0.10f * opacityT)
+        else -> Color.Black.copy(alpha = 0.09f + 0.10f * opacityT)
     }
     val diagonalSheen = when {
-        isLightSurface -> Color.White.copy(alpha = (0.18f + 0.16f * opacityT) * glowMod)
-        isAmoledBlack -> lerp(Color.White, glassTintColor, 0.24f).copy(alpha = (0.07f + 0.09f * opacityT) * glowMod)
-        else -> lerp(Color.White, glassTintColor, 0.24f).copy(alpha = (0.08f + 0.10f * opacityT) * glowMod)
+        isLightSurface -> Color.White.copy(alpha = (0.28f + 0.16f * opacityT) * highlightScale.coerceAtMost(1.25f))
+        else -> Color.White.copy(alpha = (0.14f + 0.12f * opacityT) * highlightScale.coerceAtMost(1.25f))
     }
     val bottomCatchlight = when {
-        isLightSurface -> Color.White.copy(alpha = (0.20f + 0.18f * opacityT) * glowMod)
-        isAmoledBlack -> Color.White.copy(alpha = (0.06f + 0.08f * opacityT) * glowMod)
-        else -> Color.White.copy(alpha = (0.08f + 0.10f * opacityT) * glowMod)
+        isLightSurface -> Color.White.copy(alpha = (0.30f + 0.16f * opacityT) * highlightScale.coerceAtMost(1.25f))
+        else -> Color.White.copy(alpha = (0.16f + 0.12f * opacityT) * highlightScale.coerceAtMost(1.25f))
     }
     val ambientTint = when {
-        isLightSurface -> lerp(glassTintColor, Color(0xFF64748B), 0.18f)
-            .copy(alpha = 0.08f + 0.12f * opacityT)
-        else -> glassTintColor.copy(alpha = 0.09f + 0.14f * opacityT)
+        isLightSurface -> lerp(glassTintColor, Color(0xFF94A3B8), 0.35f)
+            .copy(alpha = 0.04f + 0.05f * opacityT)
+        else -> Color.White.copy(alpha = 0.03f + 0.04f * opacityT)
     }
 
-    // Razor-fine outer refractive contour (rim lighting gated cleanly by glassGlow)
-    val rimGlowFactor = if (glassConfig.glassGlow) 1f else 0.35f
-    val topEdge = when {
-        isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.16f * rimGlowFactor)
-        isAmoledBlack -> Color.White.copy(alpha = 0.34f * rimGlowFactor)
-        else -> Color.White.copy(alpha = 0.38f * rimGlowFactor)
-    }
-    val midEdge = when {
-        isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.09f * rimGlowFactor)
-        isAmoledBlack -> Color.White.copy(alpha = 0.06f * rimGlowFactor)
-        else -> Color.White.copy(alpha = 0.07f * rimGlowFactor)
-    }
-    val bottomEdge = when {
-        isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.20f * rimGlowFactor)
-        isAmoledBlack -> Color.White.copy(alpha = 0.18f * rimGlowFactor)
-        else -> Color.White.copy(alpha = 0.22f * rimGlowFactor)
-    }
+    // Silky feathered meniscus catchlight colors (drawn strictly inside LiquidGlassOpticalFinishOverlay — ZERO outer BorderStroke)
+    val topEdge = Color.Transparent
+    val midEdge = Color.Transparent
+    val bottomEdge = Color.Transparent
 
-    // Inner specular glass bezel (brightest at opposing top-left & bottom-right corners)
     val innerBezelTopLeft = when {
         !glassConfig.glassGlow -> Color.Transparent
-        isLightSurface -> Color.White.copy(alpha = 0.90f)
-        isAmoledBlack -> Color.White.copy(alpha = 0.44f)
-        else -> Color.White.copy(alpha = 0.50f)
+        isLightSurface -> Color.White.copy(alpha = (0.92f * highlightScale).coerceIn(0f, 0.98f))
+        isOnDarkMediaBackdrop -> Color.White.copy(alpha = (0.76f * highlightScale).coerceIn(0f, 0.94f))
+        isAmoledBlack -> Color.White.copy(alpha = (0.64f * highlightScale).coerceIn(0f, 0.88f))
+        else -> Color.White.copy(alpha = (0.72f * highlightScale).coerceIn(0f, 0.92f))
     }
     val innerBezelBottomRight = when {
         !glassConfig.glassGlow -> Color.Transparent
-        isLightSurface -> Color.White.copy(alpha = 0.64f)
-        isAmoledBlack -> Color.White.copy(alpha = 0.24f)
-        else -> Color.White.copy(alpha = 0.28f)
+        isLightSurface -> Color.White.copy(alpha = (0.72f * highlightScale).coerceIn(0f, 0.90f))
+        isOnDarkMediaBackdrop -> Color.White.copy(alpha = (0.58f * highlightScale).coerceIn(0f, 0.84f))
+        isAmoledBlack -> Color.White.copy(alpha = (0.46f * highlightScale).coerceIn(0f, 0.76f))
+        else -> Color.White.copy(alpha = (0.54f * highlightScale).coerceIn(0f, 0.82f))
     }
 
     // Outside-only floating ambient shadow (controlled by depthEffect; never RenderNode outline)
     val ambientShadowColor = when {
         !glassConfig.depthEffect -> Color.Transparent
         isAmoledBlack -> Color.Transparent
-        isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.17f)
-        isOnDarkMediaBackdrop -> Color.Black.copy(alpha = 0.26f)
-        else -> Color.Black.copy(alpha = 0.24f)
+        isLightSurface -> Color(0xFF0F172A).copy(alpha = 0.16f)
+        isOnDarkMediaBackdrop -> Color.Black.copy(alpha = 0.24f)
+        else -> Color.Black.copy(alpha = 0.22f)
     }
 
-    val borderStroke = if (activeHighlightColor != null) {
-        BorderStroke(1.0.dp, activeHighlightColor)
-    } else if (!glassConfig.glassGlow) {
-        BorderStroke(
-            width = 0.6.dp,
-            color = if (isLightSurface) Color(0xFF0F172A).copy(alpha = 0.08f) else Color.White.copy(alpha = 0.10f)
-        )
-    } else {
-        BorderStroke(
-            width = if (isLightSurface) 0.75.dp else 0.70.dp,
-            brush = Brush.linearGradient(listOf(topEdge, midEdge, bottomEdge))
-        )
-    }
+    // Borderless liquid optical cushions (zero rectangular or Material stroke outlines)
+    val borderStroke: BorderStroke? = null
 
     return DockResolvedVisuals(
         isGlass = true,
@@ -583,25 +543,13 @@ fun VishGlassIconButton(
             MaterialTheme.colorScheme.background.luminance() > 0.5f
         val lensFill = when {
             !enabled -> Color.Transparent
-            isActive -> activeTint.copy(alpha = if (isLight) 0.18f else 0.24f)
-            isPressed -> if (isLight) Color.White.copy(alpha = 0.44f) else Color.White.copy(alpha = 0.18f)
-            isFocused -> activeTint.copy(alpha = 0.14f)
+            isPressed -> if (isLight) Color.White.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.12f)
             else -> Color.Transparent
-        }
-        val lensBorder = when {
-            !enabled -> null
-            isActive -> BorderStroke(0.85.dp, activeTint.copy(alpha = 0.54f))
-            isPressed -> BorderStroke(
-                width = 0.8.dp,
-                color = if (isLight) Color(0xFF0F172A).copy(alpha = 0.16f) else Color.White.copy(alpha = 0.36f)
-            )
-            isFocused -> BorderStroke(1.2.dp, activeTint.copy(alpha = 0.65f))
-            else -> null
         }
         Surface(
             color = lensFill,
             shape = CircleShape,
-            border = lensBorder,
+            border = null,
             shadowElevation = 0.dp,
             tonalElevation = 0.dp,
             modifier = modifier.size(buttonSize)
@@ -629,12 +577,14 @@ fun VishGlassIconButton(
         return
     }
 
+    // Preserve identical oily liquid glass background whether enabled/active or disabled;
+    // only the foreground icon color changes to the active theme color.
     val visuals = rememberGlobalGlassVisuals(
-        m3BaseColor = if (isActive) m3ActiveContainerColor else m3ContainerColor,
-        glassTintColor = if (isActive) activeTint else MaterialTheme.colorScheme.primaryContainer,
-        activeHighlightColor = if (isActive) activeTint.copy(alpha = 0.56f) else null,
+        m3BaseColor = m3ContainerColor,
+        glassTintColor = MaterialTheme.colorScheme.primaryContainer,
+        activeHighlightColor = null,
         isOnDarkMediaBackdrop = isOnDarkMediaBackdrop,
-        glassOpacity = glassOpacity ?: (if (isActive) 0.90f else 0.78f),
+        glassOpacity = glassOpacity ?: 0.82f,
         glassBlurDp = glassBlurDp ?: 12f,
         forceGlass = true
     )
@@ -642,12 +592,12 @@ fun VishGlassIconButton(
     Surface(
         color = visuals.surfaceColor,
         shape = CircleShape,
-        border = visuals.borderStroke,
+        border = null,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         modifier = modifier
             .size(buttonSize)
-            .liquidGlassAmbientShadow(visuals = visuals, shape = CircleShape, strength = 0.85f)
+            .liquidGlassAmbientShadow(visuals = visuals, shape = CircleShape, strength = 0.80f)
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -741,7 +691,7 @@ internal fun LiquidGlassActiveLens(
     Surface(
         color = Color.Transparent,
         shape = shape,
-        border = rimBorder,
+        border = null,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         modifier = modifier

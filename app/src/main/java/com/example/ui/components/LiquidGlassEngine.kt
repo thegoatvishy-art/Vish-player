@@ -324,8 +324,10 @@ internal fun rememberIsBatterySaverActive(): Boolean = rememberGlassSystemStatus
 internal fun computeCalibratedOpticalBlurDp(requestedBlurDp: Float): Float {
     val clamped = requestedBlurDp.coerceIn(0f, 24f)
     if (clamped < 0.5f) return 0f
+    // Keep blur subtle (0.8..5.4 dp) so Liquid Glass looks like clear glossy oil/water
+    // rather than cloudy/milky frosted glass while still letting Surface Depth slider adjust smoothly.
     val t = ((clamped - 0.5f) / 23.5f).coerceIn(0f, 1f)
-    return 1.4f + t * 9.8f
+    return 0.8f + t * 4.6f
 }
 
 /**
@@ -339,8 +341,8 @@ internal fun computeAdaptiveOpticalBlurDp(
     if (base <= 0f) return 0f
     return when (renderTier) {
         GlassRenderTier.LOW_RAM_1GB -> 0f
-        GlassRenderTier.LOW_RAM_2GB -> minOf(base, 6.5f)
-        GlassRenderTier.MID_RANGE -> minOf(base, 9.2f)
+        GlassRenderTier.LOW_RAM_2GB -> minOf(base * 0.65f, 3.6f)
+        GlassRenderTier.MID_RANGE -> minOf(base * 0.85f, 4.6f)
         GlassRenderTier.HIGH_END -> base
     }
 }
@@ -676,12 +678,12 @@ private const val LIQUID_GLASS_REFRACTION_AGSL = """
         float gradLen = max(length(grad), 0.0001);
         float2 outwardNormal = grad / gradLen;
 
-        // Optional subtle convex magnification centered around surface midpoint
-        float safeMag = clamp(magnification, 1.0, 1.30);
+        // Smooth glossy oily dome refraction: subtle center magnification + smooth perimeter curve bending
+        float safeMag = clamp(magnification, 1.0, 1.30) + 0.035 * clamp(refractionStrength, 0.0, 1.5);
         float2 magCoord = halfSize + p / safeMag;
 
-        // Convex glass rim lensing pulls backdrop inward along surface normal
-        float lensShiftPx = bevelCurve * refractionStrength * bezelWidth;
+        // Convex liquid meniscus pulls underlying video/content cleanly inward along curved edges
+        float lensShiftPx = bevelCurve * refractionStrength * bezelWidth * 1.18;
         float2 refractedCoord = magCoord - outwardNormal * lensShiftPx;
 
         // Interactive finger/slider optical ripple & localized dome pull around touchPos
@@ -693,14 +695,13 @@ private const val LIQUID_GLASS_REFRACTION_AGSL = """
             float touchFalloff = clamp(1.0 - (distTouch / touchRadius), 0.0, 1.0);
             float smoothTouch = touchFalloff * touchFalloff * (3.0 - 2.0 * touchFalloff);
             float2 radialDir = toTouch / max(distTouch, 1.0);
-            // Localized convex magnification directly under finger
-            refractedCoord -= radialDir * (smoothTouch * (1.0 - touchFalloff) * 9.5 * touchIntensity);
+            refractedCoord -= radialDir * (smoothTouch * (1.0 - touchFalloff) * 10.5 * touchIntensity);
             touchHighlight = smoothTouch * touchIntensity * glassGlowEnabled;
         }
 
         refractedCoord = clamp(refractedCoord, float2(0.5), safeRes - float2(0.5));
 
-        // Localized prismatic chromatic dispersion strictly at curved optical edges
+        // Restrained prismatic dispersion strictly along curved liquid meniscus rim
         float chromaPx = (outerRim + touchHighlight * 0.25) * chromaticSpread;
         float2 rCoord = clamp(refractedCoord - outwardNormal * chromaPx, float2(0.5), safeRes - float2(0.5));
         float2 bCoord = clamp(refractedCoord + outwardNormal * chromaPx, float2(0.5), safeRes - float2(0.5));
@@ -710,18 +711,26 @@ private const val LIQUID_GLASS_REFRACTION_AGSL = """
         half bChannel = backdrop.eval(bCoord).b;
         half3 rgb = half3(rChannel, centerSample.g, bChannel);
 
-        // Preserve vibrant background color transmission through glass (never dull grey)
+        // Preserve rich warm/vivid video color transmission through oily glass
         half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));
         rgb = clamp(mix(half3(luma), rgb, half(vibranceBoost)), half3(0.0), half3(1.0));
 
-        // Directional Fresnel caustic catchlight aligned with top-left light source & bottom-right bounce
+        // Subtle volumetric inner-edge depth darkening just inside the outer bright meniscus
+        float depthBand = bevelCurve * (1.0 - outerRim);
+        rgb *= half(1.0 - depthBand * (isLightSurface > 0.5 ? 0.04 : 0.09));
+
+        // Silky oily Fresnel specular catchlight aligned with top-left & bottom-right meniscus curves
         float topLeftAlign = max(dot(-outwardNormal, normalize(float2(0.68, 0.73))), 0.0);
         float bottomRightAlign = max(dot(-outwardNormal, normalize(float2(-0.68, -0.73))), 0.0);
-        float causticWeight = (topLeftAlign * 0.88 + bottomRightAlign * 0.48) * bevelCurve * glassGlowEnabled;
-        half causticLift = half(causticWeight * (isLightSurface > 0.5 ? 0.095 : 0.135) + touchHighlight * (isLightSurface > 0.5 ? 0.07 : 0.10));
+        float causticWeight = (topLeftAlign * 0.95 + bottomRightAlign * 0.62) * (bezelCurveCompat(bevelCurve, outerRim)) * glassGlowEnabled;
+        half causticLift = half(causticWeight * (isLightSurface > 0.5 ? 0.13 : 0.20) + touchHighlight * (isLightSurface > 0.5 ? 0.08 : 0.12));
         rgb = clamp(rgb + half3(causticLift), half3(0.0), half3(1.0));
 
         return half4(rgb, centerSample.a);
+    }
+
+    float bezelCurveCompat(float bevelCurve, float outerRim) {
+        return mix(bevelCurve, outerRim, 0.45);
     }
 """
 
@@ -1464,45 +1473,51 @@ internal fun LiquidGlassOpticalFinishOverlay(
                     return@drawWithCache onDrawBehind {}
                 }
 
-                // 1. Primary optical glass body tint
+                // 1. Crystal-clear oily liquid optical body veil (preserves live underlying video & color warmth)
                 val baseTint = if (isLiveBackdropActive) {
                     visuals.liveGlassTintColor
                 } else {
-                    val frostMod = if (visuals.blurRadiusDp.value < 0.5f) 0.72f else (0.82f + 0.18f * blurFraction)
+                    val depthMod = 0.74f + 0.26f * blurFraction
                     visuals.containerColor.copy(
-                        alpha = (visuals.containerColor.alpha * frostMod).coerceIn(0.08f, 0.74f)
+                        alpha = (visuals.containerColor.alpha * depthMod).coerceIn(0.08f, 0.42f)
                     )
                 }
                 val resolvedBaseTint = baseTint.copy(
-                    alpha = (baseTint.alpha * s * disabledScale).coerceIn(0f, 0.76f)
+                    alpha = (baseTint.alpha * s * disabledScale).coerceIn(0f, 0.46f)
                 )
 
-                // 2. Ambient horizontal spill brush (cached across frames)
-                val ambientScale = if (isLiveBackdropActive) 0.52f else (0.65f + 0.35f * blurFraction)
-                val ambientAlpha = (visuals.glassAmbientTintColor.alpha * ambientScale * s * disabledScale).coerceIn(0f, 0.28f)
-                val ambientBrush = if (ambientAlpha > 0.004f) {
-                    Brush.horizontalGradient(
-                        colors = listOf(
-                            visuals.glassAmbientTintColor.copy(alpha = ambientAlpha),
-                            Color.Transparent,
-                            visuals.glassAmbientTintColor.copy(alpha = ambientAlpha * 0.85f)
-                        )
+                // 2. Volumetric liquid inner-edge depth pooling (gives genuine 3D convex oil-cushion thickness)
+                val depthIntensity = if (visuals.depthEffectEnabled) {
+                    (0.10f + 0.10f * blurFraction) * s * disabledScale
+                } else {
+                    0f
+                }
+                val volumetricDepthBrush = if (depthIntensity > 0.005f) {
+                    Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Transparent,
+                            0.64f to Color.Transparent,
+                            0.90f to (if (visuals.isLightGlassSurface) Color(0xFF0F172A) else Color.Black).copy(alpha = depthIntensity * 0.65f),
+                            1.0f to (if (visuals.isLightGlassSurface) Color(0xFF0F172A) else Color.Black).copy(alpha = depthIntensity)
+                        ),
+                        center = Offset(w * 0.5f, h * 0.5f),
+                        radius = maxOf(w, h) * 0.58f
                     )
                 } else {
                     null
                 }
 
-                // 3. Sculptural diagonal sheen + upper meniscus band (cached across frames)
-                val sheenScale = (if (isLiveBackdropActive) 0.68f else (0.72f + 0.28f * blurFraction)) + liftBoost * 0.18f
+                // 3. Glossy oily diagonal sheen + upper/lower curved liquid reflections
+                val sheenScale = (if (isLiveBackdropActive) 0.78f else 0.90f) + liftBoost * 0.20f
                 val diagonalSheenBrush = Brush.linearGradient(
                     colorStops = arrayOf(
                         0.0f to visuals.glassDiagonalSheenColor.copy(
-                            alpha = (visuals.glassDiagonalSheenColor.alpha * sheenScale * s * disabledScale).coerceIn(0f, 0.36f)
+                            alpha = (visuals.glassDiagonalSheenColor.alpha * sheenScale * s * disabledScale).coerceIn(0f, 0.42f)
                         ),
-                        0.34f to Color.Transparent,
-                        0.72f to Color.Transparent,
+                        0.28f to Color.Transparent,
+                        0.76f to Color.Transparent,
                         1.0f to visuals.glassBottomCatchlightColor.copy(
-                            alpha = (visuals.glassBottomCatchlightColor.alpha * 0.45f * sheenScale * s * disabledScale).coerceIn(0f, 0.26f)
+                            alpha = (visuals.glassBottomCatchlightColor.alpha * 0.55f * sheenScale * s * disabledScale).coerceIn(0f, 0.30f)
                         )
                     ),
                     start = Offset.Zero,
@@ -1511,54 +1526,43 @@ internal fun LiquidGlassOpticalFinishOverlay(
                 val meniscusBrush = Brush.verticalGradient(
                     colorStops = arrayOf(
                         0.0f to visuals.glassSheenTopColor.copy(
-                            alpha = (visuals.glassSheenTopColor.alpha * sheenScale * s * disabledScale).coerceIn(0f, 0.42f)
+                            alpha = (visuals.glassSheenTopColor.alpha * sheenScale * s * disabledScale).coerceIn(0f, 0.46f)
                         ),
-                        0.22f to Color.Transparent,
-                        0.82f to visuals.glassSheenBottomColor.copy(
-                            alpha = (visuals.glassSheenBottomColor.alpha * 0.65f * s * disabledScale).coerceIn(0f, 0.20f)
+                        0.20f to Color.Transparent,
+                        0.80f to visuals.glassSheenBottomColor.copy(
+                            alpha = (visuals.glassSheenBottomColor.alpha * 0.55f * s * disabledScale).coerceIn(0f, 0.18f)
                         ),
                         1.0f to visuals.glassBottomCatchlightColor.copy(
-                            alpha = (visuals.glassBottomCatchlightColor.alpha * 0.38f * s * disabledScale).coerceIn(0f, 0.24f)
+                            alpha = (visuals.glassBottomCatchlightColor.alpha * 0.45f * s * disabledScale).coerceIn(0f, 0.28f)
                         )
                     )
                 )
 
-                // 4. Interactive press/lift/select brushes (touch glow controlled by glassGlowEnabled)
+                // 4. Interactive press/lift optical bloom (strictly zero solid accent fill on select!)
                 val pressGlowBrush = if (visuals.glassGlowEnabled && (pressBoost > 0f || liftBoost > 0.05f)) {
                     val activeGlow = maxOf(pressBoost, liftBoost * 0.85f)
-                    val bloomAlpha = (if (visuals.isLightGlassSurface) 0.28f else 0.22f) * activeGlow
+                    val bloomAlpha = (if (visuals.isLightGlassSurface) 0.26f else 0.18f) * activeGlow
                     val focalCenter = pressPosition?.let { pos ->
                         Offset(pos.x.coerceIn(0f, w), pos.y.coerceIn(0f, h))
                     } ?: Offset(w * 0.5f, h * 0.42f)
                     Brush.radialGradient(
                         colors = listOf(
                             Color.White.copy(alpha = bloomAlpha * s),
-                            visuals.glassAmbientTintColor.copy(alpha = (bloomAlpha * 0.68f * s).coerceIn(0f, 0.26f)),
                             Color.Transparent
                         ),
                         center = focalCenter,
-                        radius = maxOf(w, h) * 0.65f
-                    )
-                } else {
-                    null
-                }
-                val selectBrush = if (selectBoost > 0f) {
-                    val selectAlpha = if (visuals.isLightGlassSurface) 0.14f else 0.16f
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = selectAlpha * s),
-                            visuals.glassAmbientTintColor.copy(alpha = (selectAlpha * 1.1f * s).coerceIn(0f, 0.28f)),
-                            Color.White.copy(alpha = selectAlpha * 0.45f * s)
-                        )
+                        radius = maxOf(w, h) * 0.62f
                     )
                 } else {
                     null
                 }
 
-                // 5. Cached inset outline Path + razor-fine specular bevel brush + Stroke (gated by glassGlowEnabled)
-                val innerHighlightBoost = (1f + pressBoost * 0.34f + selectBoost * 0.22f + liftBoost * 0.24f) * disabledScale * s
-                val innerBezelWidth = if (visuals.isLightGlassSurface) 0.95.dp.toPx() else 0.90.dp.toPx()
-                val inset = if (visuals.isLightGlassSurface) 0.85.dp.toPx() else 0.55.dp.toPx()
+                // 5. Silky feathered opposing top-left & bottom-right liquid meniscus specular reflection
+                // (fades to 0% alpha along mid-sides so it reads as optical light reflection, NEVER a hard border)
+                val innerHighlightBoost = (1f + pressBoost * 0.28f + liftBoost * 0.22f) * disabledScale * s
+                val edgeScale = (visuals.refractionEdgeWidth / 0.30f).coerceIn(0.65f, 1.45f)
+                val innerBezelWidth = (if (visuals.isLightGlassSurface) 1.25f else 1.20f).dp.toPx() * edgeScale
+                val inset = innerBezelWidth * 0.5f
                 val insetSize = Size((w - inset * 2f).coerceAtLeast(1f), (h - inset * 2f).coerceAtLeast(1f))
                 val innerPath = shape.createOutline(insetSize, layoutDirection, this).toComposePath()
                 val innerBezelBrush = if (visuals.glassGlowEnabled) {
@@ -1567,14 +1571,16 @@ internal fun LiquidGlassOpticalFinishOverlay(
                             0.0f to visuals.glassInnerBezelTopLeftColor.copy(
                                 alpha = (visuals.glassInnerBezelTopLeftColor.alpha * innerHighlightBoost).coerceIn(0f, 0.96f)
                             ),
-                            0.28f to visuals.glassRimMidColor.copy(
-                                alpha = (visuals.glassRimMidColor.alpha * 0.32f * innerHighlightBoost).coerceIn(0f, 0.24f)
+                            0.24f to visuals.glassInnerBezelTopLeftColor.copy(
+                                alpha = (visuals.glassInnerBezelTopLeftColor.alpha * 0.18f * innerHighlightBoost).coerceIn(0f, 0.24f)
                             ),
-                            0.72f to visuals.glassRimMidColor.copy(
-                                alpha = (visuals.glassRimMidColor.alpha * 0.28f * innerHighlightBoost).coerceIn(0f, 0.22f)
+                            0.46f to Color.Transparent,
+                            0.56f to Color.Transparent,
+                            0.78f to visuals.glassInnerBezelBottomRightColor.copy(
+                                alpha = (visuals.glassInnerBezelBottomRightColor.alpha * 0.16f * innerHighlightBoost).coerceIn(0f, 0.22f)
                             ),
                             1.0f to visuals.glassInnerBezelBottomRightColor.copy(
-                                alpha = (visuals.glassInnerBezelBottomRightColor.alpha * innerHighlightBoost).coerceIn(0f, 0.84f)
+                                alpha = (visuals.glassInnerBezelBottomRightColor.alpha * innerHighlightBoost).coerceIn(0f, 0.88f)
                             )
                         ),
                         start = Offset.Zero,
@@ -1585,24 +1591,21 @@ internal fun LiquidGlassOpticalFinishOverlay(
                 }
                 val innerBezelStroke = Stroke(width = innerBezelWidth)
                 val focusColor = if (focusBoost > 0f) {
-                    visuals.glassInnerBezelTopLeftColor.copy(alpha = 0.88f * s)
+                    visuals.glassInnerBezelTopLeftColor.copy(alpha = 0.72f * s)
                 } else {
                     Color.Transparent
                 }
-                val focusStroke = if (focusBoost > 0f) Stroke(width = 1.6.dp.toPx()) else null
+                val focusStroke = if (focusBoost > 0f) Stroke(width = 1.4.dp.toPx()) else null
 
                 onDrawBehind {
                     drawRect(color = resolvedBaseTint)
-                    if (ambientBrush != null) {
-                        drawRect(brush = ambientBrush)
+                    if (volumetricDepthBrush != null) {
+                        drawRect(brush = volumetricDepthBrush)
                     }
                     drawRect(brush = diagonalSheenBrush)
                     drawRect(brush = meniscusBrush)
                     if (pressGlowBrush != null) {
                         drawRect(brush = pressGlowBrush)
-                    }
-                    if (selectBrush != null) {
-                        drawRect(brush = selectBrush)
                     }
                     translate(left = inset, top = inset) {
                         if (innerBezelBrush != null) {

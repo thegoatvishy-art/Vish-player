@@ -99,19 +99,23 @@ fun CustomizationSettingsSection(
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = Color.White.copy(alpha = 0.92f)
                         )
+                        val themeAccent = MaterialTheme.colorScheme.primary
+                        val isGlassMode = prefs.globalAppearanceMode == com.example.data.model.GlobalAppearanceMode.GLASS
                         Surface(
-                            color = VishSeekBarPreviewPalette.ActiveLavender.copy(alpha = 0.18f),
+                            color = themeAccent.copy(alpha = 0.18f),
                             shape = RoundedCornerShape(50)
                         ) {
                             Text(
                                 text = prefs.customSeekBarStyle.label,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = VishSeekBarPreviewPalette.ActiveLavender,
+                                color = themeAccent,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
 
+                    val liveAccent = MaterialTheme.colorScheme.primary
+                    val liveIsGlass = prefs.globalAppearanceMode == com.example.data.model.GlobalAppearanceMode.GLASS
                     VishCustomSeekBar(
                         value = livePreviewFraction,
                         onValueChange = { livePreviewFraction = it },
@@ -119,10 +123,11 @@ fun CustomizationSettingsSection(
                         bufferedFraction = (livePreviewFraction + 0.22f).coerceAtMost(0.95f),
                         isPlaying = true,
                         reducedMotion = reducedMotion,
-                        activeColor = VishSeekBarPreviewPalette.ActiveLavender,
-                        bufferedColor = VishSeekBarPreviewPalette.BufferedMuted,
-                        inactiveColor = VishSeekBarPreviewPalette.InactiveTrack,
+                        activeColor = liveAccent,
+                        bufferedColor = liveAccent.copy(alpha = 0.44f),
+                        inactiveColor = Color.White.copy(alpha = 0.22f),
                         thumbColor = VishSeekBarPreviewPalette.RoundedThumbWhite,
+                        isLiquidGlass = liveIsGlass,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("custom_seekbar_live_interactive")
@@ -445,10 +450,14 @@ private fun CustomSeekBarStyleOptionCard(
                     .background(VishSeekBarPreviewPalette.PreviewSurface)
                     .padding(horizontal = 8.dp, vertical = 8.dp)
             ) {
+                val dynamicAccent = MaterialTheme.colorScheme.primary
                 VishCustomSeekBarPreviewTrack(
                     style = style,
                     fraction = previewFraction,
                     bufferedFraction = previewBuffered,
+                    activeColor = dynamicAccent,
+                    bufferedColor = dynamicAccent.copy(alpha = 0.44f),
+                    inactiveColor = Color.White.copy(alpha = 0.22f),
                     height = 24.dp
                 )
             }

@@ -431,7 +431,7 @@ fun VishFloatingBottomDock(
                     shape = pillShape,
                     shadowElevation = resolvedVisuals.shadowElevation,
                     tonalElevation = resolvedVisuals.tonalElevation,
-                    border = resolvedVisuals.borderStroke,
+                    border = null,
                     modifier = Modifier
                         .width(targetPillWidth)
                         .height(pillHeight)
@@ -874,7 +874,11 @@ fun VishFloatingBottomDock(
                         buttonSize = pillHeight,
                         iconScale = dockConfig.iconScale,
                         style = dockConfig.searchButtonStyle,
-                        appearance = miniPlayerAppearance ?: normAppearance,
+                        appearance = if (isDockedMusicActive || hasLoadedMusic) {
+                            miniPlayerAppearance ?: normAppearance
+                        } else {
+                            normAppearance
+                        },
                         reducedMotion = reducedMotion,
                         dockedMorphFraction = dockedMorphFraction,
                         onClick = onPlayResume,
@@ -980,7 +984,6 @@ private fun SeparateCircularPlayResumeButton(
 
     val containerColor: Color
     val contentColor: Color
-    val borderStroke: BorderStroke?
     when (style) {
         DockSearchButtonStyle.PRIMARY_CIRCLE -> {
             containerColor = if (hasResumableMedia || isPlaying || isDockedMusicActive) {
@@ -993,9 +996,6 @@ private fun SeparateCircularPlayResumeButton(
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             }
-            borderStroke = if (isPlaying || isDockedMusicActive || hasLoadedMusic) {
-                BorderStroke(2.dp, MaterialTheme.colorScheme.primaryContainer)
-            } else null
         }
         DockSearchButtonStyle.TONAL_CIRCLE -> {
             containerColor = if (isPlaying || isDockedMusicActive) {
@@ -1008,10 +1008,6 @@ private fun SeparateCircularPlayResumeButton(
             } else {
                 MaterialTheme.colorScheme.onPrimaryContainer
             }
-            borderStroke = BorderStroke(
-                width = 1.4.dp,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = if (isPlaying) 0.55f else 0.28f)
-            )
         }
         DockSearchButtonStyle.OUTLINED_CIRCLE -> {
             containerColor = if (isPlaying || isDockedMusicActive) {
@@ -1024,10 +1020,6 @@ private fun SeparateCircularPlayResumeButton(
             } else {
                 MaterialTheme.colorScheme.primary
             }
-            borderStroke = BorderStroke(
-                width = if (isPlaying || isDockedMusicActive || hasLoadedMusic) 2.dp else 1.2.dp,
-                color = MaterialTheme.colorScheme.primary
-            )
         }
     }
 
@@ -1064,7 +1056,6 @@ private fun SeparateCircularPlayResumeButton(
     } else {
         animatedContent
     }
-    val effectiveBorder = if (buttonVisuals.isGlass) buttonVisuals.borderStroke else borderStroke
 
     Box(contentAlignment = Alignment.Center) {
         Surface(
@@ -1073,7 +1064,7 @@ private fun SeparateCircularPlayResumeButton(
             shape = CircleShape,
             shadowElevation = buttonVisuals.shadowElevation,
             tonalElevation = buttonVisuals.tonalElevation,
-            border = effectiveBorder,
+            border = null,
             modifier = Modifier
                 .size(buttonSize)
                 .minimumInteractiveComponentSize()
@@ -1419,22 +1410,11 @@ internal fun rememberDockClosePopupStyle(
         visuals.isGlass -> 0.10f
         else -> 0f
     }
-    val borderStroke = when {
-        !visuals.isGlass && isHighlighted -> BorderStroke(
-            width = 1.5.dp,
-            color = colorScheme.primaryContainer.copy(alpha = 0.85f)
-        )
-        visuals.isGlass && isHighlighted -> BorderStroke(
-            width = 1.8.dp,
-            color = colorScheme.primary.copy(alpha = 0.85f)
-        )
-        else -> visuals.borderStroke
-    }
     return DockClosePopupStyle(
         visuals = visuals,
         surfaceColor = visuals.containerColor,
         iconColor = iconColor,
-        borderStroke = borderStroke,
+        borderStroke = null,
         highlightGlowColor = colorScheme.primary.copy(alpha = glowAlpha),
         shadowElevation = visuals.shadowElevation,
         tonalElevation = visuals.tonalElevation

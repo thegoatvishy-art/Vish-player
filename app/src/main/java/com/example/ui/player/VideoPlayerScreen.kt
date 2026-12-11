@@ -34,13 +34,16 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -449,12 +452,15 @@ fun VideoPlayerScreen(
         .normalized()
     val controlsVisuals = rememberDockResolvedVisuals(
         appearance = controlsAppearance,
-        m3BaseColor = Color(0xFF191C19),
-        m3BorderColor = Color(0xFF3A403C),
-        m3ShadowElevation = 6.dp,
+        m3BaseColor = Color(0xFF26282C),
+        m3BorderColor = Color.Transparent,
+        m3ShadowElevation = 0.dp,
         m3TonalElevation = 0.dp,
         glassTintColor = MaterialTheme.colorScheme.primary,
         isOnDarkMediaBackdrop = true
+    )
+    val m3ControlGrayBg = Color(0xFF26282C).copy(
+        alpha = (0.64f * controlsAppearance.opacity).coerceIn(0.28f, 0.78f)
     )
     val controlsPillCornerDp = (controlsAppearance.cornerRadiusDp * 0.58f).coerceIn(10f, 22f).dp
     val controlsBarCornerDp = controlsAppearance.cornerRadiusDp.dp
@@ -675,9 +681,9 @@ fun VideoPlayerScreen(
             uiState.statusNotice?.let { notice ->
                 val noticeShape = RoundedCornerShape(controlsNoticeCornerDp)
                 Surface(
-                    color = controlsVisuals.surfaceColor,
+                    color = if (controlsVisuals.isGlass) controlsVisuals.surfaceColor else m3ControlGrayBg,
                     shape = noticeShape,
-                    border = controlsVisuals.borderStroke ?: BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    border = null,
                     modifier = Modifier.then(
                         if (controlsVisuals.isGlass) {
                             Modifier.liquidGlassAmbientShadow(visuals = controlsVisuals, shape = noticeShape, strength = 0.85f)
@@ -745,19 +751,30 @@ fun VideoPlayerScreen(
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
                 )
 
-                // TOP BAR
+                val horizontalSafePadding = if (isLandscapeLayout) 18.dp else 14.dp
+
+                // TOP BAR — shares exact horizontal safe-area boundary with bottom controls
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
-                        .safeDrawingPadding()
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .displayCutoutPadding()
+                        .statusBarsPadding()
+                        .padding(
+                            horizontal = horizontalSafePadding,
+                            vertical = if (isLandscapeLayout) 10.dp else 8.dp
+                        )
                 ) {
                     com.example.ui.components.VishGlassIconButton(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = stringResource(R.string.action_back),
                         tint = Color.White,
+                        activeTint = MaterialTheme.colorScheme.primary,
+                        buttonSize = 40.dp,
+                        iconSize = 20.dp,
+                        m3ContainerColor = m3ControlGrayBg,
+                        m3ActiveContainerColor = m3ControlGrayBg,
                         isOnDarkMediaBackdrop = true,
                         reducedMotion = controlsReducedMotion,
                         forceGlass = controlsVisuals.isGlass,
@@ -769,7 +786,7 @@ fun VideoPlayerScreen(
                         },
                         modifier = Modifier.testTag("player_back_button")
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(10.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -802,157 +819,180 @@ fun VideoPlayerScreen(
                         }
                     }
 
+                    Spacer(Modifier.width(8.dp))
+
                     val topRightControls = uiState.preferences.videoTopRightControls
                     val buttonConfigs = uiState.preferences.playerControlButtonsConfig
 
-                    if (isLandscapeLayout && com.example.data.model.VideoTopRightControlId.ORIENTATION_LOCK in topRightControls) {
-                        PlayerCompactIconToggle(
-                            icon = if (uiState.orientationMode == ScreenOrientationMode.LANDSCAPE) {
-                                VishIcons.ScreenLockLandscape
-                            } else {
-                                VishIcons.ScreenRotation
-                            },
-                            contentDesc = "Lock landscape orientation",
-                            active = uiState.orientationMode == ScreenOrientationMode.LANDSCAPE,
-                            controlsVisuals = controlsVisuals,
-                            cornerRadiusDp = controlsPillCornerDp,
-                            reducedMotion = controlsReducedMotion,
-                            onClick = {
-                                val nextMode = if (uiState.orientationMode == ScreenOrientationMode.LANDSCAPE) {
-                                    ScreenOrientationMode.AUTO
-                                } else {
-                                    ScreenOrientationMode.LANDSCAPE
-                                }
-                                playerViewModel.setOrientationMode(nextMode)
-                                bumpInteraction()
-                            },
-                            testTag = "player_landscape_orientation_lock"
-                        )
-                        Spacer(Modifier.width(6.dp))
-                    }
-
-                    if (com.example.data.model.VideoTopRightControlId.DECODER in topRightControls &&
-                        buttonConfigs.isVisible(VideoPlayerControlButtonId.DECODER_HW)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        VideoPlayerDecoderCircleButton(
-                            decoderMode = uiState.videoDecoderMode,
-                            barEffectiveAppearance = controlsAppearance,
-                            buttonConfig = buttonConfigs.configFor(VideoPlayerControlButtonId.DECODER_HW),
-                            onClick = {
-                                activeSheet = PlayerSheetType.DECODER
-                                bumpInteraction()
-                            },
-                            buttonSize = 44.dp,
-                            reducedMotion = controlsReducedMotion,
-                            insideGlassBar = false,
-                            testTag = "player_decoder_button"
-                        )
-                        Spacer(Modifier.width(6.dp))
-                    }
+                        if (isLandscapeLayout && com.example.data.model.VideoTopRightControlId.ORIENTATION_LOCK in topRightControls) {
+                            PlayerCompactIconToggle(
+                                icon = if (uiState.orientationMode == ScreenOrientationMode.LANDSCAPE) {
+                                    VishIcons.ScreenLockLandscape
+                                } else {
+                                    VishIcons.ScreenRotation
+                                },
+                                contentDesc = "Lock landscape orientation",
+                                active = uiState.orientationMode == ScreenOrientationMode.LANDSCAPE,
+                                controlsVisuals = controlsVisuals,
+                                m3NeutralGrayBg = m3ControlGrayBg,
+                                reducedMotion = controlsReducedMotion,
+                                onClick = {
+                                    val nextMode = if (uiState.orientationMode == ScreenOrientationMode.LANDSCAPE) {
+                                        ScreenOrientationMode.AUTO
+                                    } else {
+                                        ScreenOrientationMode.LANDSCAPE
+                                    }
+                                    playerViewModel.setOrientationMode(nextMode)
+                                    bumpInteraction()
+                                },
+                                testTag = "player_landscape_orientation_lock"
+                            )
+                        }
 
-                    if (com.example.data.model.VideoTopRightControlId.SPEED in topRightControls) {
-                        com.example.ui.components.VishGlassIconButton(
-                            icon = VishIcons.Speed,
-                            contentDescription = "Playback speed",
-                            isActive = kotlin.math.abs(uiState.playbackSpeed - 1.0f) >= 0.02f,
-                            tint = Color.White,
-                            activeTint = MaterialTheme.colorScheme.primary,
-                            isOnDarkMediaBackdrop = true,
-                            reducedMotion = controlsReducedMotion,
-                            forceGlass = controlsVisuals.isGlass,
-                            glassOpacity = controlsAppearance.opacity,
-                            glassBlurDp = controlsAppearance.glassBlurDp,
-                            onClick = {
-                                activeSheet = PlayerSheetType.SPEED
-                                bumpInteraction()
-                            },
-                            modifier = Modifier.testTag("player_top_speed_button")
-                        )
-                        Spacer(Modifier.width(4.dp))
-                    }
+                        if (com.example.data.model.VideoTopRightControlId.DECODER in topRightControls &&
+                            buttonConfigs.isVisible(VideoPlayerControlButtonId.DECODER_HW)
+                        ) {
+                            VideoPlayerDecoderCircleButton(
+                                decoderMode = uiState.videoDecoderMode,
+                                barEffectiveAppearance = controlsAppearance,
+                                buttonConfig = buttonConfigs.configFor(VideoPlayerControlButtonId.DECODER_HW),
+                                onClick = {
+                                    activeSheet = PlayerSheetType.DECODER
+                                    bumpInteraction()
+                                },
+                                buttonSize = 40.dp,
+                                reducedMotion = controlsReducedMotion,
+                                insideGlassBar = false,
+                                testTag = "player_decoder_button"
+                            )
+                        }
 
-                    if (com.example.data.model.VideoTopRightControlId.PIP in topRightControls && uiState.preferences.pipEnabled) {
-                        com.example.ui.components.VishGlassIconButton(
-                            icon = VishIcons.PictureInPictureAlt,
-                            contentDescription = "Picture-in-Picture",
-                            tint = Color.White,
-                            activeTint = MaterialTheme.colorScheme.primary,
-                            isOnDarkMediaBackdrop = true,
-                            reducedMotion = controlsReducedMotion,
-                            forceGlass = controlsVisuals.isGlass,
-                            glassOpacity = controlsAppearance.opacity,
-                            glassBlurDp = controlsAppearance.glassBlurDp,
-                            onClick = {
-                                onEnterPip(uiState.videoWidth, uiState.videoHeight, uiState.isPlaying)
-                                bumpInteraction()
-                            },
-                            modifier = Modifier.testTag("player_top_pip_button")
-                        )
-                        Spacer(Modifier.width(4.dp))
-                    }
+                        if (com.example.data.model.VideoTopRightControlId.SPEED in topRightControls) {
+                            com.example.ui.components.VishGlassIconButton(
+                                icon = VishIcons.Speed,
+                                contentDescription = "Playback speed",
+                                isActive = kotlin.math.abs(uiState.playbackSpeed - 1.0f) >= 0.02f,
+                                tint = Color.White,
+                                activeTint = MaterialTheme.colorScheme.primary,
+                                buttonSize = 40.dp,
+                                iconSize = 20.dp,
+                                m3ContainerColor = m3ControlGrayBg,
+                                m3ActiveContainerColor = m3ControlGrayBg,
+                                isOnDarkMediaBackdrop = true,
+                                reducedMotion = controlsReducedMotion,
+                                forceGlass = controlsVisuals.isGlass,
+                                glassOpacity = controlsAppearance.opacity,
+                                glassBlurDp = controlsAppearance.glassBlurDp,
+                                onClick = {
+                                    activeSheet = PlayerSheetType.SPEED
+                                    bumpInteraction()
+                                },
+                                modifier = Modifier.testTag("player_top_speed_button")
+                            )
+                        }
 
-                    if (com.example.data.model.VideoTopRightControlId.AUDIO_TRACK in topRightControls) {
-                        com.example.ui.components.VishGlassIconButton(
-                            icon = VishIcons.Audiotrack,
-                            contentDescription = stringResource(R.string.player_audio),
-                            isActive = uiState.externalAudioUri != null,
-                            tint = Color.White,
-                            activeTint = MaterialTheme.colorScheme.primary,
-                            isOnDarkMediaBackdrop = true,
-                            reducedMotion = controlsReducedMotion,
-                            forceGlass = controlsVisuals.isGlass,
-                            glassOpacity = controlsAppearance.opacity,
-                            glassBlurDp = controlsAppearance.glassBlurDp,
-                            onClick = {
-                                activeSheet = PlayerSheetType.AUDIO
-                                bumpInteraction()
-                            },
-                            modifier = Modifier.testTag("player_audio_button")
-                        )
-                        Spacer(Modifier.width(4.dp))
-                    }
+                        if (com.example.data.model.VideoTopRightControlId.PIP in topRightControls && uiState.preferences.pipEnabled) {
+                            com.example.ui.components.VishGlassIconButton(
+                                icon = VishIcons.PictureInPictureAlt,
+                                contentDescription = "Picture-in-Picture",
+                                tint = Color.White,
+                                activeTint = MaterialTheme.colorScheme.primary,
+                                buttonSize = 40.dp,
+                                iconSize = 20.dp,
+                                m3ContainerColor = m3ControlGrayBg,
+                                m3ActiveContainerColor = m3ControlGrayBg,
+                                isOnDarkMediaBackdrop = true,
+                                reducedMotion = controlsReducedMotion,
+                                forceGlass = controlsVisuals.isGlass,
+                                glassOpacity = controlsAppearance.opacity,
+                                glassBlurDp = controlsAppearance.glassBlurDp,
+                                onClick = {
+                                    onEnterPip(uiState.videoWidth, uiState.videoHeight, uiState.isPlaying)
+                                    bumpInteraction()
+                                },
+                                modifier = Modifier.testTag("player_top_pip_button")
+                            )
+                        }
 
-                    if (com.example.data.model.VideoTopRightControlId.SUBTITLES in topRightControls) {
-                        com.example.ui.components.VishGlassIconButton(
-                            icon = VishIcons.Subtitles,
-                            contentDescription = stringResource(R.string.player_subtitles),
-                            isActive = uiState.hasAnyActiveSubtitle,
-                            tint = Color.White,
-                            activeTint = MaterialTheme.colorScheme.primary,
-                            isOnDarkMediaBackdrop = true,
-                            reducedMotion = controlsReducedMotion,
-                            forceGlass = controlsVisuals.isGlass,
-                            glassOpacity = controlsAppearance.opacity,
-                            glassBlurDp = controlsAppearance.glassBlurDp,
-                            onClick = {
-                                activeSheet = PlayerSheetType.SUBTITLES
-                                bumpInteraction()
-                            },
-                            modifier = Modifier.testTag("player_subtitles_button")
-                        )
-                        Spacer(Modifier.width(4.dp))
-                    }
+                        if (com.example.data.model.VideoTopRightControlId.AUDIO_TRACK in topRightControls) {
+                            com.example.ui.components.VishGlassIconButton(
+                                icon = VishIcons.Audiotrack,
+                                contentDescription = stringResource(R.string.player_audio),
+                                isActive = uiState.externalAudioUri != null,
+                                tint = Color.White,
+                                activeTint = MaterialTheme.colorScheme.primary,
+                                buttonSize = 40.dp,
+                                iconSize = 20.dp,
+                                m3ContainerColor = m3ControlGrayBg,
+                                m3ActiveContainerColor = m3ControlGrayBg,
+                                isOnDarkMediaBackdrop = true,
+                                reducedMotion = controlsReducedMotion,
+                                forceGlass = controlsVisuals.isGlass,
+                                glassOpacity = controlsAppearance.opacity,
+                                glassBlurDp = controlsAppearance.glassBlurDp,
+                                onClick = {
+                                    activeSheet = PlayerSheetType.AUDIO
+                                    bumpInteraction()
+                                },
+                                modifier = Modifier.testTag("player_audio_button")
+                            )
+                        }
 
-                    if (com.example.data.model.VideoTopRightControlId.MORE in topRightControls) {
-                        com.example.ui.components.VishGlassIconButton(
-                            icon = Icons.Rounded.MoreVert,
-                            contentDescription = stringResource(R.string.player_more),
-                            tint = Color.White,
-                            isOnDarkMediaBackdrop = true,
-                            reducedMotion = controlsReducedMotion,
-                            forceGlass = controlsVisuals.isGlass,
-                            glassOpacity = controlsAppearance.opacity,
-                            glassBlurDp = controlsAppearance.glassBlurDp,
-                            onClick = {
-                                activeSheet = PlayerSheetType.MORE
-                                bumpInteraction()
-                            },
-                            modifier = Modifier.testTag("player_more_button")
-                        )
+                        if (com.example.data.model.VideoTopRightControlId.SUBTITLES in topRightControls) {
+                            com.example.ui.components.VishGlassIconButton(
+                                icon = VishIcons.Subtitles,
+                                contentDescription = stringResource(R.string.player_subtitles),
+                                isActive = uiState.hasAnyActiveSubtitle,
+                                tint = Color.White,
+                                activeTint = MaterialTheme.colorScheme.primary,
+                                buttonSize = 40.dp,
+                                iconSize = 20.dp,
+                                m3ContainerColor = m3ControlGrayBg,
+                                m3ActiveContainerColor = m3ControlGrayBg,
+                                isOnDarkMediaBackdrop = true,
+                                reducedMotion = controlsReducedMotion,
+                                forceGlass = controlsVisuals.isGlass,
+                                glassOpacity = controlsAppearance.opacity,
+                                glassBlurDp = controlsAppearance.glassBlurDp,
+                                onClick = {
+                                    activeSheet = PlayerSheetType.SUBTITLES
+                                    bumpInteraction()
+                                },
+                                modifier = Modifier.testTag("player_subtitles_button")
+                            )
+                        }
+
+                        if (com.example.data.model.VideoTopRightControlId.MORE in topRightControls) {
+                            com.example.ui.components.VishGlassIconButton(
+                                icon = Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.player_more),
+                                tint = Color.White,
+                                activeTint = MaterialTheme.colorScheme.primary,
+                                buttonSize = 40.dp,
+                                iconSize = 20.dp,
+                                m3ContainerColor = m3ControlGrayBg,
+                                m3ActiveContainerColor = m3ControlGrayBg,
+                                isOnDarkMediaBackdrop = true,
+                                reducedMotion = controlsReducedMotion,
+                                forceGlass = controlsVisuals.isGlass,
+                                glassOpacity = controlsAppearance.opacity,
+                                glassBlurDp = controlsAppearance.glassBlurDp,
+                                onClick = {
+                                    activeSheet = PlayerSheetType.MORE
+                                    bumpInteraction()
+                                },
+                                modifier = Modifier.testTag("player_more_button")
+                            )
+                        }
                     }
                 }
 
                 // BOTTOM CONTROL DOCK:
+                // Shares the exact same horizontal safe-area boundary as the Top Bar.
                 // Row 1: Seek bar + timestamps (normalized fraction, isolated from gesture layer)
                 // Row 2: Left = [ Lock ] [ Orientation ] [ Speed ] [ Zoom ] [ Background Play ] [ PiP ]
                 //        Right = [ Previous ] [ Play/Pause ] [ Next ]
@@ -970,9 +1010,15 @@ fun VideoPlayerScreen(
                                 }
                             }
                         }
-                        .safeDrawingPadding()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .displayCutoutPadding()
+                        .navigationBarsPadding()
+                        .padding(
+                            start = horizontalSafePadding,
+                            end = horizontalSafePadding,
+                            top = 4.dp,
+                            bottom = if (isLandscapeLayout) 6.dp else 10.dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscapeLayout) 4.dp else 6.dp)
                 ) {
                     val activeScrubMs = pendingScrubMs
                     val displayedPos = activeScrubMs ?: uiState.currentPositionMs
@@ -993,9 +1039,9 @@ fun VideoPlayerScreen(
                     ) {
                         val scrubShape = RoundedCornerShape(controlsScrubCornerDp)
                         Surface(
-                            color = controlsVisuals.surfaceColor,
+                            color = if (controlsVisuals.isGlass) controlsVisuals.surfaceColor else m3ControlGrayBg,
                             shape = scrubShape,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                            border = null
                         ) {
                             Box {
                                 DockGlassBackdropLayer(
@@ -1090,7 +1136,7 @@ fun VideoPlayerScreen(
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(if (isLandscapeLayout) 38.dp else 44.dp)
                                 .testTag("player_seek_slider")
                         )
                         if (uiState.isLiveStream) {
@@ -1141,7 +1187,10 @@ fun VideoPlayerScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .padding(
+                                            horizontal = if (removeBackgroundPill) 0.dp else 10.dp,
+                                            vertical = if (removeBackgroundPill) 2.dp else 5.dp
+                                        )
                                 ) {
                                     // BOTTOM-LEFT: User-configurable shortcuts respecting per-button visibility & styling
                                     val bottomButtonConfigs = uiState.preferences.playerControlButtonsConfig
@@ -1727,10 +1776,10 @@ fun PlayerLockButtonOverlay(
         val unlockInteraction = remember { MutableInteractionSource() }
         val isUnlockPressed by unlockInteraction.collectIsPressedAsState()
         Surface(
-            color = controlsVisuals?.surfaceColor ?: Color(0xFF191C19),
+            color = controlsVisuals?.surfaceColor ?: Color(0xFF26282C).copy(alpha = 0.68f),
             shape = CircleShape,
-            shadowElevation = controlsVisuals?.shadowElevation ?: 8.dp,
-            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+            shadowElevation = 0.dp,
+            border = null,
             modifier = Modifier
                 .size(54.dp)
                 .then(
@@ -1780,6 +1829,7 @@ private fun PlayerCompactPill(
     onClick: () -> Unit,
     testTag: String,
     controlsVisuals: DockResolvedVisuals? = null,
+    m3NeutralGrayBg: Color = Color(0xFF26282C).copy(alpha = 0.64f),
     cornerRadiusDp: androidx.compose.ui.unit.Dp = 12.dp,
     reducedMotion: Boolean = false,
     insideGlassBar: Boolean = false
@@ -1789,24 +1839,16 @@ private fun PlayerCompactPill(
     val isPressed by interactionSource.collectIsPressedAsState()
     val useStandaloneGlass = controlsVisuals?.isGlass == true && !insideGlassBar
     val bgColor = when {
-        insideGlassBar && active -> MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
-        insideGlassBar && isPressed -> Color.White.copy(alpha = 0.16f)
-        insideGlassBar -> Color.White.copy(alpha = 0.08f)
-        active && controlsVisuals?.isGlass == true -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f)
-        active -> MaterialTheme.colorScheme.primaryContainer
         useStandaloneGlass -> Color.Transparent
-        controlsVisuals != null -> controlsVisuals.containerColor
-        else -> Color(0xFF191C19)
-    }
-    val border = when {
-        active -> BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary)
-        insideGlassBar -> BorderStroke(0.65.dp, Color.White.copy(alpha = if (isPressed) 0.34f else 0.14f))
-        else -> controlsVisuals?.borderStroke ?: BorderStroke(1.dp, Color(0xFF3A403C))
+        insideGlassBar && controlsVisuals?.isGlass == true ->
+            if (isPressed) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f)
+        else -> m3NeutralGrayBg
     }
     Surface(
         color = bgColor,
         shape = shape,
-        border = border,
+        border = null,
+        shadowElevation = 0.dp,
         modifier = Modifier
             .then(
                 if (useStandaloneGlass && controlsVisuals != null) {
@@ -1866,35 +1908,27 @@ private fun PlayerCompactIconToggle(
     onClick: () -> Unit,
     testTag: String,
     controlsVisuals: DockResolvedVisuals? = null,
-    cornerRadiusDp: androidx.compose.ui.unit.Dp = 12.dp,
+    m3NeutralGrayBg: Color = Color(0xFF26282C).copy(alpha = 0.64f),
     reducedMotion: Boolean = false,
     insideGlassBar: Boolean = false
 ) {
-    val shape = RoundedCornerShape(cornerRadiusDp)
+    val shape = CircleShape
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val useStandaloneGlass = controlsVisuals?.isGlass == true && !insideGlassBar
     val bgColor = when {
-        insideGlassBar && active -> MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
-        insideGlassBar && isPressed -> Color.White.copy(alpha = 0.16f)
-        insideGlassBar -> Color.White.copy(alpha = 0.08f)
-        active && controlsVisuals?.isGlass == true -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f)
-        active -> MaterialTheme.colorScheme.primaryContainer
         useStandaloneGlass -> Color.Transparent
-        controlsVisuals != null -> controlsVisuals.containerColor
-        else -> Color(0xFF191C19)
-    }
-    val border = when {
-        active -> BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary)
-        insideGlassBar -> BorderStroke(0.65.dp, Color.White.copy(alpha = if (isPressed) 0.34f else 0.14f))
-        else -> controlsVisuals?.borderStroke ?: BorderStroke(1.dp, Color(0xFF3A403C))
+        insideGlassBar && controlsVisuals?.isGlass == true ->
+            if (isPressed) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f)
+        else -> m3NeutralGrayBg
     }
     Surface(
         color = bgColor,
         shape = shape,
-        border = border,
+        border = null,
+        shadowElevation = 0.dp,
         modifier = Modifier
-            .size(38.dp)
+            .size(40.dp)
             .then(
                 if (useStandaloneGlass && controlsVisuals != null) {
                     Modifier.liquidGlassAmbientShadow(visuals = controlsVisuals, shape = shape, strength = 0.75f)
@@ -1927,7 +1961,7 @@ private fun PlayerCompactIconToggle(
                 imageVector = icon,
                 contentDescription = contentDesc,
                 tint = if (active) MaterialTheme.colorScheme.primary else Color.White,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
     }

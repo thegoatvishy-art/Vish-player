@@ -754,24 +754,7 @@ fun UnifiedMusicOverlayHost(
                     .coerceIn(0f, 1f)
             )
 
-            val currentBorderWidth = lerpFloat(dockBorderWidthDp.value, if (miniVisuals.isGlass) 0.85f else 1f, miniFraction).dp
-            val borderAlpha = ((1f - effectiveExpandForAlpha * 2.2f) * dockArrivalAlpha).coerceIn(0f, 1f)
-            val resolvedPillBorder: BorderStroke? = when {
-                borderAlpha <= 0.02f -> null
-                miniVisuals.isGlass && miniFraction > 0.35f -> {
-                    miniVisuals.scaledGlassRimBorder(
-                        alphaScale = borderAlpha,
-                        width = 0.85.dp
-                    )
-                }
-                else -> {
-                    val lerpedBorder = lerp(dockBorderColor, miniBorderBase, miniFraction)
-                    BorderStroke(
-                        width = currentBorderWidth,
-                        color = lerpedBorder.copy(alpha = (lerpedBorder.alpha * borderAlpha).coerceIn(0f, 1f))
-                    )
-                }
-            }
+            val resolvedPillBorder: BorderStroke? = null
             val targetMiniShadowPx = with(density) { miniVisuals.shadowElevation.toPx() }
             val shadowDp = if (miniVisuals.isGlass && miniFraction > 0.35f) {
                 0.dp

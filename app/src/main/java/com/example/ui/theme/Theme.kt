@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,15 +16,206 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.data.local.PlayerPreferences
 import com.example.data.model.AccentPalettePreset
 import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.LiquidGlassConfig
+import kotlin.math.abs
 
 val LocalIsAmoledBlack = staticCompositionLocalOf { false }
 
-internal fun expressiveDarkScheme(preset: AccentPalettePreset): ColorScheme = when (preset) {
+private fun hsvColor(hue: Float, saturation: Float, value: Float): Color {
+    val normHue = ((hue % 360f) + 360f) % 360f
+    return Color(
+        AndroidColor.HSVToColor(
+            floatArrayOf(
+                normHue,
+                saturation.coerceIn(0f, 1f),
+                value.coerceIn(0f, 1f)
+            )
+        )
+    )
+}
+
+private fun customDarkSchemeFromSeed(seedHex: Long): ColorScheme {
+    val hsv = FloatArray(3)
+    AndroidColor.colorToHSV((seedHex or 0xFF000000L).toInt(), hsv)
+    val h = hsv[0]
+    val s = hsv[1].coerceIn(0.32f, 0.92f)
+    val tertiaryHue = (h + 150f) % 360f
+    return darkColorScheme(
+        primary = hsvColor(h, (s * 0.68f).coerceIn(0.28f, 0.78f), 0.96f),
+        onPrimary = hsvColor(h, (s * 0.85f).coerceIn(0.45f, 0.90f), 0.22f),
+        primaryContainer = hsvColor(h, (s * 0.78f).coerceIn(0.38f, 0.82f), 0.36f),
+        onPrimaryContainer = hsvColor(h, (s * 0.30f).coerceIn(0.14f, 0.42f), 0.97f),
+        secondary = hsvColor(h, (s * 0.36f).coerceIn(0.18f, 0.48f), 0.86f),
+        onSecondary = hsvColor(h, (s * 0.45f).coerceIn(0.22f, 0.56f), 0.24f),
+        secondaryContainer = hsvColor(h, (s * 0.42f).coerceIn(0.20f, 0.52f), 0.32f),
+        onSecondaryContainer = hsvColor(h, (s * 0.22f).coerceIn(0.12f, 0.34f), 0.94f),
+        tertiary = hsvColor(tertiaryHue, (s * 0.52f).coerceIn(0.26f, 0.68f), 0.92f),
+        onTertiary = hsvColor(tertiaryHue, 0.58f, 0.24f),
+        background = hsvColor(h, 0.14f, 0.085f),
+        onBackground = hsvColor(h, 0.06f, 0.92f),
+        surface = hsvColor(h, 0.15f, 0.115f),
+        onSurface = hsvColor(h, 0.06f, 0.92f),
+        surfaceVariant = hsvColor(h, 0.18f, 0.19f),
+        onSurfaceVariant = hsvColor(h, 0.10f, 0.79f),
+        surfaceContainerLowest = hsvColor(h, 0.14f, 0.06f),
+        surfaceContainerLow = hsvColor(h, 0.14f, 0.095f),
+        surfaceContainer = hsvColor(h, 0.16f, 0.13f),
+        surfaceContainerHigh = hsvColor(h, 0.17f, 0.17f),
+        surfaceContainerHighest = hsvColor(h, 0.18f, 0.21f),
+        outline = hsvColor(h, 0.16f, 0.45f),
+        outlineVariant = hsvColor(h, 0.16f, 0.28f)
+    )
+}
+
+private fun customLightSchemeFromSeed(seedHex: Long): ColorScheme {
+    val hsv = FloatArray(3)
+    AndroidColor.colorToHSV((seedHex or 0xFF000000L).toInt(), hsv)
+    val h = hsv[0]
+    val s = hsv[1].coerceIn(0.32f, 0.92f)
+    val tertiaryHue = (h + 150f) % 360f
+    return lightColorScheme(
+        primary = hsvColor(h, (s * 0.88f).coerceIn(0.45f, 0.92f), 0.48f),
+        onPrimary = Color.White,
+        primaryContainer = hsvColor(h, (s * 0.36f).coerceIn(0.18f, 0.48f), 0.95f),
+        onPrimaryContainer = hsvColor(h, 0.85f, 0.18f),
+        secondary = hsvColor(h, (s * 0.34f).coerceIn(0.16f, 0.44f), 0.44f),
+        onSecondary = Color.White,
+        secondaryContainer = hsvColor(h, (s * 0.24f).coerceIn(0.12f, 0.34f), 0.92f),
+        onSecondaryContainer = hsvColor(h, 0.46f, 0.18f),
+        tertiary = hsvColor(tertiaryHue, (s * 0.62f).coerceIn(0.30f, 0.76f), 0.48f),
+        onTertiary = Color.White,
+        background = hsvColor(h, 0.05f, 0.97f),
+        onBackground = hsvColor(h, 0.16f, 0.12f),
+        surface = hsvColor(h, 0.07f, 0.94f),
+        onSurface = hsvColor(h, 0.16f, 0.12f),
+        surfaceVariant = hsvColor(h, 0.10f, 0.89f),
+        onSurfaceVariant = hsvColor(h, 0.14f, 0.31f),
+        surfaceContainerLowest = Color.White,
+        surfaceContainerLow = hsvColor(h, 0.04f, 0.985f),
+        surfaceContainer = hsvColor(h, 0.08f, 0.935f),
+        surfaceContainerHigh = hsvColor(h, 0.10f, 0.90f),
+        surfaceContainerHighest = hsvColor(h, 0.12f, 0.86f),
+        outline = hsvColor(h, 0.12f, 0.50f),
+        outlineVariant = hsvColor(h, 0.10f, 0.80f)
+    )
+}
+
+internal fun expressiveDarkScheme(
+    preset: AccentPalettePreset,
+    customAccentColorHex: Long = PlayerPreferences.DEFAULT_CUSTOM_ACCENT_COLOR_HEX
+): ColorScheme = when (preset) {
+    AccentPalettePreset.CYBER -> darkColorScheme(
+        primary = Color(0xFF7BE8FF),
+        onPrimary = Color(0xFF003640),
+        primaryContainer = Color(0xFF1E3D42),
+        onPrimaryContainer = Color(0xFFC5F5FF),
+        secondary = Color(0xFFF59BFF),
+        onSecondary = Color(0xFF4F1359),
+        secondaryContainer = Color(0xFF682673),
+        onSecondaryContainer = Color(0xFFFFD6FF),
+        tertiary = Color(0xFFA0E9DC),
+        onTertiary = Color(0xFF0A3731),
+        background = Color(0xFF0D1316),
+        onBackground = Color(0xFFE3ECEF),
+        surface = Color(0xFF141C20),
+        onSurface = Color(0xFFE3ECEF),
+        surfaceVariant = Color(0xFF212E34),
+        onSurfaceVariant = Color(0xFFB7C8CE),
+        surfaceContainerLowest = Color(0xFF090E10),
+        surfaceContainerLow = Color(0xFF11181B),
+        surfaceContainer = Color(0xFF172025),
+        surfaceContainerHigh = Color(0xFF202B31),
+        surfaceContainerHighest = Color(0xFF2A373E),
+        outline = Color(0xFF536770),
+        outlineVariant = Color(0xFF314046)
+    )
+
+    AccentPalettePreset.MIDNIGHT -> darkColorScheme(
+        primary = Color(0xFFB8C8FF),
+        onPrimary = Color(0xFF172B5D),
+        primaryContainer = Color(0xFF343E54),
+        onPrimaryContainer = Color(0xFFDDE5FF),
+        secondary = Color(0xFFFFE082),
+        onSecondary = Color(0xFF423100),
+        secondaryContainer = Color(0xFF5A4512),
+        onSecondaryContainer = Color(0xFFFFEFBF),
+        tertiary = Color(0xFFD0C3F5),
+        onTertiary = Color(0xFF332853),
+        background = Color(0xFF0F121A),
+        onBackground = Color(0xFFE5E7F1),
+        surface = Color(0xFF171B26),
+        onSurface = Color(0xFFE5E7F1),
+        surfaceVariant = Color(0xFF252B3B),
+        onSurfaceVariant = Color(0xFFC0C6D9),
+        surfaceContainerLowest = Color(0xFF0A0D14),
+        surfaceContainerLow = Color(0xFF131722),
+        surfaceContainer = Color(0xFF1A1F2C),
+        surfaceContainerHigh = Color(0xFF242A3A),
+        surfaceContainerHighest = Color(0xFF2E3548),
+        outline = Color(0xFF586079),
+        outlineVariant = Color(0xFF363D50)
+    )
+
+    AccentPalettePreset.LIME -> darkColorScheme(
+        primary = Color(0xFFADE276),
+        onPrimary = Color(0xFF1D3700),
+        primaryContainer = Color(0xFF2E3D21),
+        onPrimaryContainer = Color(0xFFD8F7B4),
+        secondary = Color(0xFFFF9BC2),
+        onSecondary = Color(0xFF5B1132),
+        secondaryContainer = Color(0xFF742547),
+        onSecondaryContainer = Color(0xFFFFD8E6),
+        tertiary = Color(0xFFBBD7A7),
+        onTertiary = Color(0xFF233619),
+        background = Color(0xFF11140E),
+        onBackground = Color(0xFFE6EAD9),
+        surface = Color(0xFF191D15),
+        onSurface = Color(0xFFE6EAD9),
+        surfaceVariant = Color(0xFF272E20),
+        onSurfaceVariant = Color(0xFFC2CAB7),
+        surfaceContainerLowest = Color(0xFF0C0F0A),
+        surfaceContainerLow = Color(0xFF151911),
+        surfaceContainer = Color(0xFF1D2218),
+        surfaceContainerHigh = Color(0xFF262D20),
+        surfaceContainerHighest = Color(0xFF313929),
+        outline = Color(0xFF5E6853),
+        outlineVariant = Color(0xFF3B4333)
+    )
+
+    AccentPalettePreset.COCOA -> darkColorScheme(
+        primary = Color(0xFFFFB38A),
+        onPrimary = Color(0xFF512207),
+        primaryContainer = Color(0xFF4D301E),
+        onPrimaryContainer = Color(0xFFFFDBC9),
+        secondary = Color(0xFFF1FAD6),
+        onSecondary = Color(0xFF343B1F),
+        secondaryContainer = Color(0xFF4A5330),
+        onSecondaryContainer = Color(0xFFF6FDE3),
+        tertiary = Color(0xFFE9C3A8),
+        onTertiary = Color(0xFF462A17),
+        background = Color(0xFF16110E),
+        onBackground = Color(0xFFEDE2DC),
+        surface = Color(0xFF201915),
+        onSurface = Color(0xFFEDE2DC),
+        surfaceVariant = Color(0xFF332822),
+        onSurfaceVariant = Color(0xFFD5C3B9),
+        surfaceContainerLowest = Color(0xFF110C0A),
+        surfaceContainerLow = Color(0xFF1B1511),
+        surfaceContainer = Color(0xFF241C17),
+        surfaceContainerHigh = Color(0xFF2E251F),
+        surfaceContainerHighest = Color(0xFF392F28),
+        outline = Color(0xFF6E5C52),
+        outlineVariant = Color(0xFF473A33)
+    )
+
+    AccentPalettePreset.CUSTOM -> customDarkSchemeFromSeed(customAccentColorHex)
+
     AccentPalettePreset.EXPRESSIVE_SAGE -> darkColorScheme(
         primary = SagePrimary,
         onPrimary = OnSagePrimary,
@@ -160,7 +352,116 @@ internal fun expressiveDarkScheme(preset: AccentPalettePreset): ColorScheme = wh
     )
 }
 
-private fun expressiveLightScheme(preset: AccentPalettePreset): ColorScheme = when (preset) {
+internal fun expressiveLightScheme(
+    preset: AccentPalettePreset,
+    customAccentColorHex: Long = PlayerPreferences.DEFAULT_CUSTOM_ACCENT_COLOR_HEX
+): ColorScheme = when (preset) {
+    AccentPalettePreset.CYBER -> lightColorScheme(
+        primary = Color(0xFF006879),
+        onPrimary = Color(0xFFFFFFFF),
+        primaryContainer = Color(0xFFBCEEFF),
+        onPrimaryContainer = Color(0xFF001F25),
+        secondary = Color(0xFF833A8F),
+        onSecondary = Color(0xFFFFFFFF),
+        secondaryContainer = Color(0xFFFFD6FF),
+        onSecondaryContainer = Color(0xFF33003C),
+        tertiary = Color(0xFF256A61),
+        onTertiary = Color(0xFFFFFFFF),
+        background = Color(0xFFF2F8FA),
+        onBackground = Color(0xFF141D1F),
+        surface = Color(0xFFE8F2F5),
+        onSurface = Color(0xFF141D1F),
+        surfaceVariant = Color(0xFFD6E5EA),
+        onSurfaceVariant = Color(0xFF3E4C50),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF7FBFD),
+        surfaceContainer = Color(0xFFE6F1F4),
+        surfaceContainerHigh = Color(0xFFDAE8EC),
+        surfaceContainerHighest = Color(0xFFCEE0E5),
+        outline = Color(0xFF6F7E83),
+        outlineVariant = Color(0xFFBFD0D5)
+    )
+
+    AccentPalettePreset.MIDNIGHT -> lightColorScheme(
+        primary = Color(0xFF39539E),
+        onPrimary = Color(0xFFFFFFFF),
+        primaryContainer = Color(0xFFDCE4FF),
+        onPrimaryContainer = Color(0xFF081B54),
+        secondary = Color(0xFF7B5D00),
+        onSecondary = Color(0xFFFFFFFF),
+        secondaryContainer = Color(0xFFFFE599),
+        onSecondaryContainer = Color(0xFF261B00),
+        tertiary = Color(0xFF5D4C8A),
+        onTertiary = Color(0xFFFFFFFF),
+        background = Color(0xFFF4F5FB),
+        onBackground = Color(0xFF171A24),
+        surface = Color(0xFFEAEDF7),
+        onSurface = Color(0xFF171A24),
+        surfaceVariant = Color(0xFFDBE0EE),
+        onSurfaceVariant = Color(0xFF434859),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF9FAFE),
+        surfaceContainer = Color(0xFFE8ECF7),
+        surfaceContainerHigh = Color(0xFFDCE2F2),
+        surfaceContainerHighest = Color(0xFFD0D8EC),
+        outline = Color(0xFF73798B),
+        outlineVariant = Color(0xFFC3C8D9)
+    )
+
+    AccentPalettePreset.LIME -> lightColorScheme(
+        primary = Color(0xFF44691D),
+        onPrimary = Color(0xFFFFFFFF),
+        primaryContainer = Color(0xFFC8F397),
+        onPrimaryContainer = Color(0xFF102000),
+        secondary = Color(0xFF983A63),
+        onSecondary = Color(0xFFFFFFFF),
+        secondaryContainer = Color(0xFFFFD8E6),
+        onSecondaryContainer = Color(0xFF3D001E),
+        tertiary = Color(0xFF4E653A),
+        onTertiary = Color(0xFFFFFFFF),
+        background = Color(0xFFF5F8F0),
+        onBackground = Color(0xFF181D14),
+        surface = Color(0xFFECF2E4),
+        onSurface = Color(0xFF181D14),
+        surfaceVariant = Color(0xFFDDE6D2),
+        onSurfaceVariant = Color(0xFF444B3C),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFFAFDF6),
+        surfaceContainer = Color(0xFFEAF1E1),
+        surfaceContainerHigh = Color(0xFFDFE9D4),
+        surfaceContainerHighest = Color(0xFFD4E0C6),
+        outline = Color(0xFF747C6A),
+        outlineVariant = Color(0xFFC5CEB9)
+    )
+
+    AccentPalettePreset.COCOA -> lightColorScheme(
+        primary = Color(0xFF944722),
+        onPrimary = Color(0xFFFFFFFF),
+        primaryContainer = Color(0xFFFFDBC9),
+        onPrimaryContainer = Color(0xFF341000),
+        secondary = Color(0xFF5D663E),
+        onSecondary = Color(0xFFFFFFFF),
+        secondaryContainer = Color(0xFFE5F0BE),
+        onSecondaryContainer = Color(0xFF1B2106),
+        tertiary = Color(0xFF775641),
+        onTertiary = Color(0xFFFFFFFF),
+        background = Color(0xFFFAF4F0),
+        onBackground = Color(0xFF211A16),
+        surface = Color(0xFFF3E9E2),
+        onSurface = Color(0xFF211A16),
+        surfaceVariant = Color(0xFFE8D9D0),
+        onSurfaceVariant = Color(0xFF52443C),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFFFFAF7),
+        surfaceContainer = Color(0xFFF2E7DF),
+        surfaceContainerHigh = Color(0xFFEADCD3),
+        surfaceContainerHighest = Color(0xFFE0D0C5),
+        outline = Color(0xFF84746B),
+        outlineVariant = Color(0xFFD6C4BA)
+    )
+
+    AccentPalettePreset.CUSTOM -> customLightSchemeFromSeed(customAccentColorHex)
+
     AccentPalettePreset.EXPRESSIVE_SAGE -> lightColorScheme(
         primary = Color(0xFF2E6B38),
         onPrimary = Color(0xFFFFFFFF),
@@ -284,6 +585,48 @@ private fun expressiveLightScheme(preset: AccentPalettePreset): ColorScheme = wh
     )
 }
 
+private fun Color.adjustChroma(multiplier: Float): Color {
+    val hsv = FloatArray(3)
+    AndroidColor.colorToHSV(this.toArgb(), hsv)
+    hsv[1] = (hsv[1] * multiplier).coerceIn(0f, 1f)
+    return Color(AndroidColor.HSVToColor(hsv)).copy(alpha = alpha)
+}
+
+/**
+ * Scales the color scheme's accent chroma/saturation smoothly according to the user's
+ * Color Intensity slider [0.25..1.0]. At the default (~0.78) the palette stays at 1.0x
+ * curated chroma; lower values produce calmer tones and higher values boost vibrancy.
+ */
+fun ColorScheme.applyAccentIntensity(
+    intensity: Float,
+    amoledBlack: Boolean = false
+): ColorScheme {
+    val clamped = intensity.coerceIn(
+        PlayerPreferences.MIN_ACCENT_COLOR_INTENSITY,
+        PlayerPreferences.MAX_ACCENT_COLOR_INTENSITY
+    )
+    val defaultIntensity = PlayerPreferences.DEFAULT_ACCENT_COLOR_INTENSITY
+    if (abs(clamped - defaultIntensity) < 0.015f) {
+        return if (amoledBlack) toAmoledBlackScheme() else this
+    }
+    val satMultiplier = if (clamped < defaultIntensity) {
+        val t = (clamped - PlayerPreferences.MIN_ACCENT_COLOR_INTENSITY) /
+            (defaultIntensity - PlayerPreferences.MIN_ACCENT_COLOR_INTENSITY).coerceAtLeast(0.01f)
+        0.38f + 0.62f * t
+    } else {
+        val t = (clamped - defaultIntensity) /
+            (PlayerPreferences.MAX_ACCENT_COLOR_INTENSITY - defaultIntensity).coerceAtLeast(0.01f)
+        1.0f + 0.38f * t
+    }
+    val adjusted = copy(
+        primary = primary.adjustChroma(satMultiplier),
+        primaryContainer = primaryContainer.adjustChroma(satMultiplier),
+        secondary = secondary.adjustChroma(satMultiplier),
+        secondaryContainer = secondaryContainer.adjustChroma(satMultiplier),
+        tertiary = tertiary.adjustChroma(satMultiplier)
+    )
+    return if (amoledBlack) adjusted.toAmoledBlackScheme() else adjusted
+}
 
 /**
  * Produces a genuine pure-black (#000000) AMOLED ColorScheme across primary chrome,
@@ -344,6 +687,8 @@ fun VishPlayerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
     accentPreset: AccentPalettePreset = AccentPalettePreset.VIOLET_PULSE,
+    customAccentColorHex: Long = PlayerPreferences.DEFAULT_CUSTOM_ACCENT_COLOR_HEX,
+    accentColorIntensity: Float = PlayerPreferences.DEFAULT_ACCENT_COLOR_INTENSITY,
     amoledBlack: Boolean = false,
     globalAppearanceMode: GlobalAppearanceMode = GlobalAppearanceMode.MATERIAL_3,
     liquidGlassConfig: LiquidGlassConfig = LiquidGlassConfig(),
@@ -353,7 +698,7 @@ fun VishPlayerTheme(
 ) {
     val context = LocalContext.current
     val effectiveDark = darkTheme || amoledBlack
-    val colorScheme = when {
+    val baseScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             when {
                 amoledBlack -> dynamicDarkColorScheme(context).toAmoledBlackScheme()
@@ -361,10 +706,14 @@ fun VishPlayerTheme(
                 else -> dynamicLightColorScheme(context)
             }
         }
-        amoledBlack -> expressiveDarkScheme(accentPreset).toAmoledBlackScheme()
-        effectiveDark -> expressiveDarkScheme(accentPreset)
-        else -> expressiveLightScheme(accentPreset)
+        amoledBlack -> expressiveDarkScheme(accentPreset, customAccentColorHex).toAmoledBlackScheme()
+        effectiveDark -> expressiveDarkScheme(accentPreset, customAccentColorHex)
+        else -> expressiveLightScheme(accentPreset, customAccentColorHex)
     }
+    val colorScheme = baseScheme.applyAccentIntensity(
+        intensity = accentColorIntensity,
+        amoledBlack = amoledBlack
+    )
 
     CompositionLocalProvider(
         LocalIsAmoledBlack provides amoledBlack,

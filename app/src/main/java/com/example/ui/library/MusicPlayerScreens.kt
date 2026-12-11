@@ -733,21 +733,6 @@ fun MusicMiniPlayerBar(
                             } else {
                                 accentBtnBg
                             }
-                            val playBorder = remember(miniIsGlass) {
-                                if (miniIsGlass) {
-                                    BorderStroke(
-                                        width = 0.85.dp,
-                                        brush = Brush.verticalGradient(
-                                            listOf(
-                                                Color.White.copy(alpha = 0.55f),
-                                                Color.White.copy(alpha = 0.14f)
-                                            )
-                                        )
-                                    )
-                                } else {
-                                    null
-                                }
-                            }
                             val miniPlayGlossBrush = remember(miniIsGlass) {
                                 if (miniIsGlass) {
                                     Brush.verticalGradient(
@@ -765,7 +750,7 @@ fun MusicMiniPlayerBar(
                                 color = playSurfaceColor,
                                 contentColor = accentBtnFg,
                                 shape = CircleShape,
-                                border = playBorder,
+                                border = null,
                                 shadowElevation = if (miniIsGlass) 0.dp else 2.dp,
                                 modifier = Modifier
                                     .size(40.dp)
@@ -2255,7 +2240,7 @@ internal fun MusicPlayerControlPillSection(
                 shape = pillShape,
                 shadowElevation = visuals.shadowElevation,
                 tonalElevation = visuals.tonalElevation,
-                border = visuals.borderStroke,
+                border = null,
                 modifier = Modifier
                     .width(targetPillWidth)
                     .height(64.dp)
@@ -2312,19 +2297,6 @@ internal fun MusicPlayerControlPillSection(
                         }
 
                         val playBtnShape = RoundedCornerShape(playCorner)
-                        val fullPlayBorder = remember(visuals.isGlass) {
-                            if (visuals.isGlass) {
-                                BorderStroke(
-                                    width = 0.85.dp,
-                                    brush = Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.56f),
-                                            Color.White.copy(alpha = 0.14f)
-                                        )
-                                    )
-                                )
-                            } else null
-                        }
                         val fullPlayGlossBrush = remember(visuals.isGlass) {
                             if (visuals.isGlass) {
                                 Brush.verticalGradient(
@@ -2340,7 +2312,7 @@ internal fun MusicPlayerControlPillSection(
                             color = if (visuals.isGlass) accentColor.copy(alpha = 0.90f) else accentColor,
                             contentColor = accentForeground,
                             shape = playBtnShape,
-                            border = fullPlayBorder,
+                            border = null,
                             modifier = Modifier
                                 .size(playBtnSize)
                                 .graphicsLayer {

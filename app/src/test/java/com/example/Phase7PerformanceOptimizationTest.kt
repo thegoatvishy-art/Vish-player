@@ -385,11 +385,11 @@ class Phase7PerformanceOptimizationTest {
         assertFalse(status.allowRefractionEffect)
         assertFalse(status.allowLiveLensBackdrop)
 
-        // 1GB drops live GPU blur to 0dp (layered optical Glass fallback); 2GB caps live blur <= 6.5dp
+        // 1GB drops live GPU blur to 0dp (layered optical Glass fallback); 2GB scales blur cleanly <= 3.6dp
         val adaptedBlur1Gb = computeAdaptiveOpticalBlurDp(24f, GlassRenderTier.LOW_RAM_1GB)
         assertEquals(0f, adaptedBlur1Gb, 0.001f)
         val adaptedBlur2Gb = computeAdaptiveOpticalBlurDp(24f, GlassRenderTier.LOW_RAM_2GB)
-        assertEquals(6.5f, adaptedBlur2Gb, 0.001f)
+        assertTrue("2GB blur should stay > 0 and <= 3.6dp, got $adaptedBlur2Gb", adaptedBlur2Gb in 2.5f..3.6f)
         assertEquals(
             GlassBackdropMode.LAYERED_FALLBACK,
             resolveLiquidGlassBackdropMode(

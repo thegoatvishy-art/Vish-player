@@ -131,9 +131,16 @@ fun VishLiquidGlassSlider(
 ) {
     val clampedBuffered = bufferedFraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
 
+    val isGlass = when {
+        seekBarStyle == VideoSeekBarStyle.LIQUID_IOS -> true
+        seekBarStyle != null -> false
+        forceGlass != null -> forceGlass
+        else -> LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS
+    }
+
     if (customSeekBarStyle != null) {
         val bufferedTrackColor = if (isOnDarkMediaBackdrop) {
-            Color.White.copy(alpha = 0.44f)
+            accentColor.copy(alpha = 0.44f)
         } else {
             accentColor.copy(alpha = 0.38f)
         }
@@ -156,19 +163,13 @@ fun VishLiquidGlassSlider(
             bufferedColor = bufferedTrackColor,
             inactiveColor = inactiveTrackColor,
             thumbColor = Color.White,
+            isLiquidGlass = isGlass,
             onValueChangeStarted = onValueChangeStarted,
             onValueChangeFinished = onValueChangeFinished,
             onValueChangeCancelled = onValueChangeCancelled,
             onScrubActiveChanged = onScrubActiveChanged
         )
         return
-    }
-
-    val isGlass = when {
-        seekBarStyle == VideoSeekBarStyle.LIQUID_IOS -> true
-        seekBarStyle != null -> false
-        forceGlass != null -> forceGlass
-        else -> LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS
     }
 
     val latestEnabled by rememberUpdatedState(enabled)
@@ -708,6 +709,7 @@ fun VishLiquidGlassSlider(
 
         LiquidGlassSeekCapsuleThumb(
             isLightSurface = isLightSurface,
+            accentColor = accentColor,
             enabled = enabled,
             liftProgress = liftProgress,
             velocityRatio = dragVelocityRatio,
@@ -732,6 +734,7 @@ fun VishLiquidGlassSlider(
 @Composable
 private fun LiquidGlassSeekCapsuleThumb(
     isLightSurface: Boolean,
+    accentColor: Color,
     enabled: Boolean,
     liftProgress: Float,
     velocityRatio: Float,
@@ -744,33 +747,7 @@ private fun LiquidGlassSeekCapsuleThumb(
     val systemStatus = rememberGlassSystemStatus()
     val useLiveLens = enabled && systemStatus.allowLiveLensBackdrop
 
-    val outerRimBorder = remember(isLightSurface, enabled, (lift * 16f).toInt()) {
-        if (isLightSurface) {
-            BorderStroke(
-                width = (1.0f + lift * 0.25f).dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (enabled) 0.98f else 0.65f),
-                        Color(0xFF0F172A).copy(alpha = 0.16f + lift * 0.06f),
-                        Color.White.copy(alpha = 0.78f + lift * 0.14f)
-                    )
-                )
-            )
-        } else {
-            BorderStroke(
-                width = (1.0f + lift * 0.25f).dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (enabled) (0.90f + lift * 0.08f).coerceAtMost(0.98f) else 0.48f),
-                        Color.White.copy(alpha = if (enabled) (0.46f + lift * 0.18f) else 0.24f),
-                        Color.White.copy(alpha = if (enabled) (0.76f + lift * 0.16f).coerceAtMost(0.94f) else 0.40f)
-                    )
-                )
-            )
-        }
-    }
-
-    // Outside-only floating elevation shadow so the translucent capsule interior stays crystal-clean
+    // Outside-only floating elevation shadow so the clear oily liquid-pill interior stays crystal-clean
     Box(
         modifier = modifier.drawWithCache {
             val w = size.width
@@ -794,9 +771,9 @@ private fun LiquidGlassSeekCapsuleThumb(
             val s1Y = (1.2f + lift * 0.6f).dp.toPx()
             val s2Y = (3.0f + lift * 1.4f).dp.toPx()
             val s3Y = (5.0f + lift * 2.0f).dp.toPx()
-            val s1Color = Color.Black.copy(alpha = (0.28f * shadowStrength).coerceAtMost(0.42f))
-            val s2Color = Color.Black.copy(alpha = (0.16f * shadowStrength).coerceAtMost(0.28f))
-            val s3Color = Color.Black.copy(alpha = (0.08f * shadowStrength).coerceAtMost(0.16f))
+            val s1Color = Color.Black.copy(alpha = (0.26f * shadowStrength).coerceAtMost(0.40f))
+            val s2Color = Color.Black.copy(alpha = (0.14f * shadowStrength).coerceAtMost(0.26f))
+            val s3Color = Color.Black.copy(alpha = (0.07f * shadowStrength).coerceAtMost(0.14f))
             val s1Stroke = Stroke(width = 1.6.dp.toPx())
             val s2Stroke = Stroke(width = 3.8.dp.toPx())
             val s3Stroke = Stroke(width = 6.2.dp.toPx())
@@ -822,7 +799,7 @@ private fun LiquidGlassSeekCapsuleThumb(
         Surface(
             color = Color.Transparent,
             shape = capsuleShape,
-            border = outerRimBorder,
+            border = null,
             shadowElevation = 0.dp,
             tonalElevation = 0.dp,
             modifier = Modifier.fillMaxSize()
@@ -839,14 +816,14 @@ private fun LiquidGlassSeekCapsuleThumb(
                         liftProgress = lift,
                         velocityRatio = vel,
                         reducedMotion = reducedMotion,
-                        blurRadiusDp = if (lift > 0.1f) 2.5f else 4.2f,
+                        blurRadiusDp = if (lift > 0.1f) 1.6f else 2.6f,
                         modifier = Modifier.matchParentSize()
                     )
                 } else {
                     false
                 }
 
-                // Soft internal glass diffusion, curved-dome translucency, and crisp specular bevel
+                // Clear glossy oily droplet interior with theme-aware subtle reflection & meniscus specular
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -857,64 +834,53 @@ private fun LiquidGlassSeekCapsuleThumb(
                                 return@drawWithCache onDrawBehind {}
                             }
                             val bodyAlpha = when {
-                                isLightSurface && liveLensActive -> 0.24f - lift * 0.04f
-                                isLightSurface -> 0.42f - lift * 0.06f
-                                liveLensActive -> 0.17f - lift * 0.03f
-                                else -> 0.25f - lift * 0.03f
-                            }.coerceIn(0.10f, 0.44f)
+                                isLightSurface && liveLensActive -> 0.12f
+                                isLightSurface -> 0.24f
+                                liveLensActive -> 0.09f
+                                else -> 0.16f
+                            }
                             val bodyColor = Color.White.copy(alpha = bodyAlpha)
 
-                            // Vertical curved-dome internal diffusion (bright meniscus top, clearer center, soft bounce bottom)
                             val domeDiffusionBrush = Brush.verticalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to Color.White.copy(alpha = (0.42f + lift * 0.12f).coerceAtMost(0.58f)),
-                                    0.32f to Color.White.copy(alpha = 0.10f),
-                                    0.58f to Color.White.copy(alpha = 0.04f),
-                                    0.86f to Color.White.copy(alpha = 0.18f + lift * 0.06f),
-                                    1.0f to Color.White.copy(alpha = 0.30f + lift * 0.08f)
+                                    0.0f to Color.White.copy(alpha = (0.46f + lift * 0.14f).coerceAtMost(0.64f)),
+                                    0.28f to accentColor.copy(alpha = 0.10f + lift * 0.05f),
+                                    0.58f to Color.Transparent,
+                                    0.85f to accentColor.copy(alpha = 0.16f + lift * 0.06f),
+                                    1.0f to Color.White.copy(alpha = 0.30f + lift * 0.10f)
                                 )
                             )
 
-                            // Subtle horizontal edge thickness (glass looks slightly denser near rounded ends)
-                            val edgeThicknessBrush = Brush.horizontalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.White.copy(alpha = 0.24f),
-                                    0.20f to Color.Transparent,
-                                    0.80f to Color.Transparent,
-                                    1.0f to Color.White.copy(alpha = 0.20f)
-                                )
-                            )
-
-                            // Soft top-left optical specular crown catchlight
                             val crownGlowBrush = Brush.radialGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.34f + lift * 0.14f),
+                                    Color.White.copy(alpha = 0.50f + lift * 0.16f),
                                     Color.Transparent
                                 ),
                                 center = Offset(w * 0.34f, h * 0.24f),
-                                radius = w * 0.48f
+                                radius = w * 0.46f
                             )
 
-                            // Hairline inner specular bevel inset inside the outer rim
-                            val inset = 1.1.dp.toPx()
+                            // Feathered top-left & bottom-right silky meniscus catchlight (never a flat hard ring)
+                            val inset = 0.85.dp.toPx()
                             val innerW = (w - inset * 2f).coerceAtLeast(1f)
                             val innerH = (h - inset * 2f).coerceAtLeast(1f)
                             val innerCorner = CornerRadius(innerH * 0.5f, innerH * 0.5f)
-                            val innerBevelBrush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.56f + lift * 0.16f),
-                                    Color.Transparent,
-                                    Color.White.copy(alpha = 0.22f + lift * 0.08f)
+                            val innerBevelBrush = Brush.linearGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.White.copy(alpha = (0.88f + lift * 0.10f).coerceAtMost(0.98f)),
+                                    0.26f to Color.White.copy(alpha = 0.20f),
+                                    0.52f to Color.Transparent,
+                                    0.78f to accentColor.copy(alpha = 0.24f),
+                                    1.0f to Color.White.copy(alpha = (0.70f + lift * 0.14f).coerceAtMost(0.92f))
                                 ),
-                                startY = inset,
-                                endY = inset + innerH
+                                start = Offset.Zero,
+                                end = Offset(w, h)
                             )
-                            val innerBevelStroke = Stroke(width = 0.65.dp.toPx())
+                            val innerBevelStroke = Stroke(width = 1.1.dp.toPx())
 
                             onDrawBehind {
                                 drawRect(color = bodyColor)
                                 drawRect(brush = domeDiffusionBrush)
-                                drawRect(brush = edgeThicknessBrush)
                                 drawRect(brush = crownGlowBrush)
                                 drawRoundRect(
                                     brush = innerBevelBrush,

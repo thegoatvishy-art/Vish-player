@@ -839,12 +839,92 @@ enum class AppLauncherIcon(
     )
 }
 
-enum class AccentPalettePreset(val label: String, val previewHex: Long) {
-    EXPRESSIVE_SAGE("Sage Green", 0xFFA5D6A7),
-    OCEAN_BLUE("Ocean Blue", 0xFF8ECAFF),
-    AMBER_GOLD("Amber Gold", 0xFFF3C677),
-    ROSE_QUARTZ("Rose Quartz", 0xFFFFB1C8),
-    VIOLET_PULSE("Violet Pulse", 0xFFD3BCFF)
+enum class AccentPalettePreset(
+    val label: String,
+    val previewHex: Long,
+    val topHex: Long = previewHex,
+    val bottomLeftHex: Long = 0xFF283238,
+    val bottomRightHex: Long = 0xFFE8D8FF
+) {
+    CYBER(
+        label = "Cyber",
+        previewHex = 0xFF7BE8FF,
+        topHex = 0xFF7BE8FF,
+        bottomLeftHex = 0xFF1E3D42,
+        bottomRightHex = 0xFFF59BFF
+    ),
+    MIDNIGHT(
+        label = "Midnight",
+        previewHex = 0xFFB8C8FF,
+        topHex = 0xFFB8C8FF,
+        bottomLeftHex = 0xFF343E54,
+        bottomRightHex = 0xFFFFE082
+    ),
+    LIME(
+        label = "Lime",
+        previewHex = 0xFFADE276,
+        topHex = 0xFFADE276,
+        bottomLeftHex = 0xFF2E3D21,
+        bottomRightHex = 0xFFFF9BC2
+    ),
+    COCOA(
+        label = "Cocoa",
+        previewHex = 0xFFFFB38A,
+        topHex = 0xFFFFB38A,
+        bottomLeftHex = 0xFF4D301E,
+        bottomRightHex = 0xFFF1FAD6
+    ),
+    CUSTOM(
+        label = "Make",
+        previewHex = 0xFF64E8DE,
+        topHex = 0xFF64E8DE,
+        bottomLeftHex = 0xFF243A3C,
+        bottomRightHex = 0xFFFFB3D9
+    ),
+    EXPRESSIVE_SAGE(
+        label = "Sage Green",
+        previewHex = 0xFFA5D6A7,
+        topHex = 0xFFA5D6A7,
+        bottomLeftHex = 0xFF253C28,
+        bottomRightHex = 0xFF9ED4DC
+    ),
+    OCEAN_BLUE(
+        label = "Ocean Blue",
+        previewHex = 0xFF8ECAFF,
+        topHex = 0xFF8ECAFF,
+        bottomLeftHex = 0xFF1D354D,
+        bottomRightHex = 0xFFD2BFE8
+    ),
+    AMBER_GOLD(
+        label = "Amber Gold",
+        previewHex = 0xFFF3C677,
+        topHex = 0xFFF3C677,
+        bottomLeftHex = 0xFF483518,
+        bottomRightHex = 0xFFB4CFA6
+    ),
+    ROSE_QUARTZ(
+        label = "Rose Quartz",
+        previewHex = 0xFFFFB1C8,
+        topHex = 0xFFFFB1C8,
+        bottomLeftHex = 0xFF4C2332,
+        bottomRightHex = 0xFFF0BE94
+    ),
+    VIOLET_PULSE(
+        label = "Violet Pulse",
+        previewHex = 0xFFD3BCFF,
+        topHex = 0xFFD3BCFF,
+        bottomLeftHex = 0xFF35284E,
+        bottomRightHex = 0xFFF0B7C5
+    );
+
+    companion object {
+        val MONET_PALETTE_ROW: List<AccentPalettePreset> = listOf(
+            CYBER,
+            MIDNIGHT,
+            LIME,
+            COCOA
+        )
+    }
 }
 
 enum class NetworkBufferProfile(

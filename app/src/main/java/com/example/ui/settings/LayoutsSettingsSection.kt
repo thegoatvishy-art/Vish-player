@@ -126,7 +126,7 @@ fun LayoutsSettingsSection(
                         selectedDestination = previewDest,
                         dockConfig = dockConfig,
                         appearance = mainDockApp,
-                        miniPlayerAppearance = mainDockApp,
+                        miniPlayerAppearance = miniApp,
                         reducedMotion = reducedMotion,
                         hasResumableMedia = true,
                         isResumeActivePlaying = previewPlaying,

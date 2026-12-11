@@ -142,7 +142,7 @@ fun VideoPlayerBottomControlsContainer(
         Surface(
             color = controlsVisuals.surfaceColor,
             shape = controlsBarShape,
-            border = controlsVisuals.borderStroke,
+            border = null,
             shadowElevation = controlsVisuals.shadowElevation,
             tonalElevation = controlsVisuals.tonalElevation,
             modifier = Modifier
@@ -203,9 +203,9 @@ fun VideoPlayerDecoderCircleButton(
     }
     val visuals = rememberDockResolvedVisuals(
         appearance = resolvedAppearance,
-        m3BaseColor = Color(0xFF1E2420),
-        m3BorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
-        m3ShadowElevation = 4.dp,
+        m3BaseColor = Color(0xFF26282C),
+        m3BorderColor = Color.Transparent,
+        m3ShadowElevation = 0.dp,
         m3TonalElevation = 0.dp,
         glassTintColor = MaterialTheme.colorScheme.primary,
         isOnDarkMediaBackdrop = true
@@ -217,6 +217,9 @@ fun VideoPlayerDecoderCircleButton(
     val useStandaloneGlass = visuals.isGlass && !insideGlassBar
     val accentColor = MaterialTheme.colorScheme.primary
     val effectiveOpacity = resolvedAppearance.opacity
+    val m3NeutralGrayBg = Color(0xFF26282C).copy(
+        alpha = (0.64f * effectiveOpacity).coerceIn(0.28f, 0.78f)
+    )
 
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed) 0.90f else 1f,
@@ -224,24 +227,16 @@ fun VideoPlayerDecoderCircleButton(
         label = "decoder_circle_scale"
     )
 
+    // Strict Material / Liquid surface rules:
+    // - Material mode: neutral semi-transparent gray for both active & inactive (zero borders)
+    // - Liquid mode: oily liquid glass for both active & inactive (zero solid accent fill, zero borders)
     val targetContainerColor = when {
         useStandaloneGlass -> Color.Transparent
         insideGlassBar && visuals.isGlass -> when {
-            safeConfig.iconStyle == VideoPlayerButtonIconStyle.FILLED || safeConfig.accentTint ->
-                accentColor.copy(alpha = (0.34f * effectiveOpacity).coerceIn(0.18f, 0.48f))
-            isHardwareActive ->
-                accentColor.copy(alpha = (0.22f * effectiveOpacity).coerceIn(0.12f, 0.34f))
-            isPressed -> Color.White.copy(alpha = 0.18f)
-            else -> Color.White.copy(alpha = 0.09f)
+            isPressed -> Color.White.copy(alpha = 0.16f)
+            else -> Color.White.copy(alpha = (0.08f * effectiveOpacity).coerceIn(0.04f, 0.14f))
         }
-        safeConfig.iconStyle == VideoPlayerButtonIconStyle.FILLED ->
-            if (isHardwareActive) accentColor.copy(alpha = effectiveOpacity)
-            else Color(0xFF2B312D).copy(alpha = effectiveOpacity)
-        safeConfig.iconStyle == VideoPlayerButtonIconStyle.OUTLINED ->
-            Color(0xFF141816).copy(alpha = (effectiveOpacity * 0.65f).coerceIn(0.28f, 0.75f))
-        safeConfig.accentTint || isHardwareActive ->
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = (effectiveOpacity * 0.92f).coerceIn(0.45f, 0.98f))
-        else -> visuals.containerColor
+        else -> m3NeutralGrayBg
     }
     val containerColor by animateColorAsState(
         targetValue = targetContainerColor,
@@ -249,40 +244,20 @@ fun VideoPlayerDecoderCircleButton(
         label = "decoder_circle_bg"
     )
 
-    val targetLabelColor = when {
-        !visuals.isGlass && safeConfig.iconStyle == VideoPlayerButtonIconStyle.FILLED && isHardwareActive ->
-            MaterialTheme.colorScheme.onPrimary
-        !visuals.isGlass && (safeConfig.accentTint || isHardwareActive) && safeConfig.iconStyle == VideoPlayerButtonIconStyle.STANDARD ->
-            MaterialTheme.colorScheme.onPrimaryContainer
-        isHardwareActive || safeConfig.accentTint -> accentColor
-        else -> Color.White
-    }
+    // Active -> Theme UI color; Inactive -> White (both Material & Liquid modes)
+    val targetLabelColor = if (isHardwareActive || safeConfig.accentTint) accentColor else Color.White
     val labelColor by animateColorAsState(
         targetValue = targetLabelColor,
         animationSpec = if (reducedMotion) snap() else tween(180),
         label = "decoder_circle_fg"
     )
 
-    val borderStroke = if (!safeConfig.showBorder) {
-        null
-    } else when {
-        isHardwareActive || safeConfig.accentTint ->
-            BorderStroke(
-                width = if (safeConfig.iconStyle == VideoPlayerButtonIconStyle.OUTLINED) 1.35.dp else 1.0.dp,
-                color = accentColor.copy(alpha = if (isPressed) 0.95f else 0.78f)
-            )
-        insideGlassBar ->
-            BorderStroke(0.75.dp, Color.White.copy(alpha = if (isPressed) 0.42f else 0.22f))
-        else ->
-            visuals.borderStroke ?: BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
-    }
-
     val shape = CircleShape
     Surface(
         color = containerColor,
         shape = shape,
-        border = borderStroke,
-        shadowElevation = if (useStandaloneGlass || insideGlassBar) 0.dp else 4.dp,
+        border = null,
+        shadowElevation = 0.dp,
         modifier = modifier
             .size(buttonSize)
             .graphicsLayer {
@@ -387,9 +362,9 @@ fun VideoPlayerPlayPauseButton(
     val isGlass = resolvedAppearance.style == com.example.data.model.DockVisualStyle.GLASS
     val visuals = rememberDockResolvedVisuals(
         appearance = resolvedAppearance,
-        m3BaseColor = MaterialTheme.colorScheme.primary,
-        m3BorderColor = MaterialTheme.colorScheme.primary,
-        m3ShadowElevation = 4.dp,
+        m3BaseColor = Color(0xFF26282C),
+        m3BorderColor = Color.Transparent,
+        m3ShadowElevation = 0.dp,
         m3TonalElevation = 0.dp,
         glassTintColor = MaterialTheme.colorScheme.primary,
         isOnDarkMediaBackdrop = true
@@ -426,17 +401,22 @@ fun VideoPlayerPlayPauseButton(
     val shape = RoundedCornerShape(animatedCorner)
     val effectiveOpacity = resolvedAppearance.opacity
     val primary = MaterialTheme.colorScheme.primary
-    val onPrimary = MaterialTheme.colorScheme.onPrimary
-
     val useStandaloneGlass = isGlass && !insideGlassBar
+    val m3NeutralGrayBg = Color(0xFF26282C).copy(
+        alpha = (0.68f * effectiveOpacity).coerceIn(0.30f, 0.80f)
+    )
+
+    // Strict Material / Liquid surface rules:
+    // - Material mode: neutral semi-transparent gray (no solid accent fill, zero border)
+    // - Liquid mode: true oily liquid glass (no solid accent fill, zero border)
     val targetBg = when {
-        safeConfig.iconStyle == VideoPlayerButtonIconStyle.OUTLINED ->
-            if (isGlass) primary.copy(alpha = (0.24f * effectiveOpacity).coerceIn(0.14f, 0.38f))
-            else Color(0xFF151916).copy(alpha = effectiveOpacity)
-        isGlass ->
-            primary.copy(alpha = (0.86f * effectiveOpacity).coerceIn(0.46f, 0.92f))
-        else ->
-            primary.copy(alpha = effectiveOpacity.coerceIn(0.55f, 1.0f))
+        useStandaloneGlass -> Color.Transparent
+        insideGlassBar && isGlass -> if (isPressed) {
+            Color.White.copy(alpha = 0.18f)
+        } else {
+            Color.White.copy(alpha = (0.10f * effectiveOpacity).coerceIn(0.05f, 0.16f))
+        }
+        else -> m3NeutralGrayBg
     }
     val containerColor by animateColorAsState(
         targetValue = targetBg,
@@ -444,51 +424,21 @@ fun VideoPlayerPlayPauseButton(
         label = "video_play_pause_bg"
     )
 
-    val iconTint = when {
-        safeConfig.iconStyle == VideoPlayerButtonIconStyle.OUTLINED -> primary
-        else -> onPrimary
-    }
-
-    val borderStroke = remember(safeConfig.showBorder, safeConfig.iconStyle, isGlass, isPressed, primary) {
-        if (!safeConfig.showBorder) {
-            null
-        } else when {
-            safeConfig.iconStyle == VideoPlayerButtonIconStyle.OUTLINED ->
-                BorderStroke(1.35.dp, primary)
-            isGlass ->
-                BorderStroke(
-                    width = 0.9.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = if (isPressed) 0.76f else 0.58f),
-                            Color.White.copy(alpha = 0.16f)
-                        )
-                    )
-                )
-            else -> null
-        }
-    }
-    val glassGlossBrush = remember(isGlass, isPressed) {
-        if (isGlass) {
-            Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = if (isPressed) 0.34f else 0.24f),
-                    Color.Transparent,
-                    Color.Black.copy(alpha = 0.14f)
-                )
-            )
-        } else {
-            null
-        }
-    }
+    // Active (playing) -> Theme UI color; Inactive (paused) -> White
+    val targetIconTint = if (visualState.showPauseIcon) primary else Color.White
+    val iconTint by animateColorAsState(
+        targetValue = targetIconTint,
+        animationSpec = if (reducedMotion) snap() else tween(160),
+        label = "video_play_pause_fg"
+    )
 
     val actionDesc = if (visualState.showPauseIcon) pauseContentDescription else playContentDescription
 
     Surface(
         color = containerColor,
         shape = shape,
-        border = borderStroke,
-        shadowElevation = if (isGlass) 0.dp else 4.dp,
+        border = null,
+        shadowElevation = 0.dp,
         modifier = modifier
             .size(buttonSize)
             .graphicsLayer {
@@ -523,11 +473,16 @@ fun VideoPlayerPlayPauseButton(
             contentAlignment = Alignment.Center,
             modifier = Modifier.fillMaxSize()
         ) {
-            if (glassGlossBrush != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(glassGlossBrush)
+            if (useStandaloneGlass) {
+                DockGlassBackdropLayer(
+                    visuals = visuals,
+                    shape = shape,
+                    reducedMotion = reducedMotion,
+                    interaction = GlassInteractionState(
+                        isPressed = isPressed,
+                        isSelected = visualState.showPauseIcon
+                    ),
+                    modifier = Modifier.matchParentSize()
                 )
             }
             AnimatedContent(
@@ -579,9 +534,9 @@ fun VideoPlayerTransportCircleButton(
     }
     val visuals = rememberDockResolvedVisuals(
         appearance = resolvedAppearance,
-        m3BaseColor = Color(0xFF232824),
-        m3BorderColor = Color(0xFF424A44),
-        m3ShadowElevation = 2.dp,
+        m3BaseColor = Color(0xFF26282C),
+        m3BorderColor = Color.Transparent,
+        m3ShadowElevation = 0.dp,
         m3TonalElevation = 0.dp,
         glassTintColor = MaterialTheme.colorScheme.primary,
         isOnDarkMediaBackdrop = true
@@ -593,6 +548,9 @@ fun VideoPlayerTransportCircleButton(
     val useStandaloneGlass = visuals.isGlass && !insideGlassBar
     val accent = MaterialTheme.colorScheme.primary
     val effectiveOpacity = resolvedAppearance.opacity
+    val m3NeutralGrayBg = Color(0xFF26282C).copy(
+        alpha = (0.64f * effectiveOpacity).coerceIn(0.28f, 0.78f)
+    )
 
     val scale by animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.88f else 1f,
@@ -601,41 +559,18 @@ fun VideoPlayerTransportCircleButton(
     )
 
     val bgColor = when {
-        !enabled -> Color.White.copy(alpha = if (insideGlassBar) 0.03f else 0.05f)
         useStandaloneGlass -> Color.Transparent
         insideGlassBar && visuals.isGlass -> when {
-            safeConfig.accentTint -> accent.copy(alpha = (0.24f * effectiveOpacity).coerceIn(0.12f, 0.36f))
-            safeConfig.iconStyle == VideoPlayerButtonIconStyle.FILLED ->
-                Color.White.copy(alpha = (0.20f * effectiveOpacity).coerceIn(0.10f, 0.28f))
-            isPressed -> Color.White.copy(alpha = 0.20f)
-            else -> Color.White.copy(alpha = (0.10f * effectiveOpacity).coerceIn(0.05f, 0.16f))
+            !enabled -> Color.White.copy(alpha = 0.04f)
+            isPressed -> Color.White.copy(alpha = 0.16f)
+            else -> Color.White.copy(alpha = (0.08f * effectiveOpacity).coerceIn(0.04f, 0.14f))
         }
-        safeConfig.iconStyle == VideoPlayerButtonIconStyle.FILLED ->
-            (if (safeConfig.accentTint) accent else Color(0xFF2C322E)).copy(alpha = effectiveOpacity)
-        safeConfig.iconStyle == VideoPlayerButtonIconStyle.OUTLINED ->
-            Color.Transparent
-        safeConfig.accentTint ->
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = (effectiveOpacity * 0.85f).coerceIn(0.4f, 0.95f))
-        else -> Color(0xFF232824).copy(alpha = (effectiveOpacity * 0.82f).coerceIn(0.32f, 0.92f))
-    }
-
-    val borderStroke = if (!safeConfig.showBorder) {
-        null
-    } else when {
-        !enabled -> BorderStroke(0.65.dp, Color.White.copy(alpha = 0.08f))
-        safeConfig.accentTint -> BorderStroke(0.95.dp, accent.copy(alpha = 0.78f))
-        safeConfig.iconStyle == VideoPlayerButtonIconStyle.OUTLINED ->
-            BorderStroke(1.1.dp, Color.White.copy(alpha = 0.48f))
-        insideGlassBar ->
-            BorderStroke(0.7.dp, Color.White.copy(alpha = if (isPressed) 0.42f else 0.18f))
-        else ->
-            visuals.borderStroke ?: BorderStroke(0.85.dp, Color.White.copy(alpha = 0.18f))
+        !enabled -> m3NeutralGrayBg.copy(alpha = (m3NeutralGrayBg.alpha * 0.65f).coerceIn(0.18f, 0.50f))
+        else -> m3NeutralGrayBg
     }
 
     val iconTint = when {
         !enabled -> Color.White.copy(alpha = 0.34f)
-        !visuals.isGlass && safeConfig.iconStyle == VideoPlayerButtonIconStyle.FILLED && safeConfig.accentTint ->
-            MaterialTheme.colorScheme.onPrimary
         safeConfig.accentTint -> accent
         else -> Color.White
     }
@@ -643,7 +578,8 @@ fun VideoPlayerTransportCircleButton(
     Surface(
         color = bgColor,
         shape = shape,
-        border = borderStroke,
+        border = null,
+        shadowElevation = 0.dp,
         modifier = modifier
             .size(buttonSize)
             .graphicsLayer {
@@ -723,9 +659,9 @@ fun VideoPlayerActionControlButton(
     }
     val visuals = rememberDockResolvedVisuals(
         appearance = resolvedAppearance,
-        m3BaseColor = Color(0xFF1E2420),
-        m3BorderColor = Color(0xFF3E4640),
-        m3ShadowElevation = 2.dp,
+        m3BaseColor = Color(0xFF26282C),
+        m3BorderColor = Color.Transparent,
+        m3ShadowElevation = 0.dp,
         m3TonalElevation = 0.dp,
         glassTintColor = MaterialTheme.colorScheme.primary,
         isOnDarkMediaBackdrop = true
@@ -739,6 +675,9 @@ fun VideoPlayerActionControlButton(
     val accent = MaterialTheme.colorScheme.primary
     val effectiveOpacity = resolvedAppearance.opacity
     val highlighted = active || safeConfig.accentTint
+    val m3NeutralGrayBg = Color(0xFF26282C).copy(
+        alpha = (0.64f * effectiveOpacity).coerceIn(0.28f, 0.78f)
+    )
 
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.91f else 1f,
@@ -746,22 +685,16 @@ fun VideoPlayerActionControlButton(
         label = "action_btn_scale"
     )
 
+    // Strict Material / Liquid surface rules:
+    // - Material mode: neutral semi-transparent gray for both enabled & disabled (zero borders)
+    // - Liquid mode: identical oily liquid glass for both enabled & disabled (zero solid accent fill)
     val targetBg = when {
         useStandaloneGlass -> Color.Transparent
         insideGlassBar && visuals.isGlass -> when {
-            highlighted -> accent.copy(alpha = (0.28f * effectiveOpacity).coerceIn(0.14f, 0.42f))
-            safeConfig.iconStyle == VideoPlayerButtonIconStyle.FILLED ->
-                Color.White.copy(alpha = (0.18f * effectiveOpacity).coerceIn(0.10f, 0.26f))
-            isPressed -> Color.White.copy(alpha = 0.18f)
-            else -> Color.White.copy(alpha = (0.09f * effectiveOpacity).coerceIn(0.05f, 0.16f))
+            isPressed -> Color.White.copy(alpha = 0.16f)
+            else -> Color.White.copy(alpha = (0.08f * effectiveOpacity).coerceIn(0.04f, 0.14f))
         }
-        safeConfig.iconStyle == VideoPlayerButtonIconStyle.FILLED ->
-            (if (highlighted) accent else Color(0xFF2A302C)).copy(alpha = effectiveOpacity)
-        safeConfig.iconStyle == VideoPlayerButtonIconStyle.OUTLINED ->
-            if (highlighted) accent.copy(alpha = 0.16f) else Color.Transparent
-        highlighted ->
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = (effectiveOpacity * 0.92f).coerceIn(0.48f, 0.98f))
-        else -> visuals.containerColor
+        else -> m3NeutralGrayBg
     }
     val bgColor by animateColorAsState(
         targetValue = targetBg,
@@ -769,33 +702,13 @@ fun VideoPlayerActionControlButton(
         label = "action_btn_bg"
     )
 
-    val targetFg = when {
-        !visuals.isGlass && safeConfig.iconStyle == VideoPlayerButtonIconStyle.FILLED && highlighted ->
-            MaterialTheme.colorScheme.onPrimary
-        !visuals.isGlass && safeConfig.iconStyle == VideoPlayerButtonIconStyle.STANDARD && highlighted ->
-            MaterialTheme.colorScheme.onPrimaryContainer
-        highlighted -> accent
-        else -> Color.White
-    }
+    // Active/enabled -> Theme UI color; Inactive/disabled -> White (both Material & Liquid modes)
+    val targetFg = if (highlighted) accent else Color.White
     val fgColor by animateColorAsState(
         targetValue = targetFg,
         animationSpec = if (reducedMotion) snap() else tween(170),
         label = "action_btn_fg"
     )
-
-    val borderStroke = if (!safeConfig.showBorder) {
-        null
-    } else when {
-        highlighted -> BorderStroke(
-            width = if (safeConfig.iconStyle == VideoPlayerButtonIconStyle.OUTLINED) 1.25.dp else 0.9.dp,
-            color = accent.copy(alpha = if (isPressed) 0.95f else 0.80f)
-        )
-        safeConfig.iconStyle == VideoPlayerButtonIconStyle.OUTLINED ->
-            BorderStroke(1.0.dp, Color.White.copy(alpha = 0.42f))
-        insideGlassBar ->
-            BorderStroke(0.65.dp, Color.White.copy(alpha = if (isPressed) 0.36f else 0.16f))
-        else -> visuals.borderStroke ?: BorderStroke(0.9.dp, Color(0xFF3E4640))
-    }
 
     val circleSize = if (compact) 34.dp else 40.dp
     val iconDim = if (compact) 16.dp else 18.dp
@@ -808,7 +721,8 @@ fun VideoPlayerActionControlButton(
     Surface(
         color = bgColor,
         shape = shape,
-        border = borderStroke,
+        border = null,
+        shadowElevation = 0.dp,
         modifier = modifier
             .then(sizingModifier)
             .graphicsLayer {

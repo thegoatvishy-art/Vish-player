@@ -120,13 +120,13 @@ class Phase5LiquidGlassOptimizationTest {
 
         // Low-RAM 1GB drops expensive blur pass to crisp LAYERED_FALLBACK (0f)
         assertEquals(0f, computeAdaptiveOpticalBlurDp(18f, GlassRenderTier.LOW_RAM_1GB), 0.001f)
-        // Low-RAM 2GB caps optical blur sigma <= 6.5dp
-        assertTrue(computeAdaptiveOpticalBlurDp(24f, GlassRenderTier.LOW_RAM_2GB) <= 6.5f)
-        // Mid-range caps <= 9.2dp; High-end allows full calibrated curve <= 11.2dp
+        // Low-RAM 2GB caps optical blur sigma <= 3.6dp
+        assertTrue(computeAdaptiveOpticalBlurDp(24f, GlassRenderTier.LOW_RAM_2GB) <= 3.6f)
+        // Mid-range caps <= 4.6dp; High-end allows full calibrated oily liquid curve <= 5.6dp
         val midBlur = computeAdaptiveOpticalBlurDp(24f, GlassRenderTier.MID_RANGE)
         val highBlur = computeAdaptiveOpticalBlurDp(24f, GlassRenderTier.HIGH_END)
-        assertTrue("Mid blur ($midBlur) should be <= 9.2f", midBlur <= 9.2f)
-        assertTrue("High blur ($highBlur) should exceed mid blur and stay <= 11.2f", highBlur > midBlur && highBlur <= 11.2f)
+        assertTrue("Mid blur ($midBlur) should be <= 4.6f", midBlur <= 4.6f)
+        assertTrue("High blur ($highBlur) should exceed mid blur and stay <= 5.6f", highBlur > midBlur && highBlur <= 5.6f)
 
         // Video backdrop refresh interval stops completely when paused, reducedMotion, or LOW_RAM_1GB
         assertEquals(

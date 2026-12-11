@@ -213,7 +213,7 @@ class Phase3GlobalGlassAndVisualUpgradeTest {
 
         val glass = requireNotNull(glassDarkVisuals)
         assertTrue("Glass mode must enable glass visuals", glass.isGlass)
-        assertTrue("Glass container must be translucent", glass.containerColor.alpha in 0.22f..0.70f)
+        assertTrue("Glass container must be translucent", glass.containerColor.alpha in 0.12f..0.55f)
         assertTrue("Glass must include specular sheen", glass.glassSheenTopColor.alpha > 0f)
         assertTrue("Glass blur radius must be positive", glass.blurRadiusDp > 0.dp)
         assertEquals("Glass surfaces avoid RenderNode outline shadow rings", 0.dp, glass.shadowElevation)
@@ -221,9 +221,8 @@ class Phase3GlobalGlassAndVisualUpgradeTest {
         val mini = requireNotNull(glassAmoledMiniVisuals)
         assertTrue(mini.isGlass)
         assertEquals(0.dp, mini.shadowElevation)
-        assertTrue("Glass rim alpha must stay subtle and never opaque white", mini.glassRimTopColor.alpha < 0.40f)
-        assertTrue("Glass rim mid edge must stay ultra-subtle", mini.glassRimMidColor.alpha < 0.15f)
-        assertNotNull(mini.scaledGlassRimBorder(alphaScale = 1f))
+        assertEquals("Liquid glass surfaces must have zero hard stroke borders", null, mini.borderStroke)
+        assertEquals(null, mini.scaledGlassRimBorder(alphaScale = 1f))
         assertEquals(null, mini.scaledGlassRimBorder(alphaScale = 0f))
     }
 

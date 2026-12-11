@@ -74,9 +74,9 @@ class Phase16LiquidGlassCorrectionTest {
         val blur18 = computeCalibratedOpticalBlurDp(18f)
         val blur24 = computeCalibratedOpticalBlurDp(24f)
 
-        assertTrue("Blur 6dp must be active and crisp: $blur6", blur6 in 2.5f..5.0f)
+        assertTrue("Blur 6dp must stay clear and glossy (non-cloudy): $blur6", blur6 in 1.2f..3.0f)
         assertTrue("Blur curve must be strictly monotonic", blur6 < blur12 && blur12 < blur18 && blur18 < blur24)
-        assertTrue("Max blur sigma must remain optically balanced (<= 12dp) to prevent grey mud: $blur24", blur24 <= 12.0f)
+        assertTrue("Max blur sigma must stay clear oily liquid (<= 6.0dp) to avoid frosted mud: $blur24", blur24 <= 6.0f)
     }
 
     @Test
@@ -167,18 +167,18 @@ class Phase16LiquidGlassCorrectionTest {
         assertEquals(m3.containerColor, m3.surfaceColor)
         assertEquals(Color.Transparent, m3.liveGlassTintColor)
 
-        // Dragging Opacity from 35% to 100% produces substantial visible alpha change on both live and fallback tints
+        // Dragging Opacity from 35% to 100% produces clear visible alpha response while preserving oily glass clarity
         assertTrue(
-            "Light live tint delta should be >= 0.30, got ${lHigh.liveGlassTintColor.alpha - lLow.liveGlassTintColor.alpha}",
-            (lHigh.liveGlassTintColor.alpha - lLow.liveGlassTintColor.alpha) >= 0.30f
+            "Light live tint delta should be >= 0.14, got ${lHigh.liveGlassTintColor.alpha - lLow.liveGlassTintColor.alpha}",
+            (lHigh.liveGlassTintColor.alpha - lLow.liveGlassTintColor.alpha) >= 0.14f
         )
         assertTrue(
-            "Dark live tint delta should be >= 0.30, got ${dHigh.liveGlassTintColor.alpha - dLow.liveGlassTintColor.alpha}",
-            (dHigh.liveGlassTintColor.alpha - dLow.liveGlassTintColor.alpha) >= 0.30f
+            "Dark live tint delta should be >= 0.14, got ${dHigh.liveGlassTintColor.alpha - dLow.liveGlassTintColor.alpha}",
+            (dHigh.liveGlassTintColor.alpha - dLow.liveGlassTintColor.alpha) >= 0.14f
         )
         assertTrue(
-            "Video dark-media tint delta should be >= 0.35, got ${vHigh.containerColor.alpha - vLow.containerColor.alpha}",
-            (vHigh.containerColor.alpha - vLow.containerColor.alpha) >= 0.35f
+            "Video dark-media tint delta should be >= 0.18, got ${vHigh.containerColor.alpha - vLow.containerColor.alpha}",
+            (vHigh.containerColor.alpha - vLow.containerColor.alpha) >= 0.18f
         )
         // Live backdrop tint remains lighter than fallback tint so real blurred color transmits cleanly
         assertTrue(dLow.liveGlassTintColor.alpha < dLow.containerColor.alpha)

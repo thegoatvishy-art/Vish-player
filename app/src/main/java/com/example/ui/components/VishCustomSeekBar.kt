@@ -32,12 +32,16 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -51,6 +55,8 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CustomSeekBarStyle
+import com.example.data.model.GlobalAppearanceMode
+import com.example.ui.theme.LocalGlobalAppearanceMode
 import kotlinx.coroutines.CancellationException
 import kotlin.math.PI
 import kotlin.math.abs
@@ -76,6 +82,106 @@ object VishSeekBarPreviewPalette {
  * 4. [CustomSeekBarStyle.WAVY_SEEKBAR] — genuine sinusoidal wavy active rail ending at a crisp vertical pill playhead,
  *    transitioning into straight buffered and inactive tracks.
  */
+/**
+ * Draws a clear, glossy Liquid Pill Optical Lens thumb (horizontal capsule droplet)
+ * with soft outside elevation shadow, crystal-clear refractive interior, subtle theme-tinted
+ * internal depth, glossy curved top specular highlight, and opposing meniscus catchlight.
+ */
+fun DrawScope.drawLiquidPillLensThumb(
+    centerX: Float,
+    centerY: Float,
+    widthPx: Float,
+    heightPx: Float,
+    accentColor: Color,
+    dragProgress: Float = 0f
+) {
+    val lift = dragProgress.coerceIn(0f, 1f)
+    val left = centerX - widthPx * 0.5f
+    val top = centerY - heightPx * 0.5f
+    val radius = heightPx * 0.5f
+    val corner = CornerRadius(radius, radius)
+    val pillPath = Path().apply {
+        addRoundRect(
+            RoundRect(
+                left = left,
+                top = top,
+                right = left + widthPx,
+                bottom = top + heightPx,
+                cornerRadius = corner
+            )
+        )
+    }
+
+    // 1. Soft outside-only floating shadow so the droplet hovers cleanly above the track
+    clipPath(path = pillPath, clipOp = ClipOp.Difference) {
+        val shadowOffset = (2.2f + lift * 1.4f).dp.toPx()
+        translate(left = 0f, top = shadowOffset) {
+            drawPath(path = pillPath, color = Color.Black.copy(alpha = 0.24f + lift * 0.08f))
+            drawPath(
+                path = pillPath,
+                color = Color.Black.copy(alpha = 0.14f + lift * 0.06f),
+                style = Stroke(width = 2.6.dp.toPx())
+            )
+        }
+    }
+
+    // 2. Crystal-clear transmissive liquid lens body (never a flat opaque white pill!)
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = 0.34f + lift * 0.10f),
+                0.30f to accentColor.copy(alpha = 0.12f + lift * 0.05f),
+                0.62f to Color.White.copy(alpha = 0.08f),
+                0.88f to accentColor.copy(alpha = 0.18f + lift * 0.06f),
+                1.0f to Color.White.copy(alpha = 0.28f + lift * 0.08f)
+            ),
+            startY = top,
+            endY = top + heightPx
+        ),
+        topLeft = Offset(left, top),
+        size = Size(widthPx, heightPx),
+        cornerRadius = corner
+    )
+
+    // 3. Soft curved upper-left glossy specular droplet highlight
+    drawRoundRect(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.58f + lift * 0.16f),
+                Color.White.copy(alpha = 0.14f),
+                Color.Transparent
+            ),
+            center = Offset(left + widthPx * 0.34f, top + heightPx * 0.26f),
+            radius = widthPx * 0.44f
+        ),
+        topLeft = Offset(left, top),
+        size = Size(widthPx, heightPx),
+        cornerRadius = corner
+    )
+
+    // 4. Silky feathered opposing liquid meniscus reflection (top-left & bottom-right catchlights)
+    val rimInset = 0.75.dp.toPx()
+    val rimW = (widthPx - rimInset * 2f).coerceAtLeast(1f)
+    val rimH = (heightPx - rimInset * 2f).coerceAtLeast(1f)
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = 0.88f + lift * 0.10f),
+                0.30f to Color.White.copy(alpha = 0.18f),
+                0.55f to Color.Transparent,
+                0.78f to accentColor.copy(alpha = 0.26f),
+                1.0f to Color.White.copy(alpha = 0.72f + lift * 0.12f)
+            ),
+            start = Offset(left, top),
+            end = Offset(left + widthPx, top + heightPx)
+        ),
+        topLeft = Offset(left + rimInset, top + rimInset),
+        size = Size(rimW, rimH),
+        cornerRadius = CornerRadius(rimH * 0.5f, rimH * 0.5f),
+        style = Stroke(width = 1.15.dp.toPx())
+    )
+}
+
 fun DrawScope.drawCustomSeekBarTrack(
     style: CustomSeekBarStyle,
     fraction: Float,
@@ -86,7 +192,8 @@ fun DrawScope.drawCustomSeekBarTrack(
     thumbColor: Color,
     wavePhase: Float = 0f,
     dragProgress: Float = 0f,
-    horizontalPaddingPx: Float = 10.dp.toPx()
+    horizontalPaddingPx: Float = 10.dp.toPx(),
+    isLiquidGlass: Boolean = false
 ) {
     val clampedFrac = fraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
     val clampedBuf = bufferedFraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
@@ -130,16 +237,27 @@ fun DrawScope.drawCustomSeekBarTrack(
                 )
             }
 
-            // Crisp bright white horizontal rounded-pill thumb
-            val thumbW = (28f + dragProgress * 4f).dp.toPx()
-            val thumbH = (16f + dragProgress * 2.5f).dp.toPx()
-            val thumbCenterX = activeX.coerceIn(left + thumbW * 0.3f, right - thumbW * 0.3f)
-            drawRoundRect(
-                color = thumbColor,
-                topLeft = Offset(thumbCenterX - thumbW * 0.5f, cy - thumbH * 0.5f),
-                size = Size(thumbW, thumbH),
-                cornerRadius = CornerRadius(thumbH * 0.5f, thumbH * 0.5f)
-            )
+            // Liquid Pill optical lens in Glass mode; clean theme-synced rounded pill in Material mode
+            val thumbW = (if (isLiquidGlass) (34f + dragProgress * 6f) else (28f + dragProgress * 4f)).dp.toPx()
+            val thumbH = (if (isLiquidGlass) (18f + dragProgress * 3.5f) else (16f + dragProgress * 2.5f)).dp.toPx()
+            val thumbCenterX = activeX.coerceIn(left + thumbW * 0.35f, right - thumbW * 0.35f)
+            if (isLiquidGlass) {
+                drawLiquidPillLensThumb(
+                    centerX = thumbCenterX,
+                    centerY = cy,
+                    widthPx = thumbW,
+                    heightPx = thumbH,
+                    accentColor = activeColor,
+                    dragProgress = dragProgress
+                )
+            } else {
+                drawRoundRect(
+                    color = thumbColor,
+                    topLeft = Offset(thumbCenterX - thumbW * 0.5f, cy - thumbH * 0.5f),
+                    size = Size(thumbW, thumbH),
+                    cornerRadius = CornerRadius(thumbH * 0.5f, thumbH * 0.5f)
+                )
+            }
         }
 
         CustomSeekBarStyle.SEGMENTED_TRACK -> {
@@ -212,13 +330,27 @@ fun DrawScope.drawCustomSeekBarTrack(
                 }
             }
 
-            // Sleek vertical rounded-pill thumb indicator in the gap
-            drawRoundRect(
-                color = activeColor,
-                topLeft = Offset(indicatorCenterX - pillW * 0.5f, cy - pillH * 0.5f),
-                size = Size(pillW, pillH),
-                cornerRadius = CornerRadius(pillW * 0.5f, pillW * 0.5f)
-            )
+            // Liquid Pill optical lens indicator in Liquid mode; vertical rounded-pill divider in Material mode
+            if (isLiquidGlass) {
+                val lensW = (32f + dragProgress * 5f).dp.toPx()
+                val lensH = (17f + dragProgress * 3f).dp.toPx()
+                val lensCx = indicatorCenterX.coerceIn(left + lensW * 0.35f, right - lensW * 0.35f)
+                drawLiquidPillLensThumb(
+                    centerX = lensCx,
+                    centerY = cy,
+                    widthPx = lensW,
+                    heightPx = lensH,
+                    accentColor = activeColor,
+                    dragProgress = dragProgress
+                )
+            } else {
+                drawRoundRect(
+                    color = activeColor,
+                    topLeft = Offset(indicatorCenterX - pillW * 0.5f, cy - pillH * 0.5f),
+                    size = Size(pillW, pillH),
+                    cornerRadius = CornerRadius(pillW * 0.5f, pillW * 0.5f)
+                )
+            }
         }
 
         CustomSeekBarStyle.SMOOTH_PROGRESS_TRACK -> {
@@ -261,6 +393,19 @@ fun DrawScope.drawCustomSeekBarTrack(
                     )
                 }
                 drawPath(path = activePath, color = activeColor)
+            }
+            if (isLiquidGlass) {
+                val lensW = (32f + dragProgress * 5f).dp.toPx()
+                val lensH = (17f + dragProgress * 3f).dp.toPx()
+                val lensCx = activeX.coerceIn(left + lensW * 0.35f, right - lensW * 0.35f)
+                drawLiquidPillLensThumb(
+                    centerX = lensCx,
+                    centerY = cy,
+                    widthPx = lensW,
+                    heightPx = lensH,
+                    accentColor = activeColor,
+                    dragProgress = dragProgress
+                )
             }
         }
 
@@ -317,15 +462,29 @@ fun DrawScope.drawCustomSeekBarTrack(
                 )
             }
 
-            // Crisp vertical rounded-pill playhead indicator right at activeX
-            val playheadW = (3.8f + dragProgress * 0.8f).dp.toPx()
-            val playheadH = (16f + dragProgress * 3.5f).dp.toPx()
-            drawRoundRect(
-                color = activeColor,
-                topLeft = Offset(activeX - playheadW * 0.5f, cy - playheadH * 0.5f),
-                size = Size(playheadW, playheadH),
-                cornerRadius = CornerRadius(playheadW * 0.5f, playheadW * 0.5f)
-            )
+            // Liquid Pill optical lens in Liquid mode; vertical rounded-pill playhead in Material mode
+            if (isLiquidGlass) {
+                val lensW = (32f + dragProgress * 5f).dp.toPx()
+                val lensH = (17f + dragProgress * 3f).dp.toPx()
+                val lensCx = activeX.coerceIn(left + lensW * 0.35f, right - lensW * 0.35f)
+                drawLiquidPillLensThumb(
+                    centerX = lensCx,
+                    centerY = cy,
+                    widthPx = lensW,
+                    heightPx = lensH,
+                    accentColor = activeColor,
+                    dragProgress = dragProgress
+                )
+            } else {
+                val playheadW = (3.8f + dragProgress * 0.8f).dp.toPx()
+                val playheadH = (16f + dragProgress * 3.5f).dp.toPx()
+                drawRoundRect(
+                    color = activeColor,
+                    topLeft = Offset(activeX - playheadW * 0.5f, cy - playheadH * 0.5f),
+                    size = Size(playheadW, playheadH),
+                    cornerRadius = CornerRadius(playheadW * 0.5f, playheadW * 0.5f)
+                )
+            }
         }
     }
 }
@@ -338,10 +497,11 @@ fun VishCustomSeekBarPreviewTrack(
     style: CustomSeekBarStyle,
     fraction: Float = 0.58f,
     bufferedFraction: Float = 0.80f,
-    activeColor: Color = VishSeekBarPreviewPalette.ActiveLavender,
-    bufferedColor: Color = VishSeekBarPreviewPalette.BufferedMuted,
-    inactiveColor: Color = VishSeekBarPreviewPalette.InactiveTrack,
+    activeColor: Color = MaterialTheme.colorScheme.primary,
+    bufferedColor: Color = activeColor.copy(alpha = 0.45f),
+    inactiveColor: Color = Color.White.copy(alpha = 0.22f),
     thumbColor: Color = VishSeekBarPreviewPalette.RoundedThumbWhite,
+    isLiquidGlass: Boolean = LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS,
     height: Dp = 28.dp,
     modifier: Modifier = Modifier
 ) {
@@ -361,7 +521,8 @@ fun VishCustomSeekBarPreviewTrack(
             thumbColor = thumbColor,
             wavePhase = 0f,
             dragProgress = 0f,
-            horizontalPaddingPx = 8.dp.toPx()
+            horizontalPaddingPx = 8.dp.toPx(),
+            isLiquidGlass = isLiquidGlass
         )
     }
 }
@@ -369,7 +530,8 @@ fun VishCustomSeekBarPreviewTrack(
 /**
  * Full interactive custom seekbar supporting all 4 [CustomSeekBarStyle] designs with
  * instant tap-to-seek, continuous horizontal dragging, buffered progress display,
- * safe cancellation, and accessibility progress semantics.
+ * safe cancellation, dynamic theme synchronization, Liquid Pill optical lens indicator
+ * in Liquid Glass mode, and accessibility progress semantics.
  */
 @Composable
 fun VishCustomSeekBar(
@@ -386,6 +548,7 @@ fun VishCustomSeekBar(
     bufferedColor: Color = activeColor.copy(alpha = 0.42f),
     inactiveColor: Color = activeColor.copy(alpha = 0.22f),
     thumbColor: Color = Color.White,
+    isLiquidGlass: Boolean = LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS,
     onValueChangeStarted: (() -> Unit)? = null,
     onValueChangeFinished: (() -> Unit)? = null,
     onValueChangeCancelled: (() -> Unit)? = null,
@@ -543,7 +706,7 @@ fun VishCustomSeekBar(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp)
+                .height(30.dp)
         ) {
             drawCustomSeekBarTrack(
                 style = style,
@@ -555,7 +718,8 @@ fun VishCustomSeekBar(
                 thumbColor = if (enabled) thumbColor else thumbColor.copy(alpha = 0.55f),
                 wavePhase = wavePhase,
                 dragProgress = dragProgress,
-                horizontalPaddingPx = 10.dp.toPx()
+                horizontalPaddingPx = 10.dp.toPx(),
+                isLiquidGlass = isLiquidGlass
             )
         }
     }

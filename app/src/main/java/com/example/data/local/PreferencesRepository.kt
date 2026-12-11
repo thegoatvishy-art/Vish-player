@@ -89,6 +89,8 @@ data class PlayerPreferences(
     val dynamicColor: Boolean = false,
     val reducedMotion: Boolean = false,
     val accentPreset: AccentPalettePreset = AccentPalettePreset.VIOLET_PULSE,
+    val customAccentColorHex: Long = DEFAULT_CUSTOM_ACCENT_COLOR_HEX,
+    val accentColorIntensity: Float = DEFAULT_ACCENT_COLOR_INTENSITY,
     val dynamicArtworkBackground: Boolean = true,
     val musicArtworkAnimation: Boolean = true,
     val defaultOrientationMode: ScreenOrientationMode = ScreenOrientationMode.AUTO,
@@ -167,6 +169,10 @@ data class PlayerPreferences(
         const val MIN_SETTINGS_CARD_COLOR_INTENSITY = 0.0f
         const val MAX_SETTINGS_CARD_COLOR_INTENSITY = 1.0f
         const val DEFAULT_SETTINGS_CARD_COLOR_INTENSITY = 0.45f
+        const val DEFAULT_CUSTOM_ACCENT_COLOR_HEX = 0xFF64E8DEL
+        const val MIN_ACCENT_COLOR_INTENSITY = 0.25f
+        const val MAX_ACCENT_COLOR_INTENSITY = 1.0f
+        const val DEFAULT_ACCENT_COLOR_INTENSITY = 0.78f
         const val MIN_OVERALL_CORNER_RADIUS_DP = 8
         const val MAX_OVERALL_CORNER_RADIUS_DP = 36
         const val DEFAULT_OVERALL_CORNER_RADIUS_DP = 24
@@ -244,6 +250,8 @@ class PreferencesRepository(context: Context) {
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
         val ACCENT_PRESET = stringPreferencesKey("accent_preset")
+        val CUSTOM_ACCENT_COLOR_HEX = longPreferencesKey("custom_accent_color_hex")
+        val ACCENT_COLOR_INTENSITY = floatPreferencesKey("accent_color_intensity")
         val DYNAMIC_ARTWORK_BG = booleanPreferencesKey("dynamic_artwork_bg")
         val MUSIC_ARTWORK_ANIM = booleanPreferencesKey("music_artwork_anim")
 
@@ -546,6 +554,9 @@ class PreferencesRepository(context: Context) {
             accentPreset = prefs[Keys.ACCENT_PRESET]?.let { n ->
                 AccentPalettePreset.entries.find { it.name == n }
             } ?: fallbackAccentPreset,
+            customAccentColorHex = (prefs[Keys.CUSTOM_ACCENT_COLOR_HEX] ?: PlayerPreferences.DEFAULT_CUSTOM_ACCENT_COLOR_HEX) or 0xFF000000L,
+            accentColorIntensity = (prefs[Keys.ACCENT_COLOR_INTENSITY] ?: PlayerPreferences.DEFAULT_ACCENT_COLOR_INTENSITY)
+                .coerceIn(PlayerPreferences.MIN_ACCENT_COLOR_INTENSITY, PlayerPreferences.MAX_ACCENT_COLOR_INTENSITY),
             dynamicArtworkBackground = prefs[Keys.DYNAMIC_ARTWORK_BG] ?: true,
             musicArtworkAnimation = prefs[Keys.MUSIC_ARTWORK_ANIM] ?: true,
             defaultOrientationMode = prefs[Keys.DEFAULT_ORIENTATION]?.let { n ->
@@ -894,6 +905,24 @@ class PreferencesRepository(context: Context) {
 
     suspend fun setAccentPreset(preset: AccentPalettePreset) {
         context.vishDataStore.edit { it[Keys.ACCENT_PRESET] = preset.name }
+    }
+
+    suspend fun setCustomAccentColorHex(colorHex: Long) {
+        val opaqueHex = colorHex or 0xFF000000L
+        context.vishDataStore.edit {
+            it[Keys.CUSTOM_ACCENT_COLOR_HEX] = opaqueHex
+            it[Keys.ACCENT_PRESET] = AccentPalettePreset.CUSTOM.name
+            it[Keys.DYNAMIC_COLOR] = false
+        }
+    }
+
+    suspend fun setAccentColorIntensity(intensity: Float) {
+        context.vishDataStore.edit {
+            it[Keys.ACCENT_COLOR_INTENSITY] = intensity.coerceIn(
+                PlayerPreferences.MIN_ACCENT_COLOR_INTENSITY,
+                PlayerPreferences.MAX_ACCENT_COLOR_INTENSITY
+            )
+        }
     }
 
     suspend fun setDynamicArtworkBackground(enabled: Boolean) {
@@ -1805,6 +1834,11 @@ class PreferencesRepository(context: Context) {
             prefs[Keys.DYNAMIC_COLOR] = snapshot.dynamicColor
             prefs[Keys.REDUCED_MOTION] = snapshot.reducedMotion
             prefs[Keys.ACCENT_PRESET] = snapshot.accentPreset.name
+            prefs[Keys.CUSTOM_ACCENT_COLOR_HEX] = snapshot.customAccentColorHex or 0xFF000000L
+            prefs[Keys.ACCENT_COLOR_INTENSITY] = snapshot.accentColorIntensity.coerceIn(
+                PlayerPreferences.MIN_ACCENT_COLOR_INTENSITY,
+                PlayerPreferences.MAX_ACCENT_COLOR_INTENSITY
+            )
             prefs[Keys.DYNAMIC_ARTWORK_BG] = snapshot.dynamicArtworkBackground
             prefs[Keys.MUSIC_ARTWORK_ANIM] = snapshot.musicArtworkAnimation
             prefs[Keys.DEFAULT_ORIENTATION] = snapshot.defaultOrientationMode.name
