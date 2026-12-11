@@ -129,6 +129,11 @@ data class SettingsBackupData(
     val playerControlButtonsSerialized: String = "",
     val playerShortcuts: List<String> = PlayerShortcutDefaults.DEFAULT_ORDER.map { it.name },
     val videoTopRightControls: List<String> = VideoTopRightControlId.DefaultOrder.map { it.name },
+    val videoTopLeftControlScale: Float = PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE,
+    val videoTopRightControlScale: Float = PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE,
+    val videoBottomControlScale: Float = PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE,
+    val videoVolumeBoostPercent: Int = PlayerPreferences.DEFAULT_VIDEO_VOLUME_BOOST_PERCENT,
+    val videoVolumeBoostWarningAcknowledged: Boolean = false,
     val videoSeekBarStyle: String = VideoSeekBarStyle.WAVY.name,
     val preferredAudioLanguage: String = "hi",
     val longPressSpeed: Float = 2.0f,
@@ -422,6 +427,11 @@ object SettingsBackupManager {
         playerControlButtonsSerialized = playerControlButtonsConfig.serialize(),
         playerShortcuts = playerShortcuts.map { it.name },
         videoTopRightControls = videoTopRightControls.map { it.name },
+        videoTopLeftControlScale = videoTopLeftControlScale,
+        videoTopRightControlScale = videoTopRightControlScale,
+        videoBottomControlScale = videoBottomControlScale,
+        videoVolumeBoostPercent = videoVolumeBoostPercent,
+        videoVolumeBoostWarningAcknowledged = videoVolumeBoostWarningAcknowledged,
         videoSeekBarStyle = videoSeekBarStyle.name,
         preferredAudioLanguage = preferredAudioLanguage,
         longPressSpeed = longPressSpeed,
@@ -590,6 +600,23 @@ object SettingsBackupManager {
         videoTopRightControls = videoTopRightControls
             .mapNotNull { t -> VideoTopRightControlId.entries.find { it.name == t } }
             .distinct(),
+        videoTopLeftControlScale = videoTopLeftControlScale.coerceIn(
+            PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+            PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+        ),
+        videoTopRightControlScale = videoTopRightControlScale.coerceIn(
+            PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+            PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+        ),
+        videoBottomControlScale = videoBottomControlScale.coerceIn(
+            PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+            PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+        ),
+        videoVolumeBoostPercent = videoVolumeBoostPercent.coerceIn(
+            PlayerPreferences.MIN_VIDEO_VOLUME_BOOST_PERCENT,
+            PlayerPreferences.MAX_VIDEO_VOLUME_BOOST_PERCENT
+        ),
+        videoVolumeBoostWarningAcknowledged = videoVolumeBoostWarningAcknowledged,
         videoSeekBarStyle = VideoSeekBarStyle.entries.find { it.name == videoSeekBarStyle } ?: VideoSeekBarStyle.WAVY,
         preferredAudioLanguage = preferredAudioLanguage.ifBlank { "hi" },
         longPressSpeed = longPressSpeed.coerceIn(1.25f, 4.0f),

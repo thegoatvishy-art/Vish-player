@@ -12,6 +12,7 @@ import android.view.TextureView
 import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
@@ -114,6 +115,8 @@ import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleSource
 import com.example.data.model.VideoAspectRatioMath
 import com.example.data.model.VideoPlayerControlButtonId
+import com.example.data.model.VideoSeekBarStyle
+import com.example.data.model.VideoTopRightControlId
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomState
 import com.example.data.model.toControlButtonId
@@ -232,6 +235,7 @@ fun VideoPlayerScreen(
     var showZoomPanel by remember { mutableStateOf(false) }
     var lockedTapOnLeft by remember { mutableStateOf(true) }
     var activeSheet by remember { mutableStateOf(PlayerSheetType.NONE) }
+    var pendingVolumeBoostWarningTarget by remember { mutableStateOf<Int?>(null) }
     var pendingSubtitleSlot by remember { mutableStateOf(SubtitleSlot.PRIMARY) }
     var interactionNonce by remember { mutableLongStateOf(0L) }
     var pendingScrubMs by remember { mutableStateOf<Long?>(null) }
@@ -240,6 +244,19 @@ fun VideoPlayerScreen(
     var didDragDuringScrub by remember { mutableStateOf(false) }
     var lastAppliedOrientation by remember { mutableStateOf<Int?>(null) }
     var surfaceAttachGeneration by remember { mutableIntStateOf(0) }
+
+    // Back gesture closes any floating editor/dialog before exiting the video player
+    BackHandler(
+        enabled = pendingVolumeBoostWarningTarget != null ||
+            activeSheet != PlayerSheetType.NONE ||
+            showZoomPanel
+    ) {
+        when {
+            pendingVolumeBoostWarningTarget != null -> pendingVolumeBoostWarningTarget = null
+            activeSheet != PlayerSheetType.NONE -> activeSheet = PlayerSheetType.NONE
+            showZoomPanel -> showZoomPanel = false
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -483,6 +500,8 @@ fun VideoPlayerScreen(
             (showControls && (controlsVisuals.isGlass || anyButtonGlassOverride)) ||
                 (controlsVisuals.isGlass && (
                     showZoomPanel ||
+                        activeSheet == PlayerSheetType.MORE ||
+                        pendingVolumeBoostWarningTarget != null ||
                         isGestureHudVisible ||
                         uiState.isLongPressBoostActive ||
                         uiState.statusNotice != null
@@ -632,6 +651,14 @@ fun VideoPlayerScreen(
                     }
                 },
                 onGestureHudVisibilityChanged = { visible -> isGestureHudVisible = visible },
+                volumeBoostPercent = uiState.preferences.videoVolumeBoostPercent,
+                volumeBoostWarningAcknowledged = uiState.preferences.videoVolumeBoostWarningAcknowledged,
+                onVolumeBoostPercentChange = { percent ->
+                    playerViewModel.setVolumeBoostPercent(percent)
+                },
+                onRequestVolumeBoostWarning = { targetPercent ->
+                    pendingVolumeBoostWarningTarget = targetPercent
+                },
                 controlsAppearance = controlsAppearance,
                 reducedMotion = controlsReducedMotion,
                 modifier = Modifier
@@ -752,6 +779,13 @@ fun VideoPlayerScreen(
                 )
 
                 val horizontalSafePadding = if (isLandscapeLayout) 18.dp else 14.dp
+                val topLeftScale = uiState.preferences.videoTopLeftControlScale
+                val topRightScale = uiState.preferences.videoTopRightControlScale
+                val bottomScale = uiState.preferences.videoBottomControlScale
+                val topLeftBtnSize = (40f * topLeftScale).coerceIn(32f, 54f).dp
+                val topLeftIconSize = (20f * topLeftScale).coerceIn(16f, 28f).dp
+                val topRightBtnSize = (40f * topRightScale).coerceIn(32f, 54f).dp
+                val topRightIconSize = (20f * topRightScale).coerceIn(16f, 28f).dp
 
                 // TOP BAR — shares exact horizontal safe-area boundary with bottom controls
                 Row(
@@ -771,8 +805,8 @@ fun VideoPlayerScreen(
                         contentDescription = stringResource(R.string.action_back),
                         tint = Color.White,
                         activeTint = MaterialTheme.colorScheme.primary,
-                        buttonSize = 40.dp,
-                        iconSize = 20.dp,
+                        buttonSize = topLeftBtnSize,
+                        iconSize = topLeftIconSize,
                         m3ContainerColor = m3ControlGrayBg,
                         m3ActiveContainerColor = m3ControlGrayBg,
                         isOnDarkMediaBackdrop = true,
@@ -821,172 +855,183 @@ fun VideoPlayerScreen(
 
                     Spacer(Modifier.width(8.dp))
 
-                    val topRightControls = uiState.preferences.videoTopRightControls
+                    val topRightControls = uiState.preferences.videoTopRightControls.distinct()
                     val buttonConfigs = uiState.preferences.playerControlButtonsConfig
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.testTag("player_top_right_controls_row")
                     ) {
-                        if (isLandscapeLayout && com.example.data.model.VideoTopRightControlId.ORIENTATION_LOCK in topRightControls) {
-                            PlayerCompactIconToggle(
-                                icon = if (uiState.orientationMode == ScreenOrientationMode.LANDSCAPE) {
-                                    VishIcons.ScreenLockLandscape
-                                } else {
-                                    VishIcons.ScreenRotation
-                                },
-                                contentDesc = "Lock landscape orientation",
-                                active = uiState.orientationMode == ScreenOrientationMode.LANDSCAPE,
-                                controlsVisuals = controlsVisuals,
-                                m3NeutralGrayBg = m3ControlGrayBg,
-                                reducedMotion = controlsReducedMotion,
-                                onClick = {
-                                    val nextMode = if (uiState.orientationMode == ScreenOrientationMode.LANDSCAPE) {
-                                        ScreenOrientationMode.AUTO
-                                    } else {
-                                        ScreenOrientationMode.LANDSCAPE
+                        topRightControls.forEach { controlId ->
+                            when (controlId) {
+                                VideoTopRightControlId.ORIENTATION_LOCK -> {
+                                    if (isLandscapeLayout) {
+                                        PlayerCompactIconToggle(
+                                            icon = if (uiState.orientationMode == ScreenOrientationMode.LANDSCAPE) {
+                                                VishIcons.ScreenLockLandscape
+                                            } else {
+                                                VishIcons.ScreenRotation
+                                            },
+                                            contentDesc = "Lock landscape orientation",
+                                            active = uiState.orientationMode == ScreenOrientationMode.LANDSCAPE,
+                                            controlsVisuals = controlsVisuals,
+                                            m3NeutralGrayBg = m3ControlGrayBg,
+                                            buttonSize = topRightBtnSize,
+                                            iconSize = topRightIconSize,
+                                            reducedMotion = controlsReducedMotion,
+                                            onClick = {
+                                                val nextMode = if (uiState.orientationMode == ScreenOrientationMode.LANDSCAPE) {
+                                                    ScreenOrientationMode.AUTO
+                                                } else {
+                                                    ScreenOrientationMode.LANDSCAPE
+                                                }
+                                                playerViewModel.setOrientationMode(nextMode)
+                                                bumpInteraction()
+                                            },
+                                            testTag = "player_landscape_orientation_lock"
+                                        )
                                     }
-                                    playerViewModel.setOrientationMode(nextMode)
-                                    bumpInteraction()
-                                },
-                                testTag = "player_landscape_orientation_lock"
-                            )
-                        }
-
-                        if (com.example.data.model.VideoTopRightControlId.DECODER in topRightControls &&
-                            buttonConfigs.isVisible(VideoPlayerControlButtonId.DECODER_HW)
-                        ) {
-                            VideoPlayerDecoderCircleButton(
-                                decoderMode = uiState.videoDecoderMode,
-                                barEffectiveAppearance = controlsAppearance,
-                                buttonConfig = buttonConfigs.configFor(VideoPlayerControlButtonId.DECODER_HW),
-                                onClick = {
-                                    activeSheet = PlayerSheetType.DECODER
-                                    bumpInteraction()
-                                },
-                                buttonSize = 40.dp,
-                                reducedMotion = controlsReducedMotion,
-                                insideGlassBar = false,
-                                testTag = "player_decoder_button"
-                            )
-                        }
-
-                        if (com.example.data.model.VideoTopRightControlId.SPEED in topRightControls) {
-                            com.example.ui.components.VishGlassIconButton(
-                                icon = VishIcons.Speed,
-                                contentDescription = "Playback speed",
-                                isActive = kotlin.math.abs(uiState.playbackSpeed - 1.0f) >= 0.02f,
-                                tint = Color.White,
-                                activeTint = MaterialTheme.colorScheme.primary,
-                                buttonSize = 40.dp,
-                                iconSize = 20.dp,
-                                m3ContainerColor = m3ControlGrayBg,
-                                m3ActiveContainerColor = m3ControlGrayBg,
-                                isOnDarkMediaBackdrop = true,
-                                reducedMotion = controlsReducedMotion,
-                                forceGlass = controlsVisuals.isGlass,
-                                glassOpacity = controlsAppearance.opacity,
-                                glassBlurDp = controlsAppearance.glassBlurDp,
-                                onClick = {
-                                    activeSheet = PlayerSheetType.SPEED
-                                    bumpInteraction()
-                                },
-                                modifier = Modifier.testTag("player_top_speed_button")
-                            )
-                        }
-
-                        if (com.example.data.model.VideoTopRightControlId.PIP in topRightControls && uiState.preferences.pipEnabled) {
-                            com.example.ui.components.VishGlassIconButton(
-                                icon = VishIcons.PictureInPictureAlt,
-                                contentDescription = "Picture-in-Picture",
-                                tint = Color.White,
-                                activeTint = MaterialTheme.colorScheme.primary,
-                                buttonSize = 40.dp,
-                                iconSize = 20.dp,
-                                m3ContainerColor = m3ControlGrayBg,
-                                m3ActiveContainerColor = m3ControlGrayBg,
-                                isOnDarkMediaBackdrop = true,
-                                reducedMotion = controlsReducedMotion,
-                                forceGlass = controlsVisuals.isGlass,
-                                glassOpacity = controlsAppearance.opacity,
-                                glassBlurDp = controlsAppearance.glassBlurDp,
-                                onClick = {
-                                    onEnterPip(uiState.videoWidth, uiState.videoHeight, uiState.isPlaying)
-                                    bumpInteraction()
-                                },
-                                modifier = Modifier.testTag("player_top_pip_button")
-                            )
-                        }
-
-                        if (com.example.data.model.VideoTopRightControlId.AUDIO_TRACK in topRightControls) {
-                            com.example.ui.components.VishGlassIconButton(
-                                icon = VishIcons.Audiotrack,
-                                contentDescription = stringResource(R.string.player_audio),
-                                isActive = uiState.externalAudioUri != null,
-                                tint = Color.White,
-                                activeTint = MaterialTheme.colorScheme.primary,
-                                buttonSize = 40.dp,
-                                iconSize = 20.dp,
-                                m3ContainerColor = m3ControlGrayBg,
-                                m3ActiveContainerColor = m3ControlGrayBg,
-                                isOnDarkMediaBackdrop = true,
-                                reducedMotion = controlsReducedMotion,
-                                forceGlass = controlsVisuals.isGlass,
-                                glassOpacity = controlsAppearance.opacity,
-                                glassBlurDp = controlsAppearance.glassBlurDp,
-                                onClick = {
-                                    activeSheet = PlayerSheetType.AUDIO
-                                    bumpInteraction()
-                                },
-                                modifier = Modifier.testTag("player_audio_button")
-                            )
-                        }
-
-                        if (com.example.data.model.VideoTopRightControlId.SUBTITLES in topRightControls) {
-                            com.example.ui.components.VishGlassIconButton(
-                                icon = VishIcons.Subtitles,
-                                contentDescription = stringResource(R.string.player_subtitles),
-                                isActive = uiState.hasAnyActiveSubtitle,
-                                tint = Color.White,
-                                activeTint = MaterialTheme.colorScheme.primary,
-                                buttonSize = 40.dp,
-                                iconSize = 20.dp,
-                                m3ContainerColor = m3ControlGrayBg,
-                                m3ActiveContainerColor = m3ControlGrayBg,
-                                isOnDarkMediaBackdrop = true,
-                                reducedMotion = controlsReducedMotion,
-                                forceGlass = controlsVisuals.isGlass,
-                                glassOpacity = controlsAppearance.opacity,
-                                glassBlurDp = controlsAppearance.glassBlurDp,
-                                onClick = {
-                                    activeSheet = PlayerSheetType.SUBTITLES
-                                    bumpInteraction()
-                                },
-                                modifier = Modifier.testTag("player_subtitles_button")
-                            )
-                        }
-
-                        if (com.example.data.model.VideoTopRightControlId.MORE in topRightControls) {
-                            com.example.ui.components.VishGlassIconButton(
-                                icon = Icons.Rounded.MoreVert,
-                                contentDescription = stringResource(R.string.player_more),
-                                tint = Color.White,
-                                activeTint = MaterialTheme.colorScheme.primary,
-                                buttonSize = 40.dp,
-                                iconSize = 20.dp,
-                                m3ContainerColor = m3ControlGrayBg,
-                                m3ActiveContainerColor = m3ControlGrayBg,
-                                isOnDarkMediaBackdrop = true,
-                                reducedMotion = controlsReducedMotion,
-                                forceGlass = controlsVisuals.isGlass,
-                                glassOpacity = controlsAppearance.opacity,
-                                glassBlurDp = controlsAppearance.glassBlurDp,
-                                onClick = {
-                                    activeSheet = PlayerSheetType.MORE
-                                    bumpInteraction()
-                                },
-                                modifier = Modifier.testTag("player_more_button")
-                            )
+                                }
+                                VideoTopRightControlId.DECODER -> {
+                                    if (buttonConfigs.isVisible(VideoPlayerControlButtonId.DECODER_HW)) {
+                                        VideoPlayerDecoderCircleButton(
+                                            decoderMode = uiState.videoDecoderMode,
+                                            barEffectiveAppearance = controlsAppearance,
+                                            buttonConfig = buttonConfigs.configFor(VideoPlayerControlButtonId.DECODER_HW),
+                                            onClick = {
+                                                activeSheet = PlayerSheetType.DECODER
+                                                bumpInteraction()
+                                            },
+                                            buttonSize = topRightBtnSize,
+                                            reducedMotion = controlsReducedMotion,
+                                            insideGlassBar = false,
+                                            testTag = "player_decoder_button"
+                                        )
+                                    }
+                                }
+                                VideoTopRightControlId.SPEED -> {
+                                    com.example.ui.components.VishGlassIconButton(
+                                        icon = VishIcons.Speed,
+                                        contentDescription = "Playback speed",
+                                        isActive = kotlin.math.abs(uiState.playbackSpeed - 1.0f) >= 0.02f,
+                                        tint = Color.White,
+                                        activeTint = MaterialTheme.colorScheme.primary,
+                                        buttonSize = topRightBtnSize,
+                                        iconSize = topRightIconSize,
+                                        m3ContainerColor = m3ControlGrayBg,
+                                        m3ActiveContainerColor = m3ControlGrayBg,
+                                        isOnDarkMediaBackdrop = true,
+                                        reducedMotion = controlsReducedMotion,
+                                        forceGlass = controlsVisuals.isGlass,
+                                        glassOpacity = controlsAppearance.opacity,
+                                        glassBlurDp = controlsAppearance.glassBlurDp,
+                                        onClick = {
+                                            activeSheet = PlayerSheetType.SPEED
+                                            bumpInteraction()
+                                        },
+                                        modifier = Modifier.testTag("player_top_speed_button")
+                                    )
+                                }
+                                VideoTopRightControlId.PIP -> {
+                                    if (uiState.preferences.pipEnabled) {
+                                        com.example.ui.components.VishGlassIconButton(
+                                            icon = VishIcons.PictureInPictureAlt,
+                                            contentDescription = "Picture-in-Picture",
+                                            tint = Color.White,
+                                            activeTint = MaterialTheme.colorScheme.primary,
+                                            buttonSize = topRightBtnSize,
+                                            iconSize = topRightIconSize,
+                                            m3ContainerColor = m3ControlGrayBg,
+                                            m3ActiveContainerColor = m3ControlGrayBg,
+                                            isOnDarkMediaBackdrop = true,
+                                            reducedMotion = controlsReducedMotion,
+                                            forceGlass = controlsVisuals.isGlass,
+                                            glassOpacity = controlsAppearance.opacity,
+                                            glassBlurDp = controlsAppearance.glassBlurDp,
+                                            onClick = {
+                                                onEnterPip(uiState.videoWidth, uiState.videoHeight, uiState.isPlaying)
+                                                bumpInteraction()
+                                            },
+                                            modifier = Modifier.testTag("player_top_pip_button")
+                                        )
+                                    }
+                                }
+                                VideoTopRightControlId.AUDIO_TRACK -> {
+                                    com.example.ui.components.VishGlassIconButton(
+                                        icon = VishIcons.Audiotrack,
+                                        contentDescription = stringResource(R.string.player_audio),
+                                        isActive = uiState.externalAudioUri != null,
+                                        tint = Color.White,
+                                        activeTint = MaterialTheme.colorScheme.primary,
+                                        buttonSize = topRightBtnSize,
+                                        iconSize = topRightIconSize,
+                                        m3ContainerColor = m3ControlGrayBg,
+                                        m3ActiveContainerColor = m3ControlGrayBg,
+                                        isOnDarkMediaBackdrop = true,
+                                        reducedMotion = controlsReducedMotion,
+                                        forceGlass = controlsVisuals.isGlass,
+                                        glassOpacity = controlsAppearance.opacity,
+                                        glassBlurDp = controlsAppearance.glassBlurDp,
+                                        onClick = {
+                                            activeSheet = PlayerSheetType.AUDIO
+                                            bumpInteraction()
+                                        },
+                                        modifier = Modifier.testTag("player_audio_button")
+                                    )
+                                }
+                                VideoTopRightControlId.SUBTITLES -> {
+                                    com.example.ui.components.VishGlassIconButton(
+                                        icon = VishIcons.Subtitles,
+                                        contentDescription = stringResource(R.string.player_subtitles),
+                                        isActive = uiState.hasAnyActiveSubtitle,
+                                        tint = Color.White,
+                                        activeTint = MaterialTheme.colorScheme.primary,
+                                        buttonSize = topRightBtnSize,
+                                        iconSize = topRightIconSize,
+                                        m3ContainerColor = m3ControlGrayBg,
+                                        m3ActiveContainerColor = m3ControlGrayBg,
+                                        isOnDarkMediaBackdrop = true,
+                                        reducedMotion = controlsReducedMotion,
+                                        forceGlass = controlsVisuals.isGlass,
+                                        glassOpacity = controlsAppearance.opacity,
+                                        glassBlurDp = controlsAppearance.glassBlurDp,
+                                        onClick = {
+                                            activeSheet = PlayerSheetType.SUBTITLES
+                                            bumpInteraction()
+                                        },
+                                        modifier = Modifier.testTag("player_subtitles_button")
+                                    )
+                                }
+                                VideoTopRightControlId.MORE -> {
+                                    com.example.ui.components.VishGlassIconButton(
+                                        icon = Icons.Rounded.MoreVert,
+                                        contentDescription = stringResource(R.string.player_more),
+                                        isActive = activeSheet == PlayerSheetType.MORE,
+                                        tint = Color.White,
+                                        activeTint = MaterialTheme.colorScheme.primary,
+                                        buttonSize = topRightBtnSize,
+                                        iconSize = topRightIconSize,
+                                        m3ContainerColor = m3ControlGrayBg,
+                                        m3ActiveContainerColor = m3ControlGrayBg,
+                                        isOnDarkMediaBackdrop = true,
+                                        reducedMotion = controlsReducedMotion,
+                                        forceGlass = controlsVisuals.isGlass,
+                                        glassOpacity = controlsAppearance.opacity,
+                                        glassBlurDp = controlsAppearance.glassBlurDp,
+                                        onClick = {
+                                            activeSheet = if (activeSheet == PlayerSheetType.MORE) {
+                                                PlayerSheetType.NONE
+                                            } else {
+                                                PlayerSheetType.MORE
+                                            }
+                                            showControls = true
+                                            bumpInteraction()
+                                        },
+                                        modifier = Modifier.testTag("player_more_button")
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1225,6 +1270,7 @@ fun VideoPlayerScreen(
                                                         buttonConfig = btnCfg,
                                                         reducedMotion = controlsReducedMotion,
                                                         insideGlassBar = insideGlassBar,
+                                                        scaleFactor = bottomScale,
                                                         onClick = {
                                                             playerViewModel.toggleControlsLock()
                                                             showControls = true
@@ -1249,6 +1295,7 @@ fun VideoPlayerScreen(
                                                         buttonConfig = btnCfg,
                                                         reducedMotion = controlsReducedMotion,
                                                         insideGlassBar = insideGlassBar,
+                                                        scaleFactor = bottomScale,
                                                         onClick = {
                                                             playerViewModel.cycleOrientationMode()
                                                             bumpInteraction()
@@ -1267,6 +1314,7 @@ fun VideoPlayerScreen(
                                                         buttonConfig = btnCfg,
                                                         reducedMotion = controlsReducedMotion,
                                                         insideGlassBar = insideGlassBar,
+                                                        scaleFactor = bottomScale,
                                                         onClick = {
                                                             activeSheet = PlayerSheetType.SPEED
                                                             bumpInteraction()
@@ -1295,6 +1343,7 @@ fun VideoPlayerScreen(
                                                         buttonConfig = btnCfg,
                                                         reducedMotion = controlsReducedMotion,
                                                         insideGlassBar = insideGlassBar,
+                                                        scaleFactor = bottomScale,
                                                         onClick = {
                                                             showZoomPanel = true
                                                             bumpInteraction()
@@ -1312,6 +1361,7 @@ fun VideoPlayerScreen(
                                                         buttonConfig = btnCfg,
                                                         reducedMotion = controlsReducedMotion,
                                                         insideGlassBar = insideGlassBar,
+                                                        scaleFactor = bottomScale,
                                                         onClick = { handleBackgroundPlayToggle() },
                                                         testTag = "player_background_play_button"
                                                     )
@@ -1326,6 +1376,7 @@ fun VideoPlayerScreen(
                                                         buttonConfig = btnCfg,
                                                         reducedMotion = controlsReducedMotion,
                                                         insideGlassBar = insideGlassBar,
+                                                        scaleFactor = bottomScale,
                                                         onClick = {
                                                             showControls = false
                                                             showZoomPanel = false
@@ -1346,6 +1397,7 @@ fun VideoPlayerScreen(
                                                         buttonConfig = btnCfg,
                                                         reducedMotion = controlsReducedMotion,
                                                         insideGlassBar = insideGlassBar,
+                                                        scaleFactor = bottomScale,
                                                         onClick = {
                                                             playerViewModel.toggleLongPressSpeedEnabled()
                                                             bumpInteraction()
@@ -1364,6 +1416,7 @@ fun VideoPlayerScreen(
                                                         buttonConfig = btnCfg,
                                                         reducedMotion = controlsReducedMotion,
                                                         insideGlassBar = insideGlassBar,
+                                                        scaleFactor = bottomScale,
                                                         onClick = {
                                                             playerViewModel.cycleAspectRatioMode()
                                                             bumpInteraction()
@@ -1381,6 +1434,7 @@ fun VideoPlayerScreen(
                                                         buttonConfig = btnCfg,
                                                         reducedMotion = controlsReducedMotion,
                                                         insideGlassBar = insideGlassBar,
+                                                        scaleFactor = bottomScale,
                                                         onClick = {
                                                             activeSheet = PlayerSheetType.AUDIO
                                                             bumpInteraction()
@@ -1398,6 +1452,7 @@ fun VideoPlayerScreen(
                                                         buttonConfig = btnCfg,
                                                         reducedMotion = controlsReducedMotion,
                                                         insideGlassBar = insideGlassBar,
+                                                        scaleFactor = bottomScale,
                                                         onClick = {
                                                             activeSheet = PlayerSheetType.SUBTITLES
                                                             bumpInteraction()
@@ -1412,9 +1467,14 @@ fun VideoPlayerScreen(
                                     Spacer(Modifier.width(8.dp))
 
                                     // BOTTOM-RIGHT: [ Previous Video ]  [ Play / Pause ]  [ Next Video ]
+                                    // ~30% larger default size than secondary bottom controls for instant visual hierarchy
+                                    val transportSideBtnSize = (52f * bottomScale).coerceIn(42f, 68f).dp
+                                    val transportSideIconSize = (28f * bottomScale).coerceIn(22f, 36f).dp
+                                    val playPauseBtnSize = (56f * bottomScale).coerceIn(46f, 74f).dp
+                                    val playPauseIconSize = (30f * bottomScale).coerceIn(24f, 40f).dp
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         if (bottomButtonConfigs.isVisible(VideoPlayerControlButtonId.PREVIOUS)) {
                                             VideoPlayerTransportCircleButton(
@@ -1424,8 +1484,8 @@ fun VideoPlayerScreen(
                                                 enabled = uiState.hasPreviousVideo,
                                                 barEffectiveAppearance = controlsAppearance,
                                                 buttonConfig = bottomButtonConfigs.configFor(VideoPlayerControlButtonId.PREVIOUS),
-                                                buttonSize = 42.dp,
-                                                iconSize = 24.dp,
+                                                buttonSize = transportSideBtnSize,
+                                                iconSize = transportSideIconSize,
                                                 reducedMotion = controlsReducedMotion,
                                                 insideGlassBar = insideGlassBar,
                                                 onClick = {
@@ -1443,8 +1503,8 @@ fun VideoPlayerScreen(
                                                 buttonConfig = bottomButtonConfigs.configFor(VideoPlayerControlButtonId.PLAY_PAUSE),
                                                 playContentDescription = stringResource(R.string.player_play),
                                                 pauseContentDescription = stringResource(R.string.player_pause),
-                                                buttonSize = 46.dp,
-                                                iconSize = 26.dp,
+                                                buttonSize = playPauseBtnSize,
+                                                iconSize = playPauseIconSize,
                                                 reducedMotion = controlsReducedMotion,
                                                 insideGlassBar = insideGlassBar,
                                                 onClick = {
@@ -1463,8 +1523,8 @@ fun VideoPlayerScreen(
                                                 enabled = uiState.hasNextVideo,
                                                 barEffectiveAppearance = controlsAppearance,
                                                 buttonConfig = bottomButtonConfigs.configFor(VideoPlayerControlButtonId.NEXT),
-                                                buttonSize = 42.dp,
-                                                iconSize = 24.dp,
+                                                buttonSize = transportSideBtnSize,
+                                                iconSize = transportSideIconSize,
                                                 reducedMotion = controlsReducedMotion,
                                                 insideGlassBar = insideGlassBar,
                                                 onClick = {
@@ -1516,6 +1576,92 @@ fun VideoPlayerScreen(
                 controlsAppearance = controlsAppearance,
                 reducedMotion = controlsReducedMotion
             )
+        }
+
+        // 8.5. Live Right-Side Video Player Controls Editor (opened by Three-Dot Menu)
+        VideoPlayerControlsEditorPanel(
+            visible = !isInPipMode && activeSheet == PlayerSheetType.MORE,
+            preferences = uiState.preferences,
+            controlsAppearance = controlsAppearance,
+            controlsVisuals = controlsVisuals,
+            reducedMotion = controlsReducedMotion,
+            onToggleVideoGlassUi = { enabled ->
+                playerViewModel.setVideoControlsGlassEnabled(enabled)
+                bumpInteraction()
+            },
+            onSelectCustomSeekBarStyle = { style ->
+                playerViewModel.setCustomSeekBarStyle(style)
+                bumpInteraction()
+            },
+            onSelectLiquidIosSeekBar = {
+                playerViewModel.setVideoSeekBarStyle(VideoSeekBarStyle.LIQUID_IOS)
+                bumpInteraction()
+            },
+            onUpdateTopRightControls = { controls ->
+                playerViewModel.setVideoTopRightControls(controls)
+                bumpInteraction()
+            },
+            onResetTopRightControls = {
+                playerViewModel.resetVideoTopRightControls()
+                bumpInteraction()
+            },
+            onUpdateBottomShortcuts = { shortcuts ->
+                playerViewModel.setPlayerShortcuts(shortcuts)
+                bumpInteraction()
+            },
+            onResetBottomShortcuts = {
+                playerViewModel.resetPlayerShortcuts()
+                bumpInteraction()
+            },
+            onTopLeftScaleChange = { scale ->
+                playerViewModel.setVideoTopLeftControlScale(scale)
+                bumpInteraction()
+            },
+            onTopRightScaleChange = { scale ->
+                playerViewModel.setVideoTopRightControlScale(scale)
+                bumpInteraction()
+            },
+            onBottomScaleChange = { scale ->
+                playerViewModel.setVideoBottomControlScale(scale)
+                bumpInteraction()
+            },
+            onResetControlSizes = {
+                playerViewModel.resetVideoControlSizes()
+                bumpInteraction()
+            },
+            onVolumeBoostPercentChange = { percent ->
+                playerViewModel.setVolumeBoostPercent(percent)
+                bumpInteraction()
+            },
+            onRequestVolumeBoostWarning = { targetPercent ->
+                pendingVolumeBoostWarningTarget = targetPercent
+                bumpInteraction()
+            },
+            onDismiss = {
+                activeSheet = PlayerSheetType.NONE
+                bumpInteraction()
+            }
+        )
+
+        // 8.6. Hearing Safety Confirmation Overlay for Extended Volume Boost (>100%)
+        pendingVolumeBoostWarningTarget?.let { targetPercent ->
+            if (!isInPipMode) {
+                VolumeBoostSafetyDialog(
+                    targetPercent = targetPercent,
+                    controlsAppearance = controlsAppearance,
+                    controlsVisuals = controlsVisuals,
+                    reducedMotion = controlsReducedMotion,
+                    onConfirm = {
+                        playerViewModel.acknowledgeVolumeBoostWarningAndApply(targetPercent)
+                        pendingVolumeBoostWarningTarget = null
+                        bumpInteraction()
+                    },
+                    onDismiss = {
+                        pendingVolumeBoostWarningTarget = null
+                        bumpInteraction()
+                    }
+                )
+            }
         }
 
         // 9. Graceful Playback Error Overlay
@@ -1640,13 +1786,7 @@ fun VideoPlayerScreen(
                 )
             }
             PlayerSheetType.MORE -> {
-                ShortcutCustomizationBottomSheet(
-                    activeShortcuts = uiState.preferences.playerShortcuts,
-                    pipEnabled = uiState.preferences.pipEnabled,
-                    onUpdateShortcuts = { playerViewModel.setPlayerShortcuts(it) },
-                    onResetDefaults = { playerViewModel.resetPlayerShortcuts() },
-                    onDismiss = { activeSheet = PlayerSheetType.NONE }
-                )
+                // Rendered live as floating right-side VideoPlayerControlsEditorPanel over the video
             }
             PlayerSheetType.NONE -> Unit
         }
@@ -1909,6 +2049,8 @@ private fun PlayerCompactIconToggle(
     testTag: String,
     controlsVisuals: DockResolvedVisuals? = null,
     m3NeutralGrayBg: Color = Color(0xFF26282C).copy(alpha = 0.64f),
+    buttonSize: androidx.compose.ui.unit.Dp = 40.dp,
+    iconSize: androidx.compose.ui.unit.Dp = 20.dp,
     reducedMotion: Boolean = false,
     insideGlassBar: Boolean = false
 ) {
@@ -1928,7 +2070,7 @@ private fun PlayerCompactIconToggle(
         border = null,
         shadowElevation = 0.dp,
         modifier = Modifier
-            .size(40.dp)
+            .size(buttonSize)
             .then(
                 if (useStandaloneGlass && controlsVisuals != null) {
                     Modifier.liquidGlassAmbientShadow(visuals = controlsVisuals, shape = shape, strength = 0.75f)
@@ -1961,7 +2103,7 @@ private fun PlayerCompactIconToggle(
                 imageVector = icon,
                 contentDescription = contentDesc,
                 tint = if (active) MaterialTheme.colorScheme.primary else Color.White,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(iconSize)
             )
         }
     }

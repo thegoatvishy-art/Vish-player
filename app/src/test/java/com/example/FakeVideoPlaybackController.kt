@@ -37,6 +37,8 @@ class FakeVideoPlaybackController(
     override var isReleased: Boolean = false
     override var playbackRate: Float = 1.0f
         private set
+    override var volumeBoostPercent: Int = 100
+        private set
     override var lifecycleState: VideoPlaybackLifecycleState = VideoPlaybackLifecycleState.IDLE
     override val controllerIdentityHash: Int get() = System.identityHashCode(this)
 
@@ -44,6 +46,7 @@ class FakeVideoPlaybackController(
     val prepareRequests = mutableListOf<VideoPlaybackRequest>()
     val seekCalls = mutableListOf<Pair<Long, Boolean>>()
     val rateCalls = mutableListOf<Float>()
+    val volumeBoostCalls = mutableListOf<Int>()
     val attachedTextureViews = mutableListOf<TextureView>()
     val detachedTextureViews = mutableListOf<TextureView>()
     val textureSizeUpdates = mutableListOf<Pair<Int, Int>>()
@@ -186,6 +189,12 @@ class FakeVideoPlaybackController(
         val clamped = speed.coerceIn(0.25f, 4.0f)
         playbackRate = clamped
         rateCalls.add(clamped)
+    }
+
+    override fun setVolumeBoostPercent(percent: Int) {
+        val clamped = percent.coerceIn(100, 200)
+        volumeBoostPercent = clamped
+        volumeBoostCalls.add(clamped)
     }
 
     override fun selectAudioTrack(trackId: Int): Boolean {

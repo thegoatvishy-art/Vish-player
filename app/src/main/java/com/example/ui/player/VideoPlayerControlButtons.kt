@@ -347,8 +347,8 @@ fun VideoPlayerPlayPauseButton(
     pauseContentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    buttonSize: Dp = 46.dp,
-    iconSize: Dp = 26.dp,
+    buttonSize: Dp = 56.dp,
+    iconSize: Dp = 30.dp,
     reducedMotion: Boolean = false,
     insideGlassBar: Boolean = false,
     testTag: String = "player_play_pause_button"
@@ -424,8 +424,9 @@ fun VideoPlayerPlayPauseButton(
         label = "video_play_pause_bg"
     )
 
-    // Active (playing) -> Theme UI color; Inactive (paused) -> White
-    val targetIconTint = if (visualState.showPauseIcon) primary else Color.White
+    // Material UI: always apply active Material 3 theme primary color to Play/Pause icon
+    // Liquid UI: preserve genuine oily liquid glass background with theme-aware icon coloring
+    val targetIconTint = if (!isGlass || visualState.showPauseIcon) primary else Color.White
     val iconTint by animateColorAsState(
         targetValue = targetIconTint,
         animationSpec = if (reducedMotion) snap() else tween(160),
@@ -522,8 +523,8 @@ fun VideoPlayerTransportCircleButton(
     buttonConfig: VideoPlayerButtonConfig,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    buttonSize: Dp = 42.dp,
-    iconSize: Dp = 24.dp,
+    buttonSize: Dp = 52.dp,
+    iconSize: Dp = 28.dp,
     reducedMotion: Boolean = false,
     insideGlassBar: Boolean = false,
     testTag: String
@@ -651,7 +652,8 @@ fun VideoPlayerActionControlButton(
     label: String? = null,
     reducedMotion: Boolean = false,
     insideGlassBar: Boolean = false,
-    compact: Boolean = false
+    compact: Boolean = false,
+    scaleFactor: Float = 1.0f
 ) {
     val safeConfig = remember(id, buttonConfig) { buttonConfig.normalized(id) }
     val resolvedAppearance = remember(barEffectiveAppearance, safeConfig) {
@@ -710,12 +712,13 @@ fun VideoPlayerActionControlButton(
         label = "action_btn_fg"
     )
 
-    val circleSize = if (compact) 34.dp else 40.dp
-    val iconDim = if (compact) 16.dp else 18.dp
+    val clampedScale = scaleFactor.coerceIn(0.75f, 1.35f)
+    val circleSize = ((if (compact) 34f else 40f) * clampedScale).coerceIn(28f, 54f).dp
+    val iconDim = ((if (compact) 16f else 18f) * clampedScale).coerceIn(14f, 26f).dp
     val sizingModifier = if (!showLabel) {
         Modifier.size(circleSize)
     } else {
-        Modifier.heightIn(min = if (compact) 34.dp else 38.dp)
+        Modifier.heightIn(min = ((if (compact) 34f else 38f) * clampedScale).coerceIn(28f, 52f).dp)
     }
 
     Surface(

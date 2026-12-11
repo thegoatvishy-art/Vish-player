@@ -91,6 +91,99 @@ private enum class TapZone {
     LEFT, CENTER, RIGHT
 }
 
+data class ExtendedVolumeGestureStep(
+    val normalVolumeFraction: Float,
+    val boostPercent: Int,
+    val isBoostZoneRevealed: Boolean,
+    val requiresSafetyWarning: Boolean,
+    val pendingWarningTargetPercent: Int
+)
+
+/**
+ * Pure, deterministic math for the dual-zone volume gesture:
+ * - Normal swipe (`0%–100%`) adjusts Android system volume ONLY and NEVER auto-activates boost.
+ * - Only when normal volume is ALREADY at 100% (`startNormalVolume >= 0.99f`) and the user
+ *   performs an intentional upward swipe past [BOOST_REVEAL_THRESHOLD], or when boost is already
+ *   active (`startBoostPercent > 100`), does the Extended Volume Boost (`100%–200%`) zone reveal.
+ * - Values above `100%` are blocked behind [warningAcknowledged] so hearing safety confirmation
+ *   is always presented first.
+ */
+object ExtendedVolumeGestureMath {
+    const val NORMAL_MAX_THRESHOLD: Float = 0.99f
+    const val BOOST_REVEAL_THRESHOLD: Float = 0.08f
+    const val BOOST_FULL_SPAN_FRACTION: Float = 0.72f
+
+    fun computeStep(
+        startNormalVolume: Float,
+        startBoostPercent: Int,
+        deltaFraction: Float,
+        warningAcknowledged: Boolean
+    ): ExtendedVolumeGestureStep {
+        val safeStartNormal = startNormalVolume.coerceIn(0f, 1f)
+        val safeStartBoost = startBoostPercent.coerceIn(100, 200)
+
+        // Case 1: Boost is already active (>100%) — swipe smoothly across 200% -> 100% -> 0%
+        if (safeStartBoost > 100) {
+            val startBoostNorm = (safeStartBoost - 100) / 100f
+            val nextBoostNorm = startBoostNorm + (deltaFraction / BOOST_FULL_SPAN_FRACTION)
+            return if (nextBoostNorm >= 0f) {
+                val nextBoost = (100 + (nextBoostNorm * 100f).roundToInt()).coerceIn(100, 200)
+                ExtendedVolumeGestureStep(
+                    normalVolumeFraction = 1f,
+                    boostPercent = nextBoost,
+                    isBoostZoneRevealed = true,
+                    requiresSafetyWarning = false,
+                    pendingWarningTargetPercent = nextBoost
+                )
+            } else {
+                // Crossed back down below 100% boost -> smoothly lower normal system volume
+                val remainingDown = nextBoostNorm * BOOST_FULL_SPAN_FRACTION
+                val nextNormal = (1f + remainingDown).coerceIn(0f, 1f)
+                ExtendedVolumeGestureStep(
+                    normalVolumeFraction = nextNormal,
+                    boostPercent = 100,
+                    isBoostZoneRevealed = false,
+                    requiresSafetyWarning = false,
+                    pendingWarningTargetPercent = 100
+                )
+            }
+        }
+
+        // Case 2: Normal volume already at 100% + intentional upward swipe -> reveal 100%-200% boost
+        if (safeStartNormal >= NORMAL_MAX_THRESHOLD && deltaFraction > BOOST_REVEAL_THRESHOLD) {
+            val boostProgress = ((deltaFraction - BOOST_REVEAL_THRESHOLD) / BOOST_FULL_SPAN_FRACTION)
+                .coerceIn(0f, 1f)
+            val targetBoost = (100 + (boostProgress * 100f).roundToInt()).coerceIn(100, 200)
+            if (targetBoost > 100 && !warningAcknowledged) {
+                return ExtendedVolumeGestureStep(
+                    normalVolumeFraction = 1f,
+                    boostPercent = 100,
+                    isBoostZoneRevealed = true,
+                    requiresSafetyWarning = true,
+                    pendingWarningTargetPercent = targetBoost.coerceAtLeast(115)
+                )
+            }
+            return ExtendedVolumeGestureStep(
+                normalVolumeFraction = 1f,
+                boostPercent = targetBoost,
+                isBoostZoneRevealed = true,
+                requiresSafetyWarning = false,
+                pendingWarningTargetPercent = targetBoost
+            )
+        }
+
+        // Case 3: Standard 0%–100% normal volume swipe (NEVER auto-boosts on reaching 100%)
+        val nextNormal = (safeStartNormal + deltaFraction).coerceIn(0f, 1f)
+        return ExtendedVolumeGestureStep(
+            normalVolumeFraction = nextNormal,
+            boostPercent = 100,
+            isBoostZoneRevealed = false,
+            requiresSafetyWarning = false,
+            pendingWarningTargetPercent = 100
+        )
+    }
+}
+
 @Composable
 fun PlayerGestureOverlay(
     isLocked: Boolean,
@@ -125,6 +218,10 @@ fun PlayerGestureOverlay(
     ) -> Unit = { factor, _, _, _, _, _, _ -> onPinchZoom(factor) },
     onLockedTap: (isLeftSide: Boolean) -> Unit = { onSingleTap() },
     onGestureHudVisibilityChanged: (Boolean) -> Unit = {},
+    volumeBoostPercent: Int = 100,
+    volumeBoostWarningAcknowledged: Boolean = false,
+    onVolumeBoostPercentChange: (Int) -> Unit = {},
+    onRequestVolumeBoostWarning: (targetPercent: Int) -> Unit = {},
     controlsAppearance: com.example.data.model.DockSurfaceAppearance = com.example.data.model.DockSurfaceAppearance.DefaultPlayerControls,
     reducedMotion: Boolean = false,
     modifier: Modifier = Modifier
@@ -159,6 +256,10 @@ fun PlayerGestureOverlay(
     val latestOnUpdateBoostSpeed by rememberUpdatedState(onUpdateLongPressBoostSpeed)
     val latestOnEndBoost by rememberUpdatedState(onEndLongPressBoost)
     val latestOnPinchZoomAndPan by rememberUpdatedState(onPinchZoomAndPan)
+    val latestVolumeBoostPercent by rememberUpdatedState(volumeBoostPercent.coerceIn(100, 200))
+    val latestVolumeBoostWarningAck by rememberUpdatedState(volumeBoostWarningAcknowledged)
+    val latestOnVolumeBoostChange by rememberUpdatedState(onVolumeBoostPercentChange)
+    val latestOnRequestVolumeBoostWarning by rememberUpdatedState(onRequestVolumeBoostWarning)
 
     var seekPreviewDeltaMs by remember { mutableLongStateOf(0L) }
     var seekPreviewTargetMs by remember { mutableLongStateOf(0L) }
@@ -168,7 +269,13 @@ fun PlayerGestureOverlay(
     var showBrightnessIndicator by remember { mutableStateOf(false) }
 
     var volumeFraction by remember { mutableFloatStateOf(0.5f) }
+    var displayedVolumeBoostPercent by remember { mutableIntStateOf(volumeBoostPercent.coerceIn(100, 200)) }
+    var showExtendedVolumeBoostHud by remember { mutableStateOf(false) }
     var showVolumeIndicator by remember { mutableStateOf(false) }
+
+    LaunchedEffect(volumeBoostPercent) {
+        displayedVolumeBoostPercent = volumeBoostPercent.coerceIn(100, 200)
+    }
 
     var showPinchIndicator by remember { mutableStateOf(false) }
 
@@ -292,6 +399,8 @@ fun PlayerGestureOverlay(
                     var startPositionMs = latestPos
                     var startBrightness = readCurrentBrightness()
                     var startVolume = readCurrentVolume()
+                    var startVolumeBoost = latestVolumeBoostPercent
+                    var warningRequestedInGesture = false
                     var hasMoved = false
                     var lastSeenUptimeMs = down.uptimeMillis
                     // Latch: once 2+ fingers touch, strictly lock out seeking, brightness, volume, and translation!
@@ -412,7 +521,11 @@ fun PlayerGestureOverlay(
                                         } else {
                                             mode = ActiveGestureMode.VERTICAL_VOLUME
                                             startVolume = readCurrentVolume()
+                                            startVolumeBoost = latestVolumeBoostPercent
+                                            warningRequestedInGesture = false
                                             volumeFraction = startVolume
+                                            displayedVolumeBoostPercent = startVolumeBoost
+                                            showExtendedVolumeBoostHud = startVolumeBoost > 100
                                             showVolumeIndicator = true
                                         }
                                     }
@@ -440,7 +553,31 @@ fun PlayerGestureOverlay(
                                 }
                                 ActiveGestureMode.VERTICAL_VOLUME -> {
                                     val deltaFrac = (-totalDelta.y / (height * 0.65f)) * sensitivity
-                                    applyVolume(startVolume + deltaFrac)
+                                    val step = ExtendedVolumeGestureMath.computeStep(
+                                        startNormalVolume = startVolume,
+                                        startBoostPercent = startVolumeBoost,
+                                        deltaFraction = deltaFrac,
+                                        warningAcknowledged = latestVolumeBoostWarningAck
+                                    )
+                                    showExtendedVolumeBoostHud = step.isBoostZoneRevealed
+                                    if (step.requiresSafetyWarning) {
+                                        if (!warningRequestedInGesture) {
+                                            warningRequestedInGesture = true
+                                            latestOnRequestVolumeBoostWarning(step.pendingWarningTargetPercent)
+                                        }
+                                        displayedVolumeBoostPercent = 100
+                                    } else {
+                                        if (step.boostPercent != displayedVolumeBoostPercent) {
+                                            displayedVolumeBoostPercent = step.boostPercent
+                                            latestOnVolumeBoostChange(step.boostPercent)
+                                        }
+                                        // Only touch Android system volume when not operating purely inside >100% boost zone
+                                        if (step.boostPercent == 100) {
+                                            applyVolume(step.normalVolumeFraction)
+                                        } else {
+                                            volumeFraction = 1f
+                                        }
+                                    }
                                     change.consume()
                                 }
                                 else -> Unit
@@ -457,7 +594,10 @@ fun PlayerGestureOverlay(
                                 showSeekIndicator = false
                             }
                             ActiveGestureMode.VERTICAL_BRIGHTNESS -> showBrightnessIndicator = false
-                            ActiveGestureMode.VERTICAL_VOLUME -> showVolumeIndicator = false
+                            ActiveGestureMode.VERTICAL_VOLUME -> {
+                                showVolumeIndicator = false
+                                showExtendedVolumeBoostHud = false
+                            }
                             ActiveGestureMode.PINCH_ZOOM -> {
                                 pinchHideJob?.cancel()
                                 pinchHideJob = scope.launch {
@@ -651,6 +791,8 @@ fun PlayerGestureOverlay(
         }
 
         // Volume Vertical Indicator -> Opposite side (LEFT) of right-side swipe gesture
+        // Shows normal 0%-100% in theme accent, and smoothly reveals the RED 100%-200% boost zone
+        // when intentionally swiping up at 100% or while boost is active.
         AnimatedVisibility(
             visible = showVolumeIndicator,
             enter = fadeIn(),
@@ -660,13 +802,23 @@ fun PlayerGestureOverlay(
                 .padding(start = 28.dp)
                 .testTag("volume_indicator_left")
         ) {
-            VerticalMeterPill(
-                icon = if (volumeFraction <= 0.01f) VishIcons.VolumeOff else VishIcons.VolumeUp,
-                fraction = volumeFraction,
-                isDragging = showVolumeIndicator,
-                controlsAppearance = normControls,
-                reducedMotion = reducedMotion
-            )
+            if (showExtendedVolumeBoostHud || displayedVolumeBoostPercent > 100) {
+                ExtendedVolumeMeterPill(
+                    normalFraction = volumeFraction,
+                    boostPercent = displayedVolumeBoostPercent,
+                    isDragging = showVolumeIndicator,
+                    controlsAppearance = normControls,
+                    reducedMotion = reducedMotion
+                )
+            } else {
+                VerticalMeterPill(
+                    icon = if (volumeFraction <= 0.01f) VishIcons.VolumeOff else VishIcons.VolumeUp,
+                    fraction = volumeFraction,
+                    isDragging = showVolumeIndicator,
+                    controlsAppearance = normControls,
+                    reducedMotion = reducedMotion
+                )
+            }
         }
 
         // Uniform Pinch-to-Zoom Indicator
@@ -961,6 +1113,178 @@ private fun VerticalMeterPill(
                 text = "$pct%",
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White
+            )
+        }
+    }
+}
+
+/**
+ * Dual-zone Extended Volume Meter Pill:
+ * - Lower half (`0%–100%`) uses the active Material / Monet theme primary color.
+ * - Upper half (`100%–200%`) uses a clear RED warning accent ([VolumeBoostRedAccent]) with
+ *   a live percentage badge and `"BOOST"` label so normal vs boosted volume is unmistakable.
+ */
+@Composable
+private fun ExtendedVolumeMeterPill(
+    normalFraction: Float,
+    boostPercent: Int,
+    isDragging: Boolean = false,
+    controlsAppearance: com.example.data.model.DockSurfaceAppearance = com.example.data.model.DockSurfaceAppearance.DefaultPlayerControls,
+    reducedMotion: Boolean = false
+) {
+    val clampedNormal = normalFraction.coerceIn(0f, 1f)
+    val clampedBoost = boostPercent.coerceIn(100, 200)
+    val boostFraction = ((clampedBoost - 100) / 100f).coerceIn(0f, 1f)
+    val totalPercent = if (clampedBoost > 100) clampedBoost else (clampedNormal * 100f).roundToInt().coerceIn(0, 100)
+    val totalFillFraction = ((clampedNormal * 0.5f) + (boostFraction * 0.5f)).coerceIn(0f, 1f)
+    val isBoosted = clampedBoost > 100
+
+    val norm = controlsAppearance.normalized()
+    val isGlass = norm.style == com.example.data.model.DockVisualStyle.GLASS
+    val meterCorner = (norm.cornerRadiusDp * 0.72f).coerceIn(12f, 26f).dp
+    var pillSizePx by remember { mutableStateOf(IntSize.Zero) }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val boostRed = VolumeBoostRedAccent
+
+    val trackingPosition = if (pillSizePx.width > 0 && pillSizePx.height > 0) {
+        Offset(
+            x = pillSizePx.width * 0.5f,
+            y = pillSizePx.height * (0.84f - totalFillFraction * 0.68f)
+        )
+    } else {
+        null
+    }
+
+    VishGlassSurface(
+        shape = RoundedCornerShape(meterCorner),
+        m3BaseColor = Color(0xFF151917),
+        isOnDarkMediaBackdrop = true,
+        glassTintColor = if (isBoosted) boostRed else primaryColor,
+        glassOpacity = norm.opacity,
+        glassBlurDp = norm.glassBlurDp,
+        reducedMotion = reducedMotion,
+        forceGlass = isGlass,
+        interactionOverride = if (isGlass) {
+            GlassInteractionState(
+                isPressed = isDragging,
+                isSelected = true,
+                pressPosition = trackingPosition,
+                magnification = if (isDragging) 1.07f else 1.0f,
+                lensLift = if (isDragging) 0.72f else 0f
+            )
+        } else {
+            null
+        },
+        modifier = Modifier
+            .onSizeChanged { pillSizePx = it }
+            .testTag("extended_volume_boost_hud")
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
+        ) {
+            Surface(
+                color = boostRed.copy(alpha = if (isBoosted) 0.28f else 0.16f),
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Text(
+                    text = "BOOST",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = boostRed,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
+            Icon(
+                imageVector = VishIcons.VolumeUp,
+                contentDescription = null,
+                tint = if (isBoosted) boostRed else primaryColor,
+                modifier = Modifier.size(18.dp)
+            )
+            Canvas(
+                modifier = Modifier
+                    .width(18.dp)
+                    .height(142.dp)
+            ) {
+                val trackW = 6.dp.toPx()
+                val left = (size.width - trackW) / 2f
+                val radius = CornerRadius(trackW / 2f, trackW / 2f)
+                val midY = size.height * 0.5f
+
+                // Upper 100%-200% boost rail groove (subtle red tint)
+                drawRoundRect(
+                    color = boostRed.copy(alpha = 0.22f),
+                    topLeft = Offset(left, 0f),
+                    size = Size(trackW, midY - 2.dp.toPx()),
+                    cornerRadius = radius
+                )
+                // Lower 0%-100% normal rail groove
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.22f),
+                    topLeft = Offset(left, midY + 2.dp.toPx()),
+                    size = Size(trackW, midY - 2.dp.toPx()),
+                    cornerRadius = radius
+                )
+
+                // Normal fill (0%-100% in theme primary)
+                val normalMaxH = midY - 2.dp.toPx()
+                val normalFillH = (normalMaxH * clampedNormal).coerceIn(0f, normalMaxH)
+                if (normalFillH > 1f) {
+                    drawRoundRect(
+                        color = primaryColor,
+                        topLeft = Offset(left, size.height - normalFillH),
+                        size = Size(trackW, normalFillH),
+                        cornerRadius = radius
+                    )
+                }
+
+                // Boost fill (100%-200% in RED)
+                val boostMaxH = midY - 2.dp.toPx()
+                val boostFillH = (boostMaxH * boostFraction).coerceIn(0f, boostMaxH)
+                if (boostFillH > 1f) {
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color(0xFFFF6961), boostRed),
+                            startY = boostMaxH - boostFillH,
+                            endY = boostMaxH
+                        ),
+                        topLeft = Offset(left, boostMaxH - boostFillH),
+                        size = Size(trackW, boostFillH),
+                        cornerRadius = radius
+                    )
+                }
+
+                // 100% boundary notch
+                drawLine(
+                    color = Color.White.copy(alpha = 0.55f),
+                    start = Offset(left - 3.dp.toPx(), midY),
+                    end = Offset(left + trackW + 3.dp.toPx(), midY),
+                    strokeWidth = 1.5.dp.toPx()
+                )
+
+                // Active indicator bead
+                val activeY = if (boostFraction > 0f) {
+                    (boostMaxH - boostFillH).coerceIn(5.dp.toPx(), boostMaxH)
+                } else {
+                    (size.height - normalFillH).coerceIn(midY + 4.dp.toPx(), size.height - 5.dp.toPx())
+                }
+                val beadCenter = Offset(size.width / 2f, activeY)
+                val beadGlowColor = if (isBoosted) boostRed else primaryColor
+                drawCircle(
+                    color = beadGlowColor.copy(alpha = 0.34f),
+                    radius = if (isDragging) 10.dp.toPx() else 7.dp.toPx(),
+                    center = beadCenter
+                )
+                drawCircle(
+                    color = if (isBoosted) boostRed else Color.White,
+                    radius = if (isDragging) 5.dp.toPx() else 4.dp.toPx(),
+                    center = beadCenter
+                )
+            }
+            Text(
+                text = "$totalPercent%",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isBoosted) boostRed else Color.White
             )
         }
     }

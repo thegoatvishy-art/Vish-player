@@ -114,6 +114,7 @@ interface VideoPlaybackController {
     val isSeekable: Boolean
     val isReleased: Boolean
     val playbackRate: Float
+    val volumeBoostPercent: Int
     val lifecycleState: VideoPlaybackLifecycleState
     val controllerIdentityHash: Int
 
@@ -123,6 +124,7 @@ interface VideoPlaybackController {
     fun pause()
     fun seekTo(positionMs: Long, fast: Boolean = true)
     fun setPlaybackRate(speed: Float)
+    fun setVolumeBoostPercent(percent: Int)
     fun selectAudioTrack(trackId: Int): Boolean
     fun disableAudioTrack(): Boolean
     fun selectSubtitleTrack(trackId: Int): Boolean
@@ -729,7 +731,13 @@ class RealLibVlcVideoController(
     private var lastVideoWidth: Int = 0
     private var lastVideoHeight: Int = 0
     private var lastPixelRatio: Float = 1f
+    @Volatile
     private var lastVolumePercent: Int = 100
+    @Volatile
+    private var isAudioDucked: Boolean = false
+
+    override val volumeBoostPercent: Int
+        get() = lastVolumePercent
 
     private val surfaceReadyFallbackRunnable = Runnable {
         val shouldStart = synchronized(stateLock) {
@@ -802,6 +810,7 @@ class RealLibVlcVideoController(
         onPauseForFocusLoss = { mainHandler.post { if (!isReleased) pause() } },
         onResumeFromTransientLoss = { mainHandler.post { if (!isReleased && playWhenReady) play() } },
         onDuckVolume = { isDucked ->
+            isAudioDucked = isDucked
             submitVlcTask {
                 val mp = mediaPlayer ?: return@submitVlcTask
                 if (!mp.isReleased) {
@@ -1019,6 +1028,7 @@ class RealLibVlcVideoController(
             mp.rate = initialRate
             lastAppliedNativeRate = initialRate
             mp.setAudioDelay(request.audioSyncOffsetMs * 1000L)
+            mp.volume = if (isAudioDucked) 25 else lastVolumePercent
             mp.aspectRatio = null
             mp.scale = 0f
 
@@ -1408,6 +1418,19 @@ class RealLibVlcVideoController(
 
     override fun setAudioFocusHandling(enabled: Boolean) {
         focusController.setHandlingEnabled(enabled)
+    }
+
+    override fun setVolumeBoostPercent(percent: Int) {
+        val clamped = percent.coerceIn(100, 200)
+        lastVolumePercent = clamped
+        if (isReleased) return
+        submitVlcTask {
+            val mp = mediaPlayer ?: return@submitVlcTask
+            if (!mp.isReleased) {
+                val target = if (isAudioDucked) 25 else clamped
+                runCatching { mp.volume = target }
+            }
+        }
     }
 
     override fun stop() {

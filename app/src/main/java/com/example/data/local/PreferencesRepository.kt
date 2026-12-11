@@ -142,6 +142,11 @@ data class PlayerPreferences(
     val videoSeekBarStyle: VideoSeekBarStyle = VideoSeekBarStyle.WAVY,
     val preferredAudioLanguage: String = "hi",
     val videoTopRightControls: List<VideoTopRightControlId> = VideoTopRightControlId.DefaultOrder,
+    val videoTopLeftControlScale: Float = DEFAULT_VIDEO_CONTROL_SCALE,
+    val videoTopRightControlScale: Float = DEFAULT_VIDEO_CONTROL_SCALE,
+    val videoBottomControlScale: Float = DEFAULT_VIDEO_CONTROL_SCALE,
+    val videoVolumeBoostPercent: Int = DEFAULT_VIDEO_VOLUME_BOOST_PERCENT,
+    val videoVolumeBoostWarningAcknowledged: Boolean = false,
     val musicDoubleTapCenterPlayPause: Boolean = true,
     val musicDoubleTapSeekSec: Int = 10,
     val blacklistedFolderIds: Set<String> = emptySet(),
@@ -179,6 +184,12 @@ data class PlayerPreferences(
         const val MIN_OVERALL_SURFACE_OPACITY = 0.35f
         const val MAX_OVERALL_SURFACE_OPACITY = 1.0f
         const val DEFAULT_OVERALL_SURFACE_OPACITY = 1.0f
+        const val MIN_VIDEO_CONTROL_SCALE = 0.75f
+        const val MAX_VIDEO_CONTROL_SCALE = 1.35f
+        const val DEFAULT_VIDEO_CONTROL_SCALE = 1.0f
+        const val MIN_VIDEO_VOLUME_BOOST_PERCENT = 100
+        const val MAX_VIDEO_VOLUME_BOOST_PERCENT = 200
+        const val DEFAULT_VIDEO_VOLUME_BOOST_PERCENT = 100
     }
 
     val isGlobalGlass: Boolean
@@ -419,6 +430,11 @@ class PreferencesRepository(context: Context) {
         val VIDEO_SEEK_BAR_STYLE = stringPreferencesKey("video_seek_bar_style")
         val PREFERRED_AUDIO_LANGUAGE = stringPreferencesKey("preferred_audio_language")
         val VIDEO_TOP_RIGHT_CONTROLS = stringPreferencesKey("video_top_right_controls")
+        val VIDEO_TOP_LEFT_CONTROL_SCALE = floatPreferencesKey("video_top_left_control_scale")
+        val VIDEO_TOP_RIGHT_CONTROL_SCALE = floatPreferencesKey("video_top_right_control_scale")
+        val VIDEO_BOTTOM_CONTROL_SCALE = floatPreferencesKey("video_bottom_control_scale")
+        val VIDEO_VOLUME_BOOST_PERCENT = intPreferencesKey("video_volume_boost_percent")
+        val VIDEO_VOLUME_BOOST_WARNING_ACK = booleanPreferencesKey("video_volume_boost_warning_ack")
         val LYRICS_LINE_ANIMATION_STYLE = stringPreferencesKey("lyrics_line_animation_style")
         val MUSIC_DOUBLE_TAP_CENTER = booleanPreferencesKey("music_double_tap_center_play_pause")
         val MUSIC_DOUBLE_TAP_SEEK_SEC = intPreferencesKey("music_double_tap_seek_sec")
@@ -802,6 +818,31 @@ class PreferencesRepository(context: Context) {
                         .ifEmpty { VideoTopRightControlId.DefaultOrder }
                 }
             } ?: VideoTopRightControlId.DefaultOrder,
+            videoTopLeftControlScale = (prefs[Keys.VIDEO_TOP_LEFT_CONTROL_SCALE]
+                ?: PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE)
+                .coerceIn(
+                    PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+                    PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+                ),
+            videoTopRightControlScale = (prefs[Keys.VIDEO_TOP_RIGHT_CONTROL_SCALE]
+                ?: PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE)
+                .coerceIn(
+                    PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+                    PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+                ),
+            videoBottomControlScale = (prefs[Keys.VIDEO_BOTTOM_CONTROL_SCALE]
+                ?: PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE)
+                .coerceIn(
+                    PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+                    PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+                ),
+            videoVolumeBoostPercent = (prefs[Keys.VIDEO_VOLUME_BOOST_PERCENT]
+                ?: PlayerPreferences.DEFAULT_VIDEO_VOLUME_BOOST_PERCENT)
+                .coerceIn(
+                    PlayerPreferences.MIN_VIDEO_VOLUME_BOOST_PERCENT,
+                    PlayerPreferences.MAX_VIDEO_VOLUME_BOOST_PERCENT
+                ),
+            videoVolumeBoostWarningAcknowledged = prefs[Keys.VIDEO_VOLUME_BOOST_WARNING_ACK] ?: false,
             musicDoubleTapCenterPlayPause = prefs[Keys.MUSIC_DOUBLE_TAP_CENTER] ?: true,
             musicDoubleTapSeekSec = (prefs[Keys.MUSIC_DOUBLE_TAP_SEEK_SEC] ?: 10).coerceIn(5, 30),
             blacklistedFolderIds = prefs[Keys.BLACKLISTED_FOLDERS]
@@ -1731,6 +1772,50 @@ class PreferencesRepository(context: Context) {
         }
     }
 
+    suspend fun setVideoTopLeftControlScale(scale: Float) {
+        val clamped = scale.coerceIn(
+            PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+            PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+        )
+        context.vishDataStore.edit { it[Keys.VIDEO_TOP_LEFT_CONTROL_SCALE] = clamped }
+    }
+
+    suspend fun setVideoTopRightControlScale(scale: Float) {
+        val clamped = scale.coerceIn(
+            PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+            PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+        )
+        context.vishDataStore.edit { it[Keys.VIDEO_TOP_RIGHT_CONTROL_SCALE] = clamped }
+    }
+
+    suspend fun setVideoBottomControlScale(scale: Float) {
+        val clamped = scale.coerceIn(
+            PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+            PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+        )
+        context.vishDataStore.edit { it[Keys.VIDEO_BOTTOM_CONTROL_SCALE] = clamped }
+    }
+
+    suspend fun resetVideoControlSizes() {
+        context.vishDataStore.edit {
+            it[Keys.VIDEO_TOP_LEFT_CONTROL_SCALE] = PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE
+            it[Keys.VIDEO_TOP_RIGHT_CONTROL_SCALE] = PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE
+            it[Keys.VIDEO_BOTTOM_CONTROL_SCALE] = PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE
+        }
+    }
+
+    suspend fun setVideoVolumeBoostPercent(percent: Int) {
+        val clamped = percent.coerceIn(
+            PlayerPreferences.MIN_VIDEO_VOLUME_BOOST_PERCENT,
+            PlayerPreferences.MAX_VIDEO_VOLUME_BOOST_PERCENT
+        )
+        context.vishDataStore.edit { it[Keys.VIDEO_VOLUME_BOOST_PERCENT] = clamped }
+    }
+
+    suspend fun setVideoVolumeBoostWarningAcknowledged(acknowledged: Boolean) {
+        context.vishDataStore.edit { it[Keys.VIDEO_VOLUME_BOOST_WARNING_ACK] = acknowledged }
+    }
+
     suspend fun setMusicDoubleTapCenterPlayPause(enabled: Boolean) {
         context.vishDataStore.edit { it[Keys.MUSIC_DOUBLE_TAP_CENTER] = enabled }
     }
@@ -2011,6 +2096,23 @@ class PreferencesRepository(context: Context) {
             } else {
                 snapshot.videoTopRightControls.distinct().joinToString(",") { it.name }
             }
+            prefs[Keys.VIDEO_TOP_LEFT_CONTROL_SCALE] = snapshot.videoTopLeftControlScale.coerceIn(
+                PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+                PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+            )
+            prefs[Keys.VIDEO_TOP_RIGHT_CONTROL_SCALE] = snapshot.videoTopRightControlScale.coerceIn(
+                PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+                PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+            )
+            prefs[Keys.VIDEO_BOTTOM_CONTROL_SCALE] = snapshot.videoBottomControlScale.coerceIn(
+                PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+                PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+            )
+            prefs[Keys.VIDEO_VOLUME_BOOST_PERCENT] = snapshot.videoVolumeBoostPercent.coerceIn(
+                PlayerPreferences.MIN_VIDEO_VOLUME_BOOST_PERCENT,
+                PlayerPreferences.MAX_VIDEO_VOLUME_BOOST_PERCENT
+            )
+            prefs[Keys.VIDEO_VOLUME_BOOST_WARNING_ACK] = snapshot.videoVolumeBoostWarningAcknowledged
             prefs[Keys.MUSIC_DOUBLE_TAP_CENTER] = snapshot.musicDoubleTapCenterPlayPause
             prefs[Keys.MUSIC_DOUBLE_TAP_SEEK_SEC] = snapshot.musicDoubleTapSeekSec.coerceIn(5, 30)
             if (snapshot.blacklistedFolderIds.isEmpty()) {

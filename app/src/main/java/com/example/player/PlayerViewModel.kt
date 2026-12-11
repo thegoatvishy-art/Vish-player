@@ -18,7 +18,9 @@ import com.example.data.model.ActiveMediaInfo
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.AudioDecoderMode
 import com.example.data.model.AudioTrackInfo
+import com.example.data.model.CustomSeekBarStyle
 import com.example.data.model.DecoderCapabilities
+import com.example.data.model.DockVisualStyle
 import com.example.data.model.ParsedSubtitleCue
 import com.example.data.model.PlayerShortcutDefaults
 import com.example.data.model.PlayerShortcutId
@@ -30,6 +32,8 @@ import com.example.data.model.SubtitleSource
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.SubtitleTrackInfo
 import com.example.data.model.VideoDecoderMode
+import com.example.data.model.VideoSeekBarStyle
+import com.example.data.model.VideoTopRightControlId
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomMode
 import com.example.data.model.ZoomState
@@ -199,6 +203,19 @@ class PlayerViewModel @JvmOverloads constructor(
                 }
                 if (prevPrefs.handleAudioFocus != prefs.handleAudioFocus) {
                     _videoController?.setAudioFocusHandling(prefs.handleAudioFocus)
+                }
+                val effectiveBoost = if (prefs.videoVolumeBoostWarningAcknowledged) {
+                    prefs.videoVolumeBoostPercent
+                } else {
+                    PlayerPreferences.DEFAULT_VIDEO_VOLUME_BOOST_PERCENT
+                }
+                val prevEffectiveBoost = if (prevPrefs.videoVolumeBoostWarningAcknowledged) {
+                    prevPrefs.videoVolumeBoostPercent
+                } else {
+                    PlayerPreferences.DEFAULT_VIDEO_VOLUME_BOOST_PERCENT
+                }
+                if (prevEffectiveBoost != effectiveBoost) {
+                    _videoController?.setVolumeBoostPercent(effectiveBoost)
                 }
             }
         }
@@ -427,6 +444,12 @@ class PlayerViewModel @JvmOverloads constructor(
             releasePlayerInternal(saveProgress = false)
             val created = controllerFactory(appContext)
             created.setListener(createPlaybackListener(created))
+            val initialBoost = if (state.preferences.videoVolumeBoostWarningAcknowledged) {
+                state.preferences.videoVolumeBoostPercent
+            } else {
+                PlayerPreferences.DEFAULT_VIDEO_VOLUME_BOOST_PERCENT
+            }
+            created.setVolumeBoostPercent(initialBoost)
             _videoController = created
             attachedTextureViewRef?.get()?.let { tv ->
                 created.attachTextureView(tv)
@@ -2058,14 +2081,179 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun setPlayerShortcuts(shortcuts: List<PlayerShortcutId>) {
+        val cleaned = shortcuts.distinct()
+        _uiState.update { it.copy(preferences = it.preferences.copy(playerShortcuts = cleaned)) }
         viewModelScope.launch {
-            prefsRepository.setPlayerShortcuts(shortcuts)
+            prefsRepository.setPlayerShortcuts(cleaned)
         }
     }
 
     fun resetPlayerShortcuts() {
         setPlayerShortcuts(PlayerShortcutDefaults.DEFAULT_ORDER)
         showStatusNotice("Shortcuts reset to defaults")
+    }
+
+    /**
+     * Toggles Liquid Glass UI strictly for Video Player Controls ONLY.
+     * Sets `followsGlobalAppearance = false` on `playerControlsAppearance` so the Main Dock,
+     * Separate Play/Pause dock icon, Music Player, Mini Player, Music Pill, and Settings UI
+     * are completely unaffected.
+     */
+    fun setVideoControlsGlassEnabled(enabled: Boolean) {
+        val targetStyle = if (enabled) DockVisualStyle.GLASS else DockVisualStyle.MATERIAL_3
+        val updated = _uiState.value.preferences.playerControlsAppearance.copy(
+            style = targetStyle,
+            followsGlobalAppearance = false
+        ).normalized()
+        _uiState.update { it.copy(preferences = it.preferences.copy(playerControlsAppearance = updated)) }
+        viewModelScope.launch {
+            prefsRepository.updatePlayerControlsAppearance(updated)
+        }
+    }
+
+    fun setCustomSeekBarStyle(style: CustomSeekBarStyle) {
+        val mappedVideoStyle = when (style) {
+            CustomSeekBarStyle.WAVY_SEEKBAR -> VideoSeekBarStyle.WAVY
+            CustomSeekBarStyle.SEGMENTED_TRACK,
+            CustomSeekBarStyle.ROUNDED_THUMB_TRACK,
+            CustomSeekBarStyle.SMOOTH_PROGRESS_TRACK -> VideoSeekBarStyle.THICK
+        }
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    customSeekBarStyle = style,
+                    videoSeekBarStyle = mappedVideoStyle
+                )
+            )
+        }
+        viewModelScope.launch {
+            prefsRepository.setCustomSeekBarStyle(style)
+        }
+    }
+
+    fun setVideoSeekBarStyle(style: VideoSeekBarStyle) {
+        val mappedCustom = when (style) {
+            VideoSeekBarStyle.WAVY -> CustomSeekBarStyle.WAVY_SEEKBAR
+            VideoSeekBarStyle.THICK -> CustomSeekBarStyle.SEGMENTED_TRACK
+            VideoSeekBarStyle.LIQUID_IOS -> CustomSeekBarStyle.ROUNDED_THUMB_TRACK
+        }
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    videoSeekBarStyle = style,
+                    customSeekBarStyle = mappedCustom
+                )
+            )
+        }
+        viewModelScope.launch {
+            prefsRepository.setVideoSeekBarStyle(style)
+        }
+    }
+
+    fun setVideoTopRightControls(controls: List<VideoTopRightControlId>) {
+        // Keep MORE always present so the user can never lock themselves out of the live editor
+        val cleaned = controls.distinct().let { list ->
+            if (VideoTopRightControlId.MORE in list) list else list + VideoTopRightControlId.MORE
+        }
+        _uiState.update { it.copy(preferences = it.preferences.copy(videoTopRightControls = cleaned)) }
+        viewModelScope.launch {
+            prefsRepository.setVideoTopRightControls(cleaned)
+        }
+    }
+
+    fun resetVideoTopRightControls() {
+        setVideoTopRightControls(VideoTopRightControlId.DefaultOrder)
+    }
+
+    fun setVideoTopLeftControlScale(scale: Float) {
+        val clamped = scale.coerceIn(
+            PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+            PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+        )
+        _uiState.update { it.copy(preferences = it.preferences.copy(videoTopLeftControlScale = clamped)) }
+        viewModelScope.launch {
+            prefsRepository.setVideoTopLeftControlScale(clamped)
+        }
+    }
+
+    fun setVideoTopRightControlScale(scale: Float) {
+        val clamped = scale.coerceIn(
+            PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+            PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+        )
+        _uiState.update { it.copy(preferences = it.preferences.copy(videoTopRightControlScale = clamped)) }
+        viewModelScope.launch {
+            prefsRepository.setVideoTopRightControlScale(clamped)
+        }
+    }
+
+    fun setVideoBottomControlScale(scale: Float) {
+        val clamped = scale.coerceIn(
+            PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+            PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+        )
+        _uiState.update { it.copy(preferences = it.preferences.copy(videoBottomControlScale = clamped)) }
+        viewModelScope.launch {
+            prefsRepository.setVideoBottomControlScale(clamped)
+        }
+    }
+
+    fun resetVideoControlSizes() {
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    videoTopLeftControlScale = PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE,
+                    videoTopRightControlScale = PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE,
+                    videoBottomControlScale = PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE
+                )
+            )
+        }
+        viewModelScope.launch {
+            prefsRepository.resetVideoControlSizes()
+        }
+    }
+
+    /**
+     * Applies real LibVLC software PCM volume boost (100%..200%) without modifying Android's
+     * system AudioManager stream volume. Refuses to apply >100% until hearing safety warning
+     * has been explicitly acknowledged.
+     */
+    fun setVolumeBoostPercent(percent: Int): Boolean {
+        val clamped = percent.coerceIn(
+            PlayerPreferences.MIN_VIDEO_VOLUME_BOOST_PERCENT,
+            PlayerPreferences.MAX_VIDEO_VOLUME_BOOST_PERCENT
+        )
+        if (clamped > PlayerPreferences.DEFAULT_VIDEO_VOLUME_BOOST_PERCENT &&
+            !_uiState.value.preferences.videoVolumeBoostWarningAcknowledged
+        ) {
+            return false
+        }
+        _videoController?.setVolumeBoostPercent(clamped)
+        _uiState.update { it.copy(preferences = it.preferences.copy(videoVolumeBoostPercent = clamped)) }
+        viewModelScope.launch {
+            prefsRepository.setVideoVolumeBoostPercent(clamped)
+        }
+        return true
+    }
+
+    fun acknowledgeVolumeBoostWarningAndApply(targetPercent: Int) {
+        val clamped = targetPercent.coerceIn(
+            PlayerPreferences.MIN_VIDEO_VOLUME_BOOST_PERCENT,
+            PlayerPreferences.MAX_VIDEO_VOLUME_BOOST_PERCENT
+        )
+        _videoController?.setVolumeBoostPercent(clamped)
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    videoVolumeBoostWarningAcknowledged = true,
+                    videoVolumeBoostPercent = clamped
+                )
+            )
+        }
+        viewModelScope.launch {
+            prefsRepository.setVideoVolumeBoostWarningAcknowledged(true)
+            prefsRepository.setVideoVolumeBoostPercent(clamped)
+        }
     }
 
     private fun showStatusNotice(message: String) {

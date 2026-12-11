@@ -132,9 +132,9 @@ fun VishLiquidGlassSlider(
     val clampedBuffered = bufferedFraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
 
     val isGlass = when {
+        forceGlass != null -> forceGlass || seekBarStyle == VideoSeekBarStyle.LIQUID_IOS
         seekBarStyle == VideoSeekBarStyle.LIQUID_IOS -> true
         seekBarStyle != null -> false
-        forceGlass != null -> forceGlass
         else -> LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS
     }
 

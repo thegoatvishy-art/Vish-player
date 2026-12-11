@@ -1,0 +1,1170 @@
+package com.example.ui.player
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.local.PlayerPreferences
+import com.example.data.model.CustomSeekBarStyle
+import com.example.data.model.DockSurfaceAppearance
+import com.example.data.model.PlayerShortcutId
+import com.example.data.model.VideoSeekBarStyle
+import com.example.data.model.VideoTopRightControlId
+import com.example.ui.components.DockGlassBackdropLayer
+import com.example.ui.components.DockResolvedVisuals
+import com.example.ui.components.VishCustomSeekBarPreviewTrack
+import com.example.ui.components.VishMotion
+import com.example.ui.components.liquidGlassAmbientShadow
+import com.example.ui.icons.VishIcons
+import kotlin.math.roundToInt
+
+/**
+ * Red visual accent strictly reserved for the Extended Volume Boost (`100%–200%`) zone.
+ */
+internal val VolumeBoostRedAccent = Color(0xFFFF3B30)
+
+private enum class EditorSectionId {
+    APPEARANCE,
+    SEEKBAR,
+    TOP_RIGHT,
+    BOTTOM,
+    SIZES,
+    VOLUME_BOOST
+}
+
+/**
+ * Live, interactive Right-Side Video Player Controls Editor floating directly over the playing
+ * video. Every change mutates the shared reactive [PlayerPreferences] / [com.example.player.PlayerViewModel]
+ * state immediately so the user previews changes on the real video player controls in real time.
+ */
+@Composable
+fun VideoPlayerControlsEditorPanel(
+    visible: Boolean,
+    preferences: PlayerPreferences,
+    controlsAppearance: DockSurfaceAppearance,
+    controlsVisuals: DockResolvedVisuals,
+    reducedMotion: Boolean,
+    onToggleVideoGlassUi: (Boolean) -> Unit,
+    onSelectCustomSeekBarStyle: (CustomSeekBarStyle) -> Unit,
+    onSelectLiquidIosSeekBar: () -> Unit,
+    onUpdateTopRightControls: (List<VideoTopRightControlId>) -> Unit,
+    onResetTopRightControls: () -> Unit,
+    onUpdateBottomShortcuts: (List<PlayerShortcutId>) -> Unit,
+    onResetBottomShortcuts: () -> Unit,
+    onTopLeftScaleChange: (Float) -> Unit,
+    onTopRightScaleChange: (Float) -> Unit,
+    onBottomScaleChange: (Float) -> Unit,
+    onResetControlSizes: () -> Unit,
+    onVolumeBoostPercentChange: (Int) -> Unit,
+    onRequestVolumeBoostWarning: (targetPercent: Int) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // Transparent tap-outside scrim that dismisses the panel without pausing video playback
+    if (visible) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .testTag("video_controls_editor_scrim")
+        )
+    }
+
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize()
+    ) {
+        val isLandscape = maxWidth > maxHeight
+        val targetMaxWidth = if (isLandscape) {
+            (maxWidth * 0.44f).coerceIn(272.dp, 344.dp)
+        } else {
+            (maxWidth * 0.86f).coerceIn(272.dp, 356.dp)
+        }
+
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInHorizontally(
+                animationSpec = if (reducedMotion) snap() else VishMotion.snappySpring(),
+                initialOffsetX = { it }
+            ) + fadeIn(animationSpec = if (reducedMotion) snap() else tween(180)),
+            exit = slideOutHorizontally(
+                animationSpec = if (reducedMotion) snap() else tween(200),
+                targetOffsetX = { it }
+            ) + fadeOut(animationSpec = if (reducedMotion) snap() else tween(160)),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .displayCutoutPadding()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(
+                    top = if (isLandscape) 10.dp else 14.dp,
+                    bottom = if (isLandscape) 10.dp else 14.dp,
+                    end = if (isLandscape) 14.dp else 12.dp,
+                    start = 12.dp
+                )
+        ) {
+            val panelCornerDp = controlsAppearance.cornerRadiusDp.coerceIn(18, 28).dp
+            val panelShape = RoundedCornerShape(panelCornerDp)
+            val isGlass = controlsVisuals.isGlass
+            val m3PanelBg = Color(0xFF1D2025).copy(
+                alpha = (0.86f * controlsAppearance.opacity).coerceIn(0.68f, 0.92f)
+            )
+            val sectionCardBg = if (isGlass) {
+                Color.White.copy(alpha = 0.08f)
+            } else {
+                Color.White.copy(alpha = 0.06f)
+            }
+            val primary = MaterialTheme.colorScheme.primary
+
+            var expandedSection by rememberSaveable { mutableStateOf<EditorSectionId?>(EditorSectionId.APPEARANCE) }
+
+            Surface(
+                color = if (isGlass) Color.Transparent else m3PanelBg,
+                shape = panelShape,
+                border = null,
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
+                modifier = Modifier
+                    .widthIn(min = 264.dp, max = targetMaxWidth)
+                    .width(targetMaxWidth)
+                    .fillMaxHeight()
+                    .then(
+                        if (isGlass) {
+                            Modifier.liquidGlassAmbientShadow(
+                                visuals = controlsVisuals,
+                                shape = panelShape,
+                                strength = 0.92f
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .clip(panelShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .testTag("video_controls_editor_panel")
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (isGlass) {
+                        DockGlassBackdropLayer(
+                            visuals = controlsVisuals,
+                            shape = panelShape,
+                            reducedMotion = reducedMotion,
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        // Compact Header Row
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = VishIcons.Tune,
+                                contentDescription = null,
+                                tint = primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Video Controls",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (isGlass) "Liquid Glass • Live preview" else "Material 3 • Live preview",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.68f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .testTag("video_controls_editor_close")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close video controls editor",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        // Scrollable Compact Expandable Sections
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            // 1. APPEARANCE — Video Player Controls Glass UI toggle ONLY
+                            ExpandableEditorSection(
+                                title = "Appearance",
+                                subtitle = if (isGlass) "Liquid Glass ON" else "Material 3",
+                                expanded = expandedSection == EditorSectionId.APPEARANCE,
+                                sectionBg = sectionCardBg,
+                                reducedMotion = reducedMotion,
+                                headerTestTag = "editor_section_appearance",
+                                onToggle = {
+                                    expandedSection = if (expandedSection == EditorSectionId.APPEARANCE) null else EditorSectionId.APPEARANCE
+                                }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Glass UI",
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = "Video player controls only",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.64f)
+                                        )
+                                    }
+                                    Switch(
+                                        checked = isGlass,
+                                        onCheckedChange = onToggleVideoGlassUi,
+                                        colors = editorSwitchColors(primary),
+                                        modifier = Modifier.testTag("editor_glass_ui_switch")
+                                    )
+                                }
+                            }
+
+                            // 2. SEEKBAR — Visual Style Preview Selector
+                            val activeSeekbarLabel = if (preferences.videoSeekBarStyle == VideoSeekBarStyle.LIQUID_IOS) {
+                                "Liquid Glass Rail"
+                            } else {
+                                preferences.customSeekBarStyle.label
+                            }
+                            ExpandableEditorSection(
+                                title = "Seekbar",
+                                subtitle = activeSeekbarLabel,
+                                expanded = expandedSection == EditorSectionId.SEEKBAR,
+                                sectionBg = sectionCardBg,
+                                reducedMotion = reducedMotion,
+                                headerTestTag = "editor_section_seekbar",
+                                onToggle = {
+                                    expandedSection = if (expandedSection == EditorSectionId.SEEKBAR) null else EditorSectionId.SEEKBAR
+                                }
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    CustomSeekBarStyle.entries.forEach { style ->
+                                        val selected = preferences.videoSeekBarStyle != VideoSeekBarStyle.LIQUID_IOS &&
+                                            preferences.customSeekBarStyle == style
+                                        SeekbarStyleOptionRow(
+                                            label = style.label,
+                                            previewStyle = style,
+                                            selected = selected,
+                                            isLiquidGlassPreview = isGlass,
+                                            accentColor = primary,
+                                            testTag = "editor_seekbar_${style.name.lowercase()}",
+                                            onClick = { onSelectCustomSeekBarStyle(style) }
+                                        )
+                                    }
+                                    val liquidSelected = preferences.videoSeekBarStyle == VideoSeekBarStyle.LIQUID_IOS
+                                    SeekbarStyleOptionRow(
+                                        label = "Liquid Glass Rail",
+                                        previewStyle = CustomSeekBarStyle.ROUNDED_THUMB_TRACK,
+                                        selected = liquidSelected,
+                                        isLiquidGlassPreview = true,
+                                        accentColor = primary,
+                                        testTag = "editor_seekbar_liquid_ios",
+                                        onClick = onSelectLiquidIosSeekBar
+                                    )
+                                }
+                            }
+
+                            // 3. TOP RIGHT CONTROLS — Compact Toggle + Reorder
+                            val activeTopRight = preferences.videoTopRightControls.distinct()
+                            val orderedTopRight = remember(activeTopRight) {
+                                val inactive = VideoTopRightControlId.entries.filter { it !in activeTopRight }
+                                activeTopRight + inactive
+                            }
+                            ExpandableEditorSection(
+                                title = "Top Right Controls",
+                                subtitle = "${activeTopRight.size} active",
+                                expanded = expandedSection == EditorSectionId.TOP_RIGHT,
+                                sectionBg = sectionCardBg,
+                                reducedMotion = reducedMotion,
+                                headerTestTag = "editor_section_top_right",
+                                onToggle = {
+                                    expandedSection = if (expandedSection == EditorSectionId.TOP_RIGHT) null else EditorSectionId.TOP_RIGHT
+                                }
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    orderedTopRight.forEach { id ->
+                                        val isEnabled = id in activeTopRight
+                                        val activeIdx = activeTopRight.indexOf(id)
+                                        val isProtectedMore = id == VideoTopRightControlId.MORE
+                                        EditorControlItemRow(
+                                            icon = topRightControlIcon(id),
+                                            label = id.label,
+                                            enabled = isEnabled,
+                                            canMoveUp = isEnabled && activeIdx > 0,
+                                            canMoveDown = isEnabled && activeIdx in 0 until (activeTopRight.size - 1),
+                                            protectedHint = if (isProtectedMore) "Menu" else null,
+                                            accentColor = primary,
+                                            toggleTestTag = "editor_top_right_toggle_${id.name.lowercase()}",
+                                            moveUpTestTag = "editor_top_right_up_${id.name.lowercase()}",
+                                            moveDownTestTag = "editor_top_right_down_${id.name.lowercase()}",
+                                            onToggle = { checked ->
+                                                if (isProtectedMore && !checked) return@EditorControlItemRow
+                                                val next = if (checked) {
+                                                    (activeTopRight + id).distinct()
+                                                } else {
+                                                    activeTopRight.filter { it != id }
+                                                }
+                                                onUpdateTopRightControls(next)
+                                            },
+                                            onMoveUp = {
+                                                if (activeIdx > 0) {
+                                                    val mutable = activeTopRight.toMutableList()
+                                                    val item = mutable.removeAt(activeIdx)
+                                                    mutable.add(activeIdx - 1, item)
+                                                    onUpdateTopRightControls(mutable)
+                                                }
+                                            },
+                                            onMoveDown = {
+                                                if (activeIdx in 0 until (activeTopRight.size - 1)) {
+                                                    val mutable = activeTopRight.toMutableList()
+                                                    val item = mutable.removeAt(activeIdx)
+                                                    mutable.add(activeIdx + 1, item)
+                                                    onUpdateTopRightControls(mutable)
+                                                }
+                                            }
+                                        )
+                                    }
+                                    CompactResetRow(
+                                        label = "Reset top-right defaults",
+                                        testTag = "editor_top_right_reset",
+                                        accentColor = primary,
+                                        onClick = onResetTopRightControls
+                                    )
+                                }
+                            }
+
+                            // 4. BOTTOM CONTROLS — Compact Toggle + Reorder
+                            val allBottomCandidates = remember(preferences.pipEnabled) {
+                                PlayerShortcutId.entries.filter {
+                                    it != PlayerShortcutId.PIP || preferences.pipEnabled
+                                }
+                            }
+                            val activeBottom = remember(preferences.playerShortcuts, allBottomCandidates) {
+                                preferences.playerShortcuts.distinct().filter { it in allBottomCandidates }
+                            }
+                            val orderedBottom = remember(activeBottom, allBottomCandidates) {
+                                val inactive = allBottomCandidates.filter { it !in activeBottom }
+                                activeBottom + inactive
+                            }
+                            ExpandableEditorSection(
+                                title = "Bottom Controls",
+                                subtitle = "${activeBottom.size} active",
+                                expanded = expandedSection == EditorSectionId.BOTTOM,
+                                sectionBg = sectionCardBg,
+                                reducedMotion = reducedMotion,
+                                headerTestTag = "editor_section_bottom",
+                                onToggle = {
+                                    expandedSection = if (expandedSection == EditorSectionId.BOTTOM) null else EditorSectionId.BOTTOM
+                                }
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    orderedBottom.forEach { shortcut ->
+                                        val isEnabled = shortcut in activeBottom
+                                        val activeIdx = activeBottom.indexOf(shortcut)
+                                        EditorControlItemRow(
+                                            icon = bottomShortcutIcon(shortcut),
+                                            label = shortcut.label,
+                                            enabled = isEnabled,
+                                            canMoveUp = isEnabled && activeIdx > 0,
+                                            canMoveDown = isEnabled && activeIdx in 0 until (activeBottom.size - 1),
+                                            protectedHint = null,
+                                            accentColor = primary,
+                                            toggleTestTag = "editor_bottom_toggle_${shortcut.name.lowercase()}",
+                                            moveUpTestTag = "editor_bottom_up_${shortcut.name.lowercase()}",
+                                            moveDownTestTag = "editor_bottom_down_${shortcut.name.lowercase()}",
+                                            onToggle = { checked ->
+                                                val next = if (checked) {
+                                                    (activeBottom + shortcut).distinct()
+                                                } else {
+                                                    activeBottom.filter { it != shortcut }
+                                                }
+                                                onUpdateBottomShortcuts(next)
+                                            },
+                                            onMoveUp = {
+                                                if (activeIdx > 0) {
+                                                    val mutable = activeBottom.toMutableList()
+                                                    val item = mutable.removeAt(activeIdx)
+                                                    mutable.add(activeIdx - 1, item)
+                                                    onUpdateBottomShortcuts(mutable)
+                                                }
+                                            },
+                                            onMoveDown = {
+                                                if (activeIdx in 0 until (activeBottom.size - 1)) {
+                                                    val mutable = activeBottom.toMutableList()
+                                                    val item = mutable.removeAt(activeIdx)
+                                                    mutable.add(activeIdx + 1, item)
+                                                    onUpdateBottomShortcuts(mutable)
+                                                }
+                                            }
+                                        )
+                                    }
+                                    CompactResetRow(
+                                        label = "Reset bottom defaults",
+                                        testTag = "editor_bottom_reset",
+                                        accentColor = primary,
+                                        onClick = onResetBottomShortcuts
+                                    )
+                                }
+                            }
+
+                            // 5. CONTROL SIZES — 3 Independent Live Sliders
+                            ExpandableEditorSection(
+                                title = "Control Sizes",
+                                subtitle = "${(preferences.videoTopLeftControlScale * 100).roundToInt()}% / " +
+                                    "${(preferences.videoTopRightControlScale * 100).roundToInt()}% / " +
+                                    "${(preferences.videoBottomControlScale * 100).roundToInt()}%",
+                                expanded = expandedSection == EditorSectionId.SIZES,
+                                sectionBg = sectionCardBg,
+                                reducedMotion = reducedMotion,
+                                headerTestTag = "editor_section_sizes",
+                                onToggle = {
+                                    expandedSection = if (expandedSection == EditorSectionId.SIZES) null else EditorSectionId.SIZES
+                                }
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ControlSizeSliderRow(
+                                        label = "Top Left",
+                                        scale = preferences.videoTopLeftControlScale,
+                                        accentColor = primary,
+                                        sliderTestTag = "editor_size_top_left_slider",
+                                        onValueChange = onTopLeftScaleChange
+                                    )
+                                    ControlSizeSliderRow(
+                                        label = "Top Right",
+                                        scale = preferences.videoTopRightControlScale,
+                                        accentColor = primary,
+                                        sliderTestTag = "editor_size_top_right_slider",
+                                        onValueChange = onTopRightScaleChange
+                                    )
+                                    ControlSizeSliderRow(
+                                        label = "Bottom",
+                                        scale = preferences.videoBottomControlScale,
+                                        accentColor = primary,
+                                        sliderTestTag = "editor_size_bottom_slider",
+                                        onValueChange = onBottomScaleChange
+                                    )
+                                    CompactResetRow(
+                                        label = "Reset sizes to 100%",
+                                        testTag = "editor_size_reset_button",
+                                        accentColor = primary,
+                                        onClick = onResetControlSizes
+                                    )
+                                }
+                            }
+
+                            // 6. VOLUME BOOST — Real LibVLC 100%–200% Extended Audio Gain (RED Accent)
+                            val boostPercent = preferences.videoVolumeBoostPercent.coerceIn(
+                                PlayerPreferences.MIN_VIDEO_VOLUME_BOOST_PERCENT,
+                                PlayerPreferences.MAX_VIDEO_VOLUME_BOOST_PERCENT
+                            )
+                            val isBoostActive = boostPercent > 100
+                            ExpandableEditorSection(
+                                title = "Volume Boost",
+                                subtitle = if (isBoostActive) "$boostPercent% BOOST" else "100% Normal",
+                                subtitleColor = if (isBoostActive) VolumeBoostRedAccent else Color.White.copy(alpha = 0.64f),
+                                expanded = expandedSection == EditorSectionId.VOLUME_BOOST,
+                                sectionBg = sectionCardBg,
+                                reducedMotion = reducedMotion,
+                                headerTestTag = "editor_section_volume_boost",
+                                onToggle = {
+                                    expandedSection = if (expandedSection == EditorSectionId.VOLUME_BOOST) null else EditorSectionId.VOLUME_BOOST
+                                }
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(
+                                            imageVector = VishIcons.VolumeUp,
+                                            contentDescription = null,
+                                            tint = if (isBoostActive) VolumeBoostRedAccent else Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Extended Boost (100%–200%)",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            color = Color.White,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Surface(
+                                            color = if (isBoostActive) {
+                                                VolumeBoostRedAccent.copy(alpha = 0.22f)
+                                            } else {
+                                                Color.White.copy(alpha = 0.10f)
+                                            },
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "$boostPercent%",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = if (isBoostActive) VolumeBoostRedAccent else Color.White,
+                                                modifier = Modifier
+                                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                                                    .testTag("editor_volume_boost_value")
+                                            )
+                                        }
+                                    }
+
+                                    Slider(
+                                        value = boostPercent.toFloat(),
+                                        onValueChange = { raw ->
+                                            val target = raw.roundToInt().coerceIn(100, 200)
+                                            if (target > 100 && !preferences.videoVolumeBoostWarningAcknowledged) {
+                                                onRequestVolumeBoostWarning(target)
+                                            } else {
+                                                onVolumeBoostPercentChange(target)
+                                            }
+                                        },
+                                        valueRange = 100f..200f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = VolumeBoostRedAccent,
+                                            activeTrackColor = VolumeBoostRedAccent,
+                                            inactiveTrackColor = VolumeBoostRedAccent.copy(alpha = 0.24f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("editor_volume_boost_slider")
+                                    )
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Warning,
+                                            contentDescription = null,
+                                            tint = VolumeBoostRedAccent.copy(alpha = 0.90f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "High boost may cause distortion or hearing fatigue. Swipe up at 100% volume to reveal.",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = Color.White.copy(alpha = 0.66f),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+
+                                    if (isBoostActive) {
+                                        CompactResetRow(
+                                            label = "Reset boost to 100%",
+                                            testTag = "editor_volume_boost_reset",
+                                            accentColor = VolumeBoostRedAccent,
+                                            onClick = { onVolumeBoostPercentChange(100) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Hearing-safety confirmation overlay presented before activating >100% real LibVLC software boost.
+ * Keeps playback running cleanly in the background and matches Material 3 / Liquid Glass styling.
+ */
+@Composable
+fun VolumeBoostSafetyDialog(
+    targetPercent: Int,
+    controlsAppearance: DockSurfaceAppearance,
+    controlsVisuals: DockResolvedVisuals,
+    reducedMotion: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0x88000000))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .padding(24.dp)
+            .testTag("volume_boost_safety_dialog")
+    ) {
+        val dialogShape = RoundedCornerShape(22.dp)
+        val isGlass = controlsVisuals.isGlass
+        val m3Bg = Color(0xFF1F2227).copy(
+            alpha = (0.94f * controlsAppearance.opacity).coerceIn(0.78f, 0.96f)
+        )
+
+        Surface(
+            color = if (isGlass) Color.Transparent else m3Bg,
+            shape = dialogShape,
+            border = null,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .widthIn(max = 360.dp)
+                .then(
+                    if (isGlass) {
+                        Modifier.liquidGlassAmbientShadow(
+                            visuals = controlsVisuals,
+                            shape = dialogShape,
+                            strength = 0.90f
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .clip(dialogShape)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
+            Box {
+                if (isGlass) {
+                    DockGlassBackdropLayer(
+                        visuals = controlsVisuals,
+                        shape = dialogShape,
+                        reducedMotion = reducedMotion,
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(20.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(VolumeBoostRedAccent.copy(alpha = 0.20f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Warning,
+                                contentDescription = null,
+                                tint = VolumeBoostRedAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Text(
+                            text = "Hearing Safety Warning",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = Color.White
+                        )
+                    }
+
+                    Text(
+                        text = "Boosting audio above 100% (up to $targetPercent%) amplifies software gain and may damage your hearing or speakers at high output levels.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.84f)
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("volume_boost_warning_cancel")
+                        ) {
+                            Text(
+                                text = "Keep 100%",
+                                color = Color.White.copy(alpha = 0.82f)
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = onConfirm,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = VolumeBoostRedAccent,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.testTag("volume_boost_warning_confirm")
+                        ) {
+                            Text(
+                                text = "Enable Boost",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandableEditorSection(
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    sectionBg: Color,
+    reducedMotion: Boolean,
+    headerTestTag: String,
+    onToggle: () -> Unit,
+    subtitleColor: Color = Color.White.copy(alpha = 0.64f),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (reducedMotion) snap() else tween(180),
+        label = "editor_section_arrow"
+    )
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        color = sectionBg,
+        shape = shape,
+        border = null,
+        shadowElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .clickable(role = Role.Button, onClick = onToggle)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag(headerTestTag)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = subtitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = VishIcons.ExpandMore,
+                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                    tint = Color.White.copy(alpha = 0.80f),
+                    modifier = Modifier
+                        .size(20.dp)
+                        .rotate(arrowRotation)
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = if (reducedMotion) fadeIn(snap()) else expandVertically(tween(180)) + fadeIn(tween(150)),
+                exit = if (reducedMotion) fadeOut(snap()) else shrinkVertically(tween(150)) + fadeOut(tween(120))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+                ) {
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeekbarStyleOptionRow(
+    label: String,
+    previewStyle: CustomSeekBarStyle,
+    selected: Boolean,
+    isLiquidGlassPreview: Boolean,
+    accentColor: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val rowBg = if (selected) {
+        accentColor.copy(alpha = 0.18f)
+    } else {
+        Color.White.copy(alpha = 0.05f)
+    }
+    Column(
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(rowBg)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color = if (selected) accentColor else Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Selected",
+                    tint = accentColor,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        VishCustomSeekBarPreviewTrack(
+            style = previewStyle,
+            fraction = 0.62f,
+            bufferedFraction = 0.84f,
+            activeColor = accentColor,
+            bufferedColor = accentColor.copy(alpha = 0.42f),
+            inactiveColor = Color.White.copy(alpha = 0.22f),
+            isLiquidGlass = isLiquidGlassPreview,
+            height = 24.dp
+        )
+    }
+}
+
+@Composable
+private fun EditorControlItemRow(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    protectedHint: String?,
+    accentColor: Color,
+    toggleTestTag: String,
+    moveUpTestTag: String,
+    moveDownTestTag: String,
+    onToggle: (Boolean) -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = if (enabled) 0.06f else 0.02f))
+            .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (enabled) accentColor else Color.White.copy(alpha = 0.48f),
+            modifier = Modifier.size(17.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (enabled) Color.White else Color.White.copy(alpha = 0.56f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (enabled) {
+            IconButton(
+                onClick = onMoveUp,
+                enabled = canMoveUp,
+                modifier = Modifier
+                    .size(28.dp)
+                    .testTag(moveUpTestTag)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                    contentDescription = "Move $label up",
+                    tint = if (canMoveUp) Color.White else Color.White.copy(alpha = 0.24f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(
+                onClick = onMoveDown,
+                enabled = canMoveDown,
+                modifier = Modifier
+                    .size(28.dp)
+                    .testTag(moveDownTestTag)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Move $label down",
+                    tint = if (canMoveDown) Color.White else Color.White.copy(alpha = 0.24f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        if (protectedHint != null) {
+            Surface(
+                color = accentColor.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.padding(end = 6.dp)
+            ) {
+                Text(
+                    text = protectedHint,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = accentColor,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                )
+            }
+        } else {
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                colors = editorSwitchColors(accentColor),
+                modifier = Modifier
+                    .scale(0.82f)
+                    .testTag(toggleTestTag)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ControlSizeSliderRow(
+    label: String,
+    scale: Float,
+    accentColor: Color,
+    sliderTestTag: String,
+    onValueChange: (Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "${(scale * 100f).roundToInt()}%",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = accentColor
+            )
+        }
+        Slider(
+            value = scale.coerceIn(
+                PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+                PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+            ),
+            onValueChange = onValueChange,
+            valueRange = PlayerPreferences.MIN_VIDEO_CONTROL_SCALE..PlayerPreferences.MAX_VIDEO_CONTROL_SCALE,
+            colors = SliderDefaults.colors(
+                thumbColor = accentColor,
+                activeTrackColor = accentColor,
+                inactiveTrackColor = Color.White.copy(alpha = 0.20f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp)
+                .testTag(sliderTestTag)
+        )
+    }
+}
+
+@Composable
+private fun CompactResetRow(
+    label: String,
+    testTag: String,
+    accentColor: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 7.dp)
+            .testTag(testTag)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Refresh,
+            contentDescription = null,
+            tint = accentColor,
+            modifier = Modifier.size(14.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            color = accentColor
+        )
+    }
+}
+
+@Composable
+private fun editorSwitchColors(accentColor: Color) = SwitchDefaults.colors(
+    checkedThumbColor = Color.White,
+    checkedTrackColor = accentColor,
+    uncheckedThumbColor = Color.White.copy(alpha = 0.82f),
+    uncheckedTrackColor = Color.White.copy(alpha = 0.22f),
+    uncheckedBorderColor = Color.Transparent,
+    checkedBorderColor = Color.Transparent
+)
+
+private fun topRightControlIcon(id: VideoTopRightControlId): ImageVector = when (id) {
+    VideoTopRightControlId.ORIENTATION_LOCK -> VishIcons.ScreenRotation
+    VideoTopRightControlId.DECODER -> VishIcons.Memory
+    VideoTopRightControlId.AUDIO_TRACK -> VishIcons.Audiotrack
+    VideoTopRightControlId.SUBTITLES -> VishIcons.Subtitles
+    VideoTopRightControlId.SPEED -> VishIcons.Speed
+    VideoTopRightControlId.PIP -> VishIcons.PictureInPictureAlt
+    VideoTopRightControlId.MORE -> Icons.Rounded.MoreVert
+}
+
+private fun bottomShortcutIcon(id: PlayerShortcutId): ImageVector = when (id) {
+    PlayerShortcutId.LOCK -> Icons.Rounded.Lock
+    PlayerShortcutId.ORIENTATION -> VishIcons.ScreenRotation
+    PlayerShortcutId.SPEED -> VishIcons.Speed
+    PlayerShortcutId.ZOOM -> VishIcons.ZoomIn
+    PlayerShortcutId.BACKGROUND_PLAY -> VishIcons.Headphones
+    PlayerShortcutId.PIP -> VishIcons.PictureInPictureAlt
+    PlayerShortcutId.LONG_PRESS_SPEED -> VishIcons.TouchApp
+    PlayerShortcutId.ASPECT_RATIO -> VishIcons.AspectRatio
+    PlayerShortcutId.AUDIO -> VishIcons.Audiotrack
+    PlayerShortcutId.SUBTITLES -> VishIcons.Subtitles
+}
