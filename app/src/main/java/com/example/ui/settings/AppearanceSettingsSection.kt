@@ -223,14 +223,10 @@ fun AppearanceSettingsSection(
                         color = if (selected) {
                             MaterialTheme.colorScheme.primaryContainer
                         } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
+                            settingsNestedContainerColor()
                         },
                         shape = RoundedCornerShape(14.dp),
-                        border = if (selected) {
-                            BorderStroke(1.4.dp, MaterialTheme.colorScheme.primary)
-                        } else {
-                            BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                        },
+                        border = null,
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {

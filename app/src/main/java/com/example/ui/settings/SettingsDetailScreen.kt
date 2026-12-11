@@ -72,7 +72,7 @@ fun SettingsDetailScreen(
 
     ProvideSettingsSurfaceStyleMetrics(preferences = prefs) {
         Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = settingsCanvasColor(),
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
         ) { innerPadding ->
@@ -206,9 +206,9 @@ internal fun DetailGroupCard(
     content: @Composable () -> Unit
 ) {
     Surface(
-        color = settingsCardContainerColor(MaterialTheme.colorScheme.surfaceContainerLow),
+        color = settingsCardContainerColor(),
         shape = settingsCardShape(),
-        border = settingsCardBorder(),
+        border = null,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(

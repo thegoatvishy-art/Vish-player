@@ -243,7 +243,7 @@ fun ExpressiveAnimatedIconBadge(
         iconTranslationY = 0f
     } else {
         val infinite = rememberInfiniteTransition(label = "expressive_badge_motion")
-        val cycleDuration = 5400 + (phaseOffsetMs % 1400)
+        val stagger = phaseOffsetMs % 1100
 
         when (motion) {
             ExpressiveIconMotion.GENTLE_SPIN -> {
@@ -251,98 +251,116 @@ fun ExpressiveAnimatedIconBadge(
                     initialValue = 0f,
                     targetValue = 360f,
                     animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 22_000 + phaseOffsetMs, easing = LinearEasing),
+                        animation = tween(durationMillis = 7600 + stagger, easing = LinearEasing),
                         repeatMode = RepeatMode.Restart
                     ),
                     label = "badge_spin"
                 )
                 val pulse by infinite.animateFloat(
-                    initialValue = 0.97f,
-                    targetValue = 1.04f,
+                    initialValue = 0.92f,
+                    targetValue = 1.09f,
                     animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
+                        animation = tween(durationMillis = 1900 + (stagger / 2), easing = FastOutSlowInEasing),
                         repeatMode = RepeatMode.Reverse
                     ),
                     label = "spin_pulse"
                 )
                 badgeRotation = rot
-                badgeScale = 1f
+                badgeScale = 0.97f + (pulse - 0.92f) * 0.28f
                 iconScale = pulse
                 iconRotation = 0f
                 iconTranslationY = 0f
             }
             ExpressiveIconMotion.BREATHE_PULSE -> {
                 val pulse by infinite.animateFloat(
-                    initialValue = 0.95f,
-                    targetValue = 1.06f,
+                    initialValue = 0.90f,
+                    targetValue = 1.11f,
                     animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = cycleDuration / 2, easing = FastOutSlowInEasing),
+                        animation = tween(durationMillis = 1850 + (stagger / 2), easing = FastOutSlowInEasing),
                         repeatMode = RepeatMode.Reverse
                     ),
                     label = "breathe_scale"
                 )
                 val gentleTurn by infinite.animateFloat(
-                    initialValue = -7f,
-                    targetValue = 7f,
+                    initialValue = -18f,
+                    targetValue = 18f,
                     animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = cycleDuration, easing = FastOutSlowInEasing),
+                        animation = tween(durationMillis = 2600 + stagger, easing = FastOutSlowInEasing),
                         repeatMode = RepeatMode.Reverse
                     ),
                     label = "breathe_turn"
                 )
                 badgeRotation = gentleTurn
-                badgeScale = 0.98f + (pulse - 0.95f) * 0.35f
+                badgeScale = 0.94f + (pulse - 0.90f) * 0.45f
                 iconScale = pulse
-                iconRotation = 0f
+                iconRotation = gentleTurn * 0.35f
                 iconTranslationY = 0f
             }
             ExpressiveIconMotion.PENDULUM_TILT -> {
                 val tilt by infinite.animateFloat(
-                    initialValue = -8f,
-                    targetValue = 8f,
+                    initialValue = -14f,
+                    targetValue = 14f,
                     animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 2800 + (phaseOffsetMs % 900), easing = FastOutSlowInEasing),
+                        animation = tween(durationMillis = 1800 + (stagger / 2), easing = FastOutSlowInEasing),
                         repeatMode = RepeatMode.Reverse
                     ),
                     label = "pendulum_tilt"
                 )
                 val badgeSway by infinite.animateFloat(
-                    initialValue = -6f,
-                    targetValue = 6f,
+                    initialValue = -20f,
+                    targetValue = 20f,
                     animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 3800 + (phaseOffsetMs % 700), easing = FastOutSlowInEasing),
+                        animation = tween(durationMillis = 2400 + stagger, easing = FastOutSlowInEasing),
                         repeatMode = RepeatMode.Reverse
                     ),
                     label = "badge_sway"
                 )
+                val pop by infinite.animateFloat(
+                    initialValue = 0.95f,
+                    targetValue = 1.07f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1800 + (stagger / 2), easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "pendulum_pop"
+                )
                 badgeRotation = badgeSway
-                badgeScale = 1f
-                iconScale = 1f
+                badgeScale = pop
+                iconScale = pop
                 iconRotation = tilt
                 iconTranslationY = 0f
             }
             ExpressiveIconMotion.FLOAT_BOB -> {
                 val bob by infinite.animateFloat(
-                    initialValue = -1.8f,
-                    targetValue = 1.8f,
+                    initialValue = -3.8f,
+                    targetValue = 3.8f,
                     animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 2500 + (phaseOffsetMs % 800), easing = FastOutSlowInEasing),
+                        animation = tween(durationMillis = 1650 + (stagger / 2), easing = FastOutSlowInEasing),
                         repeatMode = RepeatMode.Reverse
                     ),
                     label = "float_bob"
                 )
                 val spin by infinite.animateFloat(
-                    initialValue = -10f,
-                    targetValue = 10f,
+                    initialValue = -22f,
+                    targetValue = 22f,
                     animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 4400, easing = FastOutSlowInEasing),
+                        animation = tween(durationMillis = 2700 + stagger, easing = FastOutSlowInEasing),
                         repeatMode = RepeatMode.Reverse
                     ),
                     label = "float_badge_rot"
                 )
+                val pulse by infinite.animateFloat(
+                    initialValue = 0.94f,
+                    targetValue = 1.06f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 2100, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "float_pulse"
+                )
                 badgeRotation = spin
-                badgeScale = 1f
-                iconScale = 1f
+                badgeScale = pulse
+                iconScale = pulse
                 iconRotation = 0f
                 iconTranslationY = bob
             }
@@ -418,9 +436,11 @@ fun ExpressiveSettingsTallHeroTile(
     onLongClick: (() -> Unit)? = null,
     reducedMotion: Boolean = LocalReducedMotion.current,
     phaseOffsetMs: Int = 0,
-    badgeSizeDp: Dp = 64.dp,
-    iconSizeDp: Dp = 30.dp,
-    titleSizeSp: Float = 24f,
+    badgeSizeDp: Dp = 50.dp,
+    iconSizeDp: Dp = 24.dp,
+    titleSizeSp: Float = 19.5f,
+    minHeightDp: Dp = 182.dp,
+    cornerRadiusDp: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -430,8 +450,7 @@ fun ExpressiveSettingsTallHeroTile(
         animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.72f, stiffness = 520f),
         label = "settings_hero_tile_scale"
     )
-    val isAmoled = LocalIsAmoledBlack.current
-    val shape = RoundedCornerShape(30.dp)
+    val shape = RoundedCornerShape(cornerRadiusDp)
     val gradient = remember(colors.containerTop, colors.containerBottom) {
         Brush.verticalGradient(listOf(colors.containerTop, colors.containerBottom))
     }
@@ -439,11 +458,7 @@ fun ExpressiveSettingsTallHeroTile(
     Surface(
         color = Color.Transparent,
         shape = shape,
-        border = if (isAmoled || colors.borderColor.alpha > 0.01f) {
-            BorderStroke(1.dp, colors.borderColor)
-        } else {
-            null
-        },
+        border = null,
         modifier = modifier
             .graphicsLayer {
                 scaleX = scale
@@ -462,8 +477,8 @@ fun ExpressiveSettingsTallHeroTile(
             verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 246.dp)
-                .padding(horizontal = 20.dp, vertical = 20.dp)
+                .heightIn(min = minHeightDp)
+                .padding(horizontal = 15.dp, vertical = 14.dp)
         ) {
             ExpressiveAnimatedIconBadge(
                 icon = icon,
@@ -477,16 +492,16 @@ fun ExpressiveSettingsTallHeroTile(
                 phaseOffsetMs = phaseOffsetMs
             )
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(10.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = title,
                     fontFamily = OutfitFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = titleSizeSp.sp,
                     lineHeight = (titleSizeSp + 4f).sp,
-                    letterSpacing = (-0.4).sp,
+                    letterSpacing = (-0.3).sp,
                     color = colors.titleColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -496,10 +511,10 @@ fun ExpressiveSettingsTallHeroTile(
                         text = valueSummary,
                         fontFamily = PlusJakartaSansFontFamily,
                         fontWeight = FontWeight.Normal,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
                         color = colors.valueColor,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -527,8 +542,10 @@ fun ExpressiveSettingsGridTile(
     phaseOffsetMs: Int = 0,
     highlightBadgeText: String? = null,
     showChevron: Boolean = false,
-    minHeightDp: Dp = 118.dp,
-    cornerRadiusDp: Dp = 26.dp,
+    minHeightDp: Dp = 86.dp,
+    badgeSizeDp: Dp = 40.dp,
+    iconSizeDp: Dp = 19.dp,
+    cornerRadiusDp: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -538,7 +555,6 @@ fun ExpressiveSettingsGridTile(
         animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.72f, stiffness = 520f),
         label = "settings_tile_scale"
     )
-    val isAmoled = LocalIsAmoledBlack.current
     val shape = RoundedCornerShape(cornerRadiusDp)
     val gradient = remember(colors.containerTop, colors.containerBottom) {
         Brush.verticalGradient(listOf(colors.containerTop, colors.containerBottom))
@@ -547,11 +563,7 @@ fun ExpressiveSettingsGridTile(
     Surface(
         color = Color.Transparent,
         shape = shape,
-        border = if (isAmoled || colors.borderColor.alpha > 0.01f) {
-            BorderStroke(1.dp, colors.borderColor)
-        } else {
-            null
-        },
+        border = null,
         modifier = modifier
             .graphicsLayer {
                 scaleX = scale
@@ -571,7 +583,7 @@ fun ExpressiveSettingsGridTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = minHeightDp)
-                .padding(horizontal = 18.dp, vertical = 18.dp)
+                .padding(horizontal = 13.dp, vertical = 11.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -584,8 +596,8 @@ fun ExpressiveSettingsGridTile(
                     motion = motion,
                     badgeColor = colors.badge,
                     iconTint = colors.iconTint,
-                    sizeDp = 52.dp,
-                    iconSizeDp = 24.dp,
+                    sizeDp = badgeSizeDp,
+                    iconSizeDp = iconSizeDp,
                     reducedMotion = reducedMotion,
                     phaseOffsetMs = phaseOffsetMs
                 )
@@ -609,23 +621,23 @@ fun ExpressiveSettingsGridTile(
                         imageVector = VishIcons.ChevronRight,
                         contentDescription = null,
                         tint = colors.valueColor.copy(alpha = 0.85f),
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(8.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = title,
                     fontFamily = OutfitFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    lineHeight = 22.sp,
+                    fontSize = 15.5.sp,
+                    lineHeight = 19.sp,
                     letterSpacing = (-0.2).sp,
                     color = colors.titleColor,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (valueSummary.isNotBlank()) {
@@ -633,8 +645,8 @@ fun ExpressiveSettingsGridTile(
                         text = valueSummary,
                         fontFamily = PlusJakartaSansFontFamily,
                         fontWeight = FontWeight.Normal,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
                         color = colors.valueColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -663,7 +675,10 @@ fun ExpressiveSettingsWideTile(
     reducedMotion: Boolean = LocalReducedMotion.current,
     phaseOffsetMs: Int = 0,
     trailingBadgeText: String? = null,
-    cornerRadiusDp: Dp = 28.dp,
+    minHeightDp: Dp = 74.dp,
+    badgeSizeDp: Dp = 46.dp,
+    iconSizeDp: Dp = 22.dp,
+    cornerRadiusDp: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -673,7 +688,6 @@ fun ExpressiveSettingsWideTile(
         animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.72f, stiffness = 520f),
         label = "settings_wide_tile_scale"
     )
-    val isAmoled = LocalIsAmoledBlack.current
     val shape = RoundedCornerShape(cornerRadiusDp)
     val gradient = remember(colors.containerTop, colors.containerBottom) {
         Brush.verticalGradient(listOf(colors.containerTop, colors.containerBottom))
@@ -682,11 +696,7 @@ fun ExpressiveSettingsWideTile(
     Surface(
         color = Color.Transparent,
         shape = shape,
-        border = if (isAmoled || colors.borderColor.alpha > 0.01f) {
-            BorderStroke(1.dp, colors.borderColor)
-        } else {
-            null
-        },
+        border = null,
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
@@ -704,11 +714,11 @@ fun ExpressiveSettingsWideTile(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 98.dp)
-                .padding(horizontal = 20.dp, vertical = 18.dp)
+                .heightIn(min = minHeightDp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             ExpressiveAnimatedIconBadge(
                 icon = icon,
@@ -716,23 +726,23 @@ fun ExpressiveSettingsWideTile(
                 motion = motion,
                 badgeColor = colors.badge,
                 iconTint = colors.iconTint,
-                sizeDp = 58.dp,
-                iconSizeDp = 27.dp,
+                sizeDp = badgeSizeDp,
+                iconSizeDp = iconSizeDp,
                 reducedMotion = reducedMotion,
                 phaseOffsetMs = phaseOffsetMs
             )
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
                     text = title,
                     fontFamily = OutfitFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    lineHeight = 24.sp,
-                    letterSpacing = (-0.3).sp,
+                    fontSize = 17.sp,
+                    lineHeight = 21.sp,
+                    letterSpacing = (-0.2).sp,
                     color = colors.titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -742,10 +752,10 @@ fun ExpressiveSettingsWideTile(
                         text = valueSummary,
                         fontFamily = PlusJakartaSansFontFamily,
                         fontWeight = FontWeight.Normal,
-                        fontSize = 13.5.sp,
-                        lineHeight = 19.sp,
+                        fontSize = 12.5.sp,
+                        lineHeight = 16.sp,
                         color = colors.valueColor,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -772,7 +782,7 @@ fun ExpressiveSettingsWideTile(
                 imageVector = VishIcons.ChevronRight,
                 contentDescription = null,
                 tint = colors.valueColor.copy(alpha = 0.85f),
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
     }
@@ -794,6 +804,7 @@ fun ExpressiveSettingsCapsuleTile(
     onLongClick: (() -> Unit)? = null,
     reducedMotion: Boolean = LocalReducedMotion.current,
     phaseOffsetMs: Int = 0,
+    minHeightDp: Dp = 58.dp,
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -803,7 +814,6 @@ fun ExpressiveSettingsCapsuleTile(
         animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.72f, stiffness = 520f),
         label = "settings_capsule_tile_scale"
     )
-    val isAmoled = LocalIsAmoledBlack.current
     val shape = RoundedCornerShape(50)
     val gradient = remember(colors.containerTop, colors.containerBottom) {
         Brush.verticalGradient(listOf(colors.containerTop, colors.containerBottom))
@@ -812,11 +822,7 @@ fun ExpressiveSettingsCapsuleTile(
     Surface(
         color = Color.Transparent,
         shape = shape,
-        border = if (isAmoled || colors.borderColor.alpha > 0.01f) {
-            BorderStroke(1.dp, colors.borderColor)
-        } else {
-            null
-        },
+        border = null,
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
@@ -834,11 +840,11 @@ fun ExpressiveSettingsCapsuleTile(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 66.dp)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .heightIn(min = minHeightDp)
+                .padding(horizontal = 14.dp, vertical = 9.dp)
         ) {
             ExpressiveAnimatedIconBadge(
                 icon = icon,
@@ -846,8 +852,8 @@ fun ExpressiveSettingsCapsuleTile(
                 motion = motion,
                 badgeColor = colors.badge,
                 iconTint = colors.iconTint,
-                sizeDp = 42.dp,
-                iconSizeDp = 20.dp,
+                sizeDp = 38.dp,
+                iconSizeDp = 18.dp,
                 reducedMotion = reducedMotion,
                 phaseOffsetMs = phaseOffsetMs
             )

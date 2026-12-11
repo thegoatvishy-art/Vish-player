@@ -632,9 +632,9 @@ fun SubtitlesSettingsSection(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+            color = settingsNestedContainerColor(),
             shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+            border = null,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
@@ -828,9 +828,9 @@ private fun SubtitleColorBallCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        color = settingsNestedContainerColor(),
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        border = null,
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)

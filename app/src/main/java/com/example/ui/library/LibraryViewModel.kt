@@ -48,6 +48,7 @@ import com.example.data.model.VideoPlayerButtonConfig
 import com.example.data.model.VideoPlayerControlButtonId
 import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SearchCategory
+import com.example.data.model.SettingsCardStylePreset
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.StreamUrlValidator
@@ -1561,6 +1562,26 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun setSettingsCardsCornerRadiusDp(radiusDp: Int) {
         viewModelScope.launch { prefsRepository.setSettingsCardsCornerRadiusDp(radiusDp) }
+    }
+
+    fun setSettingsCardStylePreset(preset: SettingsCardStylePreset) {
+        viewModelScope.launch { prefsRepository.setSettingsCardStylePreset(preset) }
+    }
+
+    fun setSettingsCardHeightScale(scale: Float) {
+        viewModelScope.launch { prefsRepository.setSettingsCardHeightScale(scale) }
+    }
+
+    fun setSettingsCardWidthScale(scale: Float) {
+        viewModelScope.launch { prefsRepository.setSettingsCardWidthScale(scale) }
+    }
+
+    fun setSettingsCardColorIntensity(intensity: Float) {
+        viewModelScope.launch { prefsRepository.setSettingsCardColorIntensity(intensity) }
+    }
+
+    fun resetSettingsCardsCustomization() {
+        viewModelScope.launch { prefsRepository.resetSettingsCardsCustomization() }
     }
 
     fun setSettingsLayoutCornerRadiusDp(radiusDp: Int) {

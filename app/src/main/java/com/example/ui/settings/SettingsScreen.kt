@@ -2,19 +2,18 @@ package com.example.ui.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -50,14 +49,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.local.PlayerPreferences
+import com.example.data.model.SettingsCardStylePreset
 import com.example.data.model.SettingsCategory
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryViewModel
@@ -67,12 +70,10 @@ import com.example.update.UpdateCheckStatus
 import com.example.update.UpdateUiState
 
 /**
- * Restored original VISH PLAYER Settings Home screen matching Reference Image 1:
- * - Clean native theme background (Light, Dark, System, AMOLED Black) — zero Glass or opacity.
- * - Top bar with Back arrow on left, circular tonal Search button on right, and bold Outfit "Settings" title.
- * - Full-width Appearance banner card with scalloped live-animated organic icon badge.
- * - Spacious two-column expressive rounded tonal cards with live-animated organic icon badges for all categories.
- * - Card corner radius is controlled independently by [PlayerPreferences.settingsCardsCornerRadiusDp].
+ * Look 1 VISH PLAYER Settings Home screen — faithful to the confirmed asymmetric Material You
+ * Expressive Bento mockup across Light, Dark, System, and AMOLED Black themes, plus a live
+ * top-bar Cards Settings sheet allowing real-time adjustment of style (Bento, Rectangle, Square,
+ * Compact), vertical height, horizontal width, corner radius, and background color intensity.
  */
 @Composable
 fun SettingsScreen(
@@ -88,15 +89,27 @@ fun SettingsScreen(
     val prefs = uiState.preferences
     val reducedMotion = prefs.reducedMotion
     val cardCornerDp = prefs.settingsCardsCornerRadiusDp.dp
+    val stylePreset = prefs.settingsCardStylePreset
+    val heightScale = prefs.settingsCardHeightScale.coerceIn(
+        PlayerPreferences.MIN_SETTINGS_CARD_HEIGHT_SCALE,
+        PlayerPreferences.MAX_SETTINGS_CARD_HEIGHT_SCALE
+    )
+    val widthScale = prefs.settingsCardWidthScale.coerceIn(
+        PlayerPreferences.MIN_SETTINGS_CARD_WIDTH_SCALE,
+        PlayerPreferences.MAX_SETTINGS_CARD_WIDTH_SCALE
+    )
+    val colorIntensity = prefs.settingsCardColorIntensity.coerceIn(
+        PlayerPreferences.MIN_SETTINGS_CARD_COLOR_INTENSITY,
+        PlayerPreferences.MAX_SETTINGS_CARD_COLOR_INTENSITY
+    )
 
-    var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showCardsCustomizer by rememberSaveable { mutableStateOf(false) }
     val searchResults = remember(searchQuery) { SettingsSearchIndex.search(searchQuery) }
     val isSearching = searchQuery.isNotBlank()
 
-    BackHandler(enabled = searchExpanded || isSearching) {
+    BackHandler(enabled = isSearching) {
         searchQuery = ""
-        searchExpanded = false
     }
 
     val openCategoryTarget: (SettingsCategory) -> Unit = { category ->
@@ -108,13 +121,31 @@ fun SettingsScreen(
         }
     }
 
-    val appearanceBannerColors = rememberSettingsHomeBannerColors()
-    val gridCardColors = rememberSettingsHomeGridColors()
-    val highlightCardColors = rememberSettingsHomeHighlightColors()
+    // Derived live tile geometry matching Look 1 compact proportions at default (BENTO, 1.0x)
+    val compactFactor = if (stylePreset == SettingsCardStylePreset.COMPACT) 0.86f else 1.0f
+    val tileGapDp: Dp = if (stylePreset == SettingsCardStylePreset.COMPACT) 8.dp else 10.dp
+    val stackedHeightDp: Dp = (86f * compactFactor * heightScale).dp.coerceIn(68.dp, 142.dp)
+    val heroHeightDp: Dp = (stackedHeightDp * 2) + tileGapDp
+    val wideBannerHeightDp: Dp = (70f * compactFactor * heightScale).dp.coerceIn(58.dp, 120.dp)
+    val pairedHeightDp: Dp = when (stylePreset) {
+        SettingsCardStylePreset.SQUARE -> (138f * heightScale).dp.coerceIn(100.dp, 204.dp)
+        SettingsCardStylePreset.RECTANGLE -> (74f * heightScale).dp.coerceIn(62.dp, 120.dp)
+        SettingsCardStylePreset.COMPACT -> (80f * heightScale).dp.coerceIn(66.dp, 126.dp)
+        SettingsCardStylePreset.BENTO -> (90f * heightScale).dp.coerceIn(70.dp, 146.dp)
+    }
+    val capsuleHeightDp: Dp = (54f * compactFactor * heightScale).dp.coerceIn(48.dp, 88.dp)
+    val tileBadgeDp: Dp = if (stylePreset == SettingsCardStylePreset.COMPACT) 36.dp else 40.dp
+    val tileIconDp: Dp = if (stylePreset == SettingsCardStylePreset.COMPACT) 17.dp else 19.dp
+
+    val canvasColor = rememberLook1CanvasColor(colorIntensity)
+    val heroCardColors = rememberLook1HeroTileColors(colorIntensity)
+    val standardCardColors = rememberLook1StandardTileColors(colorIntensity)
+    val featuredBannerColors = rememberLook1FeaturedBannerColors(colorIntensity)
+    val updateHighlightColors = rememberLook1HighlightBannerColors()
 
     ProvideSettingsSurfaceStyleMetrics(preferences = prefs) {
         Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = canvasColor,
             contentWindowInsets = WindowInsets.safeDrawing
         ) { innerPadding ->
             Box(
@@ -125,22 +156,23 @@ fun SettingsScreen(
             ) {
                 LazyColumn(
                     contentPadding = PaddingValues(
-                        start = 18.dp,
-                        end = 18.dp,
-                        top = 10.dp,
-                        bottom = 36.dp
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 8.dp,
+                        bottom = 32.dp
                     ),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(tileGapDp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxSize()
                         .widthIn(max = 660.dp)
                         .navigationBarsPadding()
                         .testTag("settings_home_list")
                 ) {
-                    // Top action bar (Back on left, circular Search toggle on right) + Display Title
+                    // Top bar: Back arrow + bold Outfit "Settings" on left, Cards Settings tune button on right
                     item(key = "settings_header") {
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -148,74 +180,69 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                IconButton(
-                                    onClick = onBack,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("settings_back_button")
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = stringResource(R.string.action_back),
-                                        tint = MaterialTheme.colorScheme.onBackground,
-                                        modifier = Modifier.size(24.dp)
+                                    IconButton(
+                                        onClick = onBack,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("settings_back_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = stringResource(R.string.action_back),
+                                            tint = MaterialTheme.colorScheme.onBackground,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+
+                                    Text(
+                                        text = stringResource(R.string.settings_title),
+                                        fontFamily = OutfitFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 27.sp,
+                                        lineHeight = 32.sp,
+                                        letterSpacing = (-0.4).sp,
+                                        color = MaterialTheme.colorScheme.onBackground
                                     )
                                 }
 
                                 Surface(
-                                    onClick = {
-                                        if (searchExpanded && searchQuery.isNotEmpty()) {
-                                            searchQuery = ""
-                                        }
-                                        searchExpanded = !searchExpanded
-                                    },
+                                    onClick = { showCardsCustomizer = true },
                                     shape = CircleShape,
-                                    color = if (searchExpanded) {
+                                    color = if (showCardsCustomizer) {
                                         MaterialTheme.colorScheme.primaryContainer
                                     } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                        standardCardColors.containerTop
                                     },
+                                    border = null,
                                     modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("settings_search_toggle")
+                                        .size(46.dp)
+                                        .testTag("settings_cards_customizer_button")
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
-                                            contentDescription = if (searchExpanded) "Close search" else "Search settings",
-                                            tint = if (searchExpanded) {
+                                            imageVector = VishIcons.Tune,
+                                            contentDescription = "Cards settings",
+                                            tint = if (showCardsCustomizer) {
                                                 MaterialTheme.colorScheme.onPrimaryContainer
                                             } else {
                                                 MaterialTheme.colorScheme.onSurface
                                             },
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(21.dp)
                                         )
                                     }
                                 }
                             }
 
-                            Text(
-                                text = stringResource(R.string.settings_title),
-                                fontFamily = OutfitFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 34.sp,
-                                lineHeight = 40.sp,
-                                letterSpacing = (-0.6).sp,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.padding(horizontal = 4.dp)
+                            SettingsSearchBar(
+                                query = searchQuery,
+                                containerColor = standardCardColors.containerTop,
+                                onQueryChange = { searchQuery = it },
+                                onClear = { searchQuery = "" }
                             )
-
-                            AnimatedVisibility(
-                                visible = searchExpanded || isSearching,
-                                enter = expandVertically() + fadeIn(),
-                                exit = shrinkVertically() + fadeOut()
-                            ) {
-                                SettingsSearchBar(
-                                    query = searchQuery,
-                                    onQueryChange = { searchQuery = it },
-                                    onClear = { searchQuery = "" }
-                                )
-                            }
                         }
                     }
 
@@ -234,9 +261,9 @@ fun SettingsScreen(
                             items(searchResults, key = { it.id }) { entry ->
                                 SettingsSearchResultRow(
                                     entry = entry,
+                                    containerColor = standardCardColors.containerTop,
                                     onClick = {
                                         searchQuery = ""
-                                        searchExpanded = false
                                         when (val target = entry.target) {
                                             is SettingsSearchTarget.Category -> openCategoryTarget(target.category)
                                             SettingsSearchTarget.Updates -> onOpenUpdates()
@@ -248,296 +275,446 @@ fun SettingsScreen(
                             }
                         }
                     } else {
+                        val accentSummary = if (prefs.dynamicColor) "Material You" else prefs.accentPreset.label
+                        val blacklistedCount = prefs.blacklistedFolderIds.size
+                        val supportedCount = uiState.codecCapabilitiesCatalog.count { it.supportTier.isSupported }
+                        val hasUpdate = updateUiState.status == UpdateCheckStatus.UPDATE_AVAILABLE
+                        val rowWidthModifier = Modifier.fillMaxWidth(widthScale)
+
                         // SECTION 1: UI & Appearance
                         item(key = "section_ui_appearance") {
-                            ExpressiveSettingsSectionHeader("UI & Appearance")
-                        }
-
-                        // 1. Appearance — Original full-width expressive horizontal banner
-                        item(key = "card_appearance_wide") {
-                            val accentSummary = if (prefs.dynamicColor) {
-                                "Material You"
-                            } else {
-                                prefs.accentPreset.label
-                            }
-                            ExpressiveSettingsWideTile(
-                                title = SettingsCategory.APPEARANCE.title,
-                                valueSummary = "${prefs.globalAppearanceMode.label} • ${prefs.themeMode.label} • $accentSummary",
-                                icon = VishIcons.Palette,
-                                badgeStyle = ExpressiveBadgeStyle.SCALLOPED_COOKIE,
-                                motion = ExpressiveIconMotion.GENTLE_SPIN,
-                                colors = appearanceBannerColors,
-                                cornerRadiusDp = cardCornerDp,
-                                reducedMotion = reducedMotion,
-                                phaseOffsetMs = 0,
-                                onClick = { openCategoryTarget(SettingsCategory.APPEARANCE) },
-                                modifier = Modifier.testTag("settings_card_appearance")
+                            ExpressiveSettingsSectionHeader(
+                                title = "UI & Appearance",
+                                modifier = rowWidthModifier
                             )
                         }
 
-                        // 2. Customization + 3. Layouts (2-column spacious grid row)
-                        item(key = "row_customization_layouts") {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                ExpressiveSettingsGridTile(
-                                    title = SettingsCategory.CUSTOMIZATION.title,
-                                    valueSummary = prefs.customSeekBarStyle.label,
-                                    icon = VishIcons.Tune,
-                                    badgeStyle = ExpressiveBadgeStyle.STARBURST,
+                        if (stylePreset == SettingsCardStylePreset.BENTO || stylePreset == SettingsCardStylePreset.COMPACT) {
+                            // Exact Look 1 Asymmetric Bento Trio: Compact tall Appearance hero + 2 stacked right rectangles
+                            item(key = "bento_ui_appearance") {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(tileGapDp),
+                                    modifier = rowWidthModifier.height(IntrinsicSize.Min)
+                                ) {
+                                    ExpressiveSettingsTallHeroTile(
+                                        title = SettingsCategory.APPEARANCE.title,
+                                        valueSummary = "${prefs.globalAppearanceMode.label} • $accentSummary",
+                                        icon = VishIcons.Palette,
+                                        badgeStyle = ExpressiveBadgeStyle.CLOVER,
+                                        motion = ExpressiveIconMotion.GENTLE_SPIN,
+                                        colors = heroCardColors,
+                                        minHeightDp = heroHeightDp,
+                                        cornerRadiusDp = cardCornerDp,
+                                        reducedMotion = reducedMotion,
+                                        phaseOffsetMs = 0,
+                                        onClick = { openCategoryTarget(SettingsCategory.APPEARANCE) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .testTag("settings_card_appearance")
+                                    )
+
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(tileGapDp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        ExpressiveSettingsGridTile(
+                                            title = SettingsCategory.CUSTOMIZATION.title,
+                                            valueSummary = "",
+                                            icon = VishIcons.Tune,
+                                            badgeStyle = ExpressiveBadgeStyle.STARBURST,
+                                            motion = ExpressiveIconMotion.BREATHE_PULSE,
+                                            colors = standardCardColors,
+                                            minHeightDp = stackedHeightDp,
+                                            badgeSizeDp = tileBadgeDp,
+                                            iconSizeDp = tileIconDp,
+                                            cornerRadiusDp = cardCornerDp,
+                                            reducedMotion = reducedMotion,
+                                            phaseOffsetMs = 320,
+                                            onClick = { openCategoryTarget(SettingsCategory.CUSTOMIZATION) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("settings_card_customization")
+                                        )
+                                        ExpressiveSettingsGridTile(
+                                            title = SettingsCategory.LAYOUTS.title,
+                                            valueSummary = "",
+                                            icon = VishIcons.DockView,
+                                            badgeStyle = ExpressiveBadgeStyle.CLOVER,
+                                            motion = ExpressiveIconMotion.PENDULUM_TILT,
+                                            colors = standardCardColors,
+                                            minHeightDp = stackedHeightDp,
+                                            badgeSizeDp = tileBadgeDp,
+                                            iconSizeDp = tileIconDp,
+                                            cornerRadiusDp = cardCornerDp,
+                                            reducedMotion = reducedMotion,
+                                            phaseOffsetMs = 640,
+                                            onClick = { openCategoryTarget(SettingsCategory.LAYOUTS) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("settings_card_layouts")
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            // Rectangle or Square Preset Layout for UI & Appearance
+                            item(key = "preset_appearance_banner") {
+                                ExpressiveSettingsWideTile(
+                                    title = SettingsCategory.APPEARANCE.title,
+                                    valueSummary = "${prefs.globalAppearanceMode.label} • $accentSummary",
+                                    icon = VishIcons.Palette,
+                                    badgeStyle = ExpressiveBadgeStyle.CLOVER,
                                     motion = ExpressiveIconMotion.GENTLE_SPIN,
-                                    colors = gridCardColors,
+                                    colors = heroCardColors,
+                                    minHeightDp = wideBannerHeightDp,
                                     cornerRadiusDp = cardCornerDp,
-                                    minHeightDp = 154.dp,
                                     reducedMotion = reducedMotion,
-                                    phaseOffsetMs = 350,
-                                    onClick = { openCategoryTarget(SettingsCategory.CUSTOMIZATION) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("settings_card_customization")
+                                    phaseOffsetMs = 0,
+                                    onClick = { openCategoryTarget(SettingsCategory.APPEARANCE) },
+                                    modifier = rowWidthModifier.testTag("settings_card_appearance")
                                 )
-                                ExpressiveSettingsGridTile(
-                                    title = SettingsCategory.LAYOUTS.title,
-                                    valueSummary = "Dock • Mini • Pill",
-                                    icon = VishIcons.DockView,
-                                    badgeStyle = ExpressiveBadgeStyle.SCALLOPED_COOKIE,
-                                    motion = ExpressiveIconMotion.PENDULUM_TILT,
-                                    colors = gridCardColors,
-                                    cornerRadiusDp = cardCornerDp,
-                                    minHeightDp = 154.dp,
-                                    reducedMotion = reducedMotion,
-                                    phaseOffsetMs = 700,
-                                    onClick = { openCategoryTarget(SettingsCategory.LAYOUTS) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("settings_card_layouts")
-                                )
+                            }
+                            item(key = "preset_customization_layouts") {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(tileGapDp),
+                                    modifier = rowWidthModifier
+                                ) {
+                                    ExpressiveSettingsGridTile(
+                                        title = SettingsCategory.CUSTOMIZATION.title,
+                                        valueSummary = if (stylePreset == SettingsCardStylePreset.SQUARE) prefs.customSeekBarStyle.label else "",
+                                        icon = VishIcons.Tune,
+                                        badgeStyle = ExpressiveBadgeStyle.STARBURST,
+                                        motion = ExpressiveIconMotion.BREATHE_PULSE,
+                                        colors = standardCardColors,
+                                        minHeightDp = pairedHeightDp,
+                                        badgeSizeDp = tileBadgeDp,
+                                        iconSizeDp = tileIconDp,
+                                        cornerRadiusDp = cardCornerDp,
+                                        reducedMotion = reducedMotion,
+                                        phaseOffsetMs = 320,
+                                        onClick = { openCategoryTarget(SettingsCategory.CUSTOMIZATION) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("settings_card_customization")
+                                    )
+                                    ExpressiveSettingsGridTile(
+                                        title = SettingsCategory.LAYOUTS.title,
+                                        valueSummary = if (stylePreset == SettingsCardStylePreset.SQUARE) "Dock • Mini • Pill" else "",
+                                        icon = VishIcons.DockView,
+                                        badgeStyle = ExpressiveBadgeStyle.CLOVER,
+                                        motion = ExpressiveIconMotion.PENDULUM_TILT,
+                                        colors = standardCardColors,
+                                        minHeightDp = pairedHeightDp,
+                                        badgeSizeDp = tileBadgeDp,
+                                        iconSizeDp = tileIconDp,
+                                        cornerRadiusDp = cardCornerDp,
+                                        reducedMotion = reducedMotion,
+                                        phaseOffsetMs = 640,
+                                        onClick = { openCategoryTarget(SettingsCategory.LAYOUTS) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("settings_card_layouts")
+                                    )
+                                }
                             }
                         }
 
                         // SECTION 2: Playback & Controls
                         item(key = "section_playback_controls") {
-                            ExpressiveSettingsSectionHeader("Playback & Controls")
+                            ExpressiveSettingsSectionHeader(
+                                title = "Playback & Controls",
+                                modifier = rowWidthModifier
+                            )
                         }
 
-                        // 4. Video Player + 5. Music Player
-                        item(key = "row_video_music_player") {
+                        item(key = "banner_video_player") {
+                            ExpressiveSettingsWideTile(
+                                title = SettingsCategory.VIDEO_PLAYER.title,
+                                valueSummary = "Resume on • PiP • ${prefs.preferredAudioLanguage.uppercase()}",
+                                icon = VishIcons.Movie,
+                                badgeStyle = ExpressiveBadgeStyle.SCALLOPED_COOKIE,
+                                motion = ExpressiveIconMotion.GENTLE_SPIN,
+                                colors = featuredBannerColors,
+                                minHeightDp = wideBannerHeightDp,
+                                cornerRadiusDp = cardCornerDp,
+                                reducedMotion = reducedMotion,
+                                phaseOffsetMs = 200,
+                                onClick = { openCategoryTarget(SettingsCategory.VIDEO_PLAYER) },
+                                modifier = rowWidthModifier.testTag("settings_card_video_player")
+                            )
+                        }
+
+                        item(key = "row_music_subtitles") {
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                horizontalArrangement = Arrangement.spacedBy(tileGapDp),
+                                modifier = rowWidthModifier
                             ) {
                                 ExpressiveSettingsGridTile(
-                                    title = SettingsCategory.VIDEO_PLAYER.title,
-                                    valueSummary = "Resume • PiP • ${prefs.preferredAudioLanguage.uppercase()}",
-                                    icon = VishIcons.Movie,
-                                    badgeStyle = ExpressiveBadgeStyle.SCALLOPED_COOKIE,
-                                    motion = ExpressiveIconMotion.BREATHE_PULSE,
-                                    colors = gridCardColors,
-                                    cornerRadiusDp = cardCornerDp,
-                                    minHeightDp = 154.dp,
-                                    reducedMotion = reducedMotion,
-                                    phaseOffsetMs = 200,
-                                    onClick = { openCategoryTarget(SettingsCategory.VIDEO_PLAYER) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("settings_card_video_player")
-                                )
-                                ExpressiveSettingsGridTile(
                                     title = SettingsCategory.MUSIC_PLAYER.title,
-                                    valueSummary = "Mini • Lyrics • Gestures",
+                                    valueSummary = "",
                                     icon = VishIcons.Headphones,
                                     badgeStyle = ExpressiveBadgeStyle.SOFT_FLOWER,
                                     motion = ExpressiveIconMotion.FLOAT_BOB,
-                                    colors = gridCardColors,
+                                    colors = standardCardColors,
+                                    minHeightDp = pairedHeightDp,
+                                    badgeSizeDp = tileBadgeDp,
+                                    iconSizeDp = tileIconDp,
                                     cornerRadiusDp = cardCornerDp,
-                                    minHeightDp = 154.dp,
+                                    showChevron = true,
                                     reducedMotion = reducedMotion,
-                                    phaseOffsetMs = 550,
+                                    phaseOffsetMs = 450,
                                     onClick = { openCategoryTarget(SettingsCategory.MUSIC_PLAYER) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("settings_card_music_player")
                                 )
-                            }
-                        }
-
-                        // 6. Subtitles + 7. Folders
-                        item(key = "row_subtitles_folders") {
-                            val blacklistedCount = prefs.blacklistedFolderIds.size
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
                                 ExpressiveSettingsGridTile(
                                     title = SettingsCategory.SUBTITLES.title,
-                                    valueSummary = "${prefs.preferredSubtitleLanguage.uppercase()} • ${prefs.primarySubtitleStyle.fontSizeSp.toInt()}sp",
+                                    valueSummary = "",
                                     icon = VishIcons.Subtitles,
                                     badgeStyle = ExpressiveBadgeStyle.SQUIRCLE,
                                     motion = ExpressiveIconMotion.PENDULUM_TILT,
-                                    colors = gridCardColors,
+                                    colors = standardCardColors,
+                                    minHeightDp = pairedHeightDp,
+                                    badgeSizeDp = tileBadgeDp,
+                                    iconSizeDp = tileIconDp,
                                     cornerRadiusDp = cardCornerDp,
-                                    minHeightDp = 154.dp,
+                                    showChevron = true,
                                     reducedMotion = reducedMotion,
-                                    phaseOffsetMs = 900,
+                                    phaseOffsetMs = 780,
                                     onClick = { openCategoryTarget(SettingsCategory.SUBTITLES) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("settings_card_subtitles")
-                                )
-                                ExpressiveSettingsGridTile(
-                                    title = SettingsCategory.FOLDERS.title,
-                                    valueSummary = if (blacklistedCount > 0) "$blacklistedCount hidden" else "Scan & Cache",
-                                    icon = VishIcons.FolderOpen,
-                                    badgeStyle = ExpressiveBadgeStyle.CLOVER,
-                                    motion = ExpressiveIconMotion.BREATHE_PULSE,
-                                    colors = gridCardColors,
-                                    cornerRadiusDp = cardCornerDp,
-                                    minHeightDp = 154.dp,
-                                    reducedMotion = reducedMotion,
-                                    phaseOffsetMs = 1150,
-                                    onClick = { openCategoryTarget(SettingsCategory.FOLDERS) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("settings_card_folders")
                                 )
                             }
                         }
 
                         // SECTION 3: Library & Engine
                         item(key = "section_library_engine") {
-                            ExpressiveSettingsSectionHeader("Library & Engine")
+                            ExpressiveSettingsSectionHeader(
+                                title = "Library & Engine",
+                                modifier = rowWidthModifier
+                            )
                         }
 
-                        // 8. Codecs + 9. Backup & Restore
-                        item(key = "row_codecs_backup") {
-                            val supportedCount = uiState.codecCapabilitiesCatalog.count { it.supportTier.isSupported }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                ExpressiveSettingsGridTile(
-                                    title = SettingsCategory.CODECS.title,
-                                    valueSummary = "${prefs.defaultVideoDecoder.code} • $supportedCount codecs",
-                                    icon = VishIcons.Memory,
-                                    badgeStyle = ExpressiveBadgeStyle.STARBURST,
-                                    motion = ExpressiveIconMotion.GENTLE_SPIN,
-                                    colors = gridCardColors,
-                                    cornerRadiusDp = cardCornerDp,
-                                    minHeightDp = 154.dp,
-                                    reducedMotion = reducedMotion,
-                                    phaseOffsetMs = 420,
-                                    onClick = { openCategoryTarget(SettingsCategory.CODECS) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("settings_card_codecs")
-                                )
-                                ExpressiveSettingsGridTile(
+                        if (stylePreset == SettingsCardStylePreset.BENTO || stylePreset == SettingsCardStylePreset.COMPACT) {
+                            item(key = "bento_library_engine") {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(tileGapDp),
+                                    modifier = rowWidthModifier.height(IntrinsicSize.Min)
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(tileGapDp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        ExpressiveSettingsGridTile(
+                                            title = SettingsCategory.FOLDERS.title,
+                                            valueSummary = "",
+                                            icon = VishIcons.FolderOpen,
+                                            badgeStyle = ExpressiveBadgeStyle.CLOVER,
+                                            motion = ExpressiveIconMotion.BREATHE_PULSE,
+                                            colors = standardCardColors,
+                                            minHeightDp = stackedHeightDp,
+                                            badgeSizeDp = tileBadgeDp,
+                                            iconSizeDp = tileIconDp,
+                                            cornerRadiusDp = cardCornerDp,
+                                            reducedMotion = reducedMotion,
+                                            phaseOffsetMs = 260,
+                                            onClick = { openCategoryTarget(SettingsCategory.FOLDERS) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("settings_card_folders")
+                                        )
+                                        ExpressiveSettingsGridTile(
+                                            title = SettingsCategory.CODECS.title,
+                                            valueSummary = "",
+                                            icon = VishIcons.Memory,
+                                            badgeStyle = ExpressiveBadgeStyle.STARBURST,
+                                            motion = ExpressiveIconMotion.GENTLE_SPIN,
+                                            colors = standardCardColors,
+                                            minHeightDp = stackedHeightDp,
+                                            badgeSizeDp = tileBadgeDp,
+                                            iconSizeDp = tileIconDp,
+                                            cornerRadiusDp = cardCornerDp,
+                                            reducedMotion = reducedMotion,
+                                            phaseOffsetMs = 590,
+                                            onClick = { openCategoryTarget(SettingsCategory.CODECS) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("settings_card_codecs")
+                                        )
+                                    }
+
+                                    ExpressiveSettingsTallHeroTile(
+                                        title = SettingsCategory.BACKUP_RESTORE.title,
+                                        valueSummary = if (blacklistedCount > 0) "$blacklistedCount hidden • Export" else "Export • Restore",
+                                        icon = VishIcons.Storage,
+                                        badgeStyle = ExpressiveBadgeStyle.SOFT_FLOWER,
+                                        motion = ExpressiveIconMotion.FLOAT_BOB,
+                                        colors = heroCardColors,
+                                        minHeightDp = heroHeightDp,
+                                        titleSizeSp = 19f,
+                                        cornerRadiusDp = cardCornerDp,
+                                        reducedMotion = reducedMotion,
+                                        phaseOffsetMs = 880,
+                                        onClick = { openCategoryTarget(SettingsCategory.BACKUP_RESTORE) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .testTag("settings_card_backup_restore")
+                                    )
+                                }
+                            }
+                        } else {
+                            item(key = "preset_folders_codecs") {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(tileGapDp),
+                                    modifier = rowWidthModifier
+                                ) {
+                                    ExpressiveSettingsGridTile(
+                                        title = SettingsCategory.FOLDERS.title,
+                                        valueSummary = if (blacklistedCount > 0) "$blacklistedCount hidden" else "Scan & Cache",
+                                        icon = VishIcons.FolderOpen,
+                                        badgeStyle = ExpressiveBadgeStyle.CLOVER,
+                                        motion = ExpressiveIconMotion.BREATHE_PULSE,
+                                        colors = standardCardColors,
+                                        minHeightDp = pairedHeightDp,
+                                        badgeSizeDp = tileBadgeDp,
+                                        iconSizeDp = tileIconDp,
+                                        cornerRadiusDp = cardCornerDp,
+                                        reducedMotion = reducedMotion,
+                                        phaseOffsetMs = 260,
+                                        onClick = { openCategoryTarget(SettingsCategory.FOLDERS) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("settings_card_folders")
+                                    )
+                                    ExpressiveSettingsGridTile(
+                                        title = SettingsCategory.CODECS.title,
+                                        valueSummary = "${prefs.defaultVideoDecoder.code} • $supportedCount",
+                                        icon = VishIcons.Memory,
+                                        badgeStyle = ExpressiveBadgeStyle.STARBURST,
+                                        motion = ExpressiveIconMotion.GENTLE_SPIN,
+                                        colors = standardCardColors,
+                                        minHeightDp = pairedHeightDp,
+                                        badgeSizeDp = tileBadgeDp,
+                                        iconSizeDp = tileIconDp,
+                                        cornerRadiusDp = cardCornerDp,
+                                        reducedMotion = reducedMotion,
+                                        phaseOffsetMs = 590,
+                                        onClick = { openCategoryTarget(SettingsCategory.CODECS) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("settings_card_codecs")
+                                    )
+                                }
+                            }
+                            item(key = "preset_backup_banner") {
+                                ExpressiveSettingsWideTile(
                                     title = SettingsCategory.BACKUP_RESTORE.title,
                                     valueSummary = "Export • Restore",
                                     icon = VishIcons.Storage,
                                     badgeStyle = ExpressiveBadgeStyle.SOFT_FLOWER,
                                     motion = ExpressiveIconMotion.FLOAT_BOB,
-                                    colors = gridCardColors,
+                                    colors = heroCardColors,
+                                    minHeightDp = wideBannerHeightDp,
                                     cornerRadiusDp = cardCornerDp,
-                                    minHeightDp = 154.dp,
                                     reducedMotion = reducedMotion,
-                                    phaseOffsetMs = 820,
+                                    phaseOffsetMs = 880,
                                     onClick = { openCategoryTarget(SettingsCategory.BACKUP_RESTORE) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("settings_card_backup_restore")
+                                    modifier = rowWidthModifier.testTag("settings_card_backup_restore")
                                 )
                             }
                         }
 
                         // SECTION 4: Updates & Support
                         item(key = "section_updates_support") {
-                            ExpressiveSettingsSectionHeader("Updates & Support")
+                            ExpressiveSettingsSectionHeader(
+                                title = "Updates & Support",
+                                modifier = rowWidthModifier
+                            )
                         }
 
-                        // 10. Updates + 11. Connect
-                        item(key = "row_updates_connect") {
-                            val hasUpdate = updateUiState.status == UpdateCheckStatus.UPDATE_AVAILABLE
+                        item(key = "banner_updates") {
+                            ExpressiveSettingsWideTile(
+                                title = SettingsCategory.UPDATES.title,
+                                valueSummary = if (hasUpdate) "New version ready" else "Up to date",
+                                icon = VishIcons.Update,
+                                badgeStyle = ExpressiveBadgeStyle.STARBURST,
+                                motion = ExpressiveIconMotion.GENTLE_SPIN,
+                                colors = if (hasUpdate) updateHighlightColors else featuredBannerColors,
+                                trailingBadgeText = if (hasUpdate) "New" else null,
+                                minHeightDp = wideBannerHeightDp,
+                                cornerRadiusDp = cardCornerDp,
+                                reducedMotion = reducedMotion,
+                                phaseOffsetMs = 150,
+                                onClick = { openCategoryTarget(SettingsCategory.UPDATES) },
+                                modifier = rowWidthModifier.testTag("settings_card_updates")
+                            )
+                        }
+
+                        item(key = "row_connect_coffee") {
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                horizontalArrangement = Arrangement.spacedBy(tileGapDp),
+                                modifier = rowWidthModifier
                             ) {
-                                ExpressiveSettingsGridTile(
-                                    title = SettingsCategory.UPDATES.title,
-                                    valueSummary = if (hasUpdate) "Update available" else "Up to date",
-                                    icon = VishIcons.Update,
-                                    badgeStyle = ExpressiveBadgeStyle.CLOVER,
-                                    motion = ExpressiveIconMotion.GENTLE_SPIN,
-                                    colors = if (hasUpdate) highlightCardColors else gridCardColors,
-                                    cornerRadiusDp = cardCornerDp,
-                                    minHeightDp = 154.dp,
-                                    highlightBadgeText = if (hasUpdate) "New" else null,
-                                    reducedMotion = reducedMotion,
-                                    phaseOffsetMs = 150,
-                                    onClick = { openCategoryTarget(SettingsCategory.UPDATES) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("settings_card_updates")
-                                )
                                 ExpressiveSettingsGridTile(
                                     title = SettingsCategory.CONNECT.title,
                                     valueSummary = "Instagram • GitHub",
                                     icon = VishIcons.Person,
-                                    badgeStyle = ExpressiveBadgeStyle.STARBURST,
+                                    badgeStyle = ExpressiveBadgeStyle.CLOVER,
                                     motion = ExpressiveIconMotion.PENDULUM_TILT,
-                                    colors = gridCardColors,
+                                    colors = standardCardColors,
+                                    minHeightDp = pairedHeightDp,
+                                    badgeSizeDp = tileBadgeDp,
+                                    iconSizeDp = tileIconDp,
                                     cornerRadiusDp = cardCornerDp,
-                                    minHeightDp = 154.dp,
+                                    showChevron = true,
                                     reducedMotion = reducedMotion,
-                                    phaseOffsetMs = 640,
+                                    phaseOffsetMs = 520,
                                     onClick = { openCategoryTarget(SettingsCategory.CONNECT) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("settings_card_connect")
                                 )
-                            }
-                        }
-
-                        // 12. Buy Me a Coffee + 13. About
-                        item(key = "row_coffee_about") {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
                                 ExpressiveSettingsGridTile(
                                     title = SettingsCategory.BUY_ME_A_COFFEE.title,
-                                    valueSummary = "Support creator",
+                                    valueSummary = "Support VISH",
                                     icon = VishIcons.Coffee,
                                     badgeStyle = ExpressiveBadgeStyle.SOFT_FLOWER,
                                     motion = ExpressiveIconMotion.BREATHE_PULSE,
-                                    colors = gridCardColors,
+                                    colors = standardCardColors,
+                                    minHeightDp = pairedHeightDp,
+                                    badgeSizeDp = tileBadgeDp,
+                                    iconSizeDp = tileIconDp,
                                     cornerRadiusDp = cardCornerDp,
-                                    minHeightDp = 154.dp,
+                                    showChevron = true,
                                     reducedMotion = reducedMotion,
-                                    phaseOffsetMs = 980,
+                                    phaseOffsetMs = 940,
                                     onClick = { openCategoryTarget(SettingsCategory.BUY_ME_A_COFFEE) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("settings_card_buy_me_a_coffee")
                                 )
-                                ExpressiveSettingsGridTile(
-                                    title = SettingsCategory.ABOUT.title,
-                                    valueSummary = "Info • Feedback • Bug",
-                                    icon = VishIcons.Info,
-                                    badgeStyle = ExpressiveBadgeStyle.PEBBLE,
-                                    motion = ExpressiveIconMotion.FLOAT_BOB,
-                                    colors = gridCardColors,
-                                    cornerRadiusDp = cardCornerDp,
-                                    minHeightDp = 154.dp,
-                                    reducedMotion = reducedMotion,
-                                    phaseOffsetMs = 1260,
-                                    onClick = { openCategoryTarget(SettingsCategory.ABOUT) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("settings_card_about")
-                                )
                             }
+                        }
+
+                        item(key = "capsule_about") {
+                            ExpressiveSettingsCapsuleTile(
+                                title = SettingsCategory.ABOUT.title,
+                                trailingText = "Info • Feedback",
+                                icon = VishIcons.Info,
+                                badgeStyle = ExpressiveBadgeStyle.PEBBLE,
+                                motion = ExpressiveIconMotion.FLOAT_BOB,
+                                colors = standardCardColors,
+                                minHeightDp = capsuleHeightDp,
+                                reducedMotion = reducedMotion,
+                                phaseOffsetMs = 1180,
+                                onClick = { openCategoryTarget(SettingsCategory.ABOUT) },
+                                modifier = rowWidthModifier.testTag("settings_card_about")
+                            )
                         }
 
                         item(key = "settings_bottom_spacer") {
@@ -547,111 +724,223 @@ fun SettingsScreen(
                 }
             }
         }
+
+        if (showCardsCustomizer) {
+            SettingsCardsCustomizerSheet(
+                preferences = prefs,
+                onDismiss = { showCardsCustomizer = false },
+                onSelectStylePreset = { viewModel.setSettingsCardStylePreset(it) },
+                onHeightScaleChange = { viewModel.setSettingsCardHeightScale(it) },
+                onWidthScaleChange = { viewModel.setSettingsCardWidthScale(it) },
+                onCornerRadiusChange = { viewModel.setSettingsCardsCornerRadiusDp(it) },
+                onColorIntensityChange = { viewModel.setSettingsCardColorIntensity(it) },
+                onReset = { viewModel.resetSettingsCardsCustomization() }
+            )
+        }
     }
 }
 
 /**
- * Featured tonal Appearance banner colors matching Reference Image 1:
- * 100% opaque native Material 3 tonal surface elevated subtly with primary accent tint.
+ * Canvas color tuned to always maintain unmistakable contrast behind tile cards across
+ * Light Mode, Dark Mode, AMOLED Black, and any user-selected background color intensity (0..1).
  */
 @Composable
-private fun rememberSettingsHomeBannerColors(): ExpressiveTileColors {
+private fun rememberLook1CanvasColor(colorIntensity: Float): Color {
     val scheme = MaterialTheme.colorScheme
     val isAmoled = LocalIsAmoledBlack.current
-    val baseTop = if (isAmoled) {
-        lerp(scheme.surfaceContainerLow, scheme.primaryContainer, 0.22f).copy(alpha = 1f)
+    if (isAmoled) return Color.Black
+    val isDark = scheme.background.luminance() < 0.35f
+    return if (isDark) {
+        lerp(scheme.surfaceContainerLowest, Color.Black, 0.42f).copy(alpha = 1f)
     } else {
-        lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.28f).copy(alpha = 1f)
+        // In Light Mode, deepen canvas softly as card tint intensity rises so cards NEVER merge
+        val baseTint = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.26f + colorIntensity * 0.24f)
+        val extraDepth = if (colorIntensity > 0.55f) ((colorIntensity - 0.55f) / 0.45f) * 0.12f else 0.06f
+        lerp(baseTint, scheme.primary, extraDepth).copy(alpha = 1f)
     }
-    val baseBottom = if (isAmoled) {
-        lerp(scheme.surfaceContainerLowest, scheme.primaryContainer, 0.14f).copy(alpha = 1f)
-    } else {
-        lerp(scheme.surfaceContainer, scheme.primaryContainer, 0.18f).copy(alpha = 1f)
-    }
-    return ExpressiveTileColors(
-        containerTop = baseTop,
-        containerBottom = baseBottom,
-        badge = scheme.primaryContainer.copy(alpha = 1f),
-        iconTint = scheme.onPrimaryContainer.copy(alpha = 1f),
-        titleColor = scheme.onSurface,
-        valueColor = scheme.onSurfaceVariant,
-        borderColor = if (isAmoled) scheme.outlineVariant.copy(alpha = 0.42f) else Color.Transparent
-    )
 }
 
-/**
- * Clean 100% opaque Material 3 tonal card palette for the 2-column Settings grid cards,
- * strictly unaffected by Liquid Glass or surface opacity settings.
- */
 @Composable
-private fun rememberSettingsHomeGridColors(): ExpressiveTileColors {
+private fun rememberLook1HeroTileColors(colorIntensity: Float): ExpressiveTileColors {
     val scheme = MaterialTheme.colorScheme
     val isAmoled = LocalIsAmoledBlack.current
-    val top = if (isAmoled) {
-        scheme.surfaceContainerLowest.copy(alpha = 1f)
-    } else {
-        scheme.surfaceContainerLow.copy(alpha = 1f)
+    val isDark = isAmoled || scheme.background.luminance() < 0.35f
+
+    return when {
+        isAmoled -> ExpressiveTileColors(
+            containerTop = lerp(Color(0xFF1D2023), scheme.primaryContainer, 0.12f + colorIntensity * 0.58f).copy(alpha = 1f),
+            containerBottom = lerp(Color(0xFF15181B), scheme.primaryContainer, 0.08f + colorIntensity * 0.44f).copy(alpha = 1f),
+            badge = lerp(scheme.primary, Color.White, 0.22f).copy(alpha = 1f),
+            iconTint = scheme.onPrimary.copy(alpha = 1f),
+            titleColor = scheme.onSurface,
+            valueColor = scheme.onSurfaceVariant,
+            borderColor = Color.Transparent
+        )
+        isDark -> ExpressiveTileColors(
+            containerTop = lerp(scheme.surfaceContainerHighest, scheme.primaryContainer, 0.14f + colorIntensity * 0.60f).copy(alpha = 1f),
+            containerBottom = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.10f + colorIntensity * 0.46f).copy(alpha = 1f),
+            badge = lerp(scheme.primary, Color.White, 0.22f).copy(alpha = 1f),
+            iconTint = scheme.onPrimary.copy(alpha = 1f),
+            titleColor = scheme.onSurface,
+            valueColor = scheme.onSurfaceVariant,
+            borderColor = Color.Transparent
+        )
+        else -> {
+            // Crisp white at 0..45% intensity (exact Look 1 Light), rich pastel tint above 45%
+            val cardTint = ((colorIntensity - 0.45f).coerceAtLeast(0f) / 0.55f) * 0.34f
+            val fill = lerp(Color.White, scheme.primaryContainer, cardTint).copy(alpha = 1f)
+            ExpressiveTileColors(
+                containerTop = fill,
+                containerBottom = fill,
+                badge = lerp(scheme.primaryContainer, scheme.primary, 0.22f).copy(alpha = 1f),
+                iconTint = scheme.onPrimaryContainer.copy(alpha = 1f),
+                titleColor = scheme.onSurface,
+                valueColor = scheme.onSurfaceVariant,
+                borderColor = Color.Transparent
+            )
+        }
     }
-    val bottom = if (isAmoled) {
-        scheme.surfaceContainerLowest.copy(alpha = 1f)
-    } else {
-        scheme.surfaceContainer.copy(alpha = 1f)
-    }
-    return ExpressiveTileColors(
-        containerTop = top,
-        containerBottom = bottom,
-        badge = scheme.primaryContainer.copy(alpha = 1f),
-        iconTint = scheme.onPrimaryContainer.copy(alpha = 1f),
-        titleColor = scheme.onSurface,
-        valueColor = scheme.onSurfaceVariant,
-        borderColor = if (isAmoled) scheme.outlineVariant.copy(alpha = 0.38f) else Color.Transparent
-    )
 }
 
-/**
- * Subtle emphasized tonal card palette (used when an app update is available).
- */
 @Composable
-private fun rememberSettingsHomeHighlightColors(): ExpressiveTileColors {
+private fun rememberLook1StandardTileColors(colorIntensity: Float): ExpressiveTileColors {
     val scheme = MaterialTheme.colorScheme
     val isAmoled = LocalIsAmoledBlack.current
-    return ExpressiveTileColors(
-        containerTop = lerp(scheme.surfaceContainerHigh, scheme.secondaryContainer, 0.34f).copy(alpha = 1f),
-        containerBottom = lerp(scheme.surfaceContainer, scheme.secondaryContainer, 0.22f).copy(alpha = 1f),
-        badge = scheme.primary.copy(alpha = 1f),
-        iconTint = scheme.onPrimary.copy(alpha = 1f),
-        titleColor = scheme.onSurface,
-        valueColor = scheme.onSurfaceVariant,
-        borderColor = if (isAmoled) scheme.primary.copy(alpha = 0.45f) else Color.Transparent
-    )
+    val isDark = isAmoled || scheme.background.luminance() < 0.35f
+
+    return when {
+        isAmoled -> ExpressiveTileColors(
+            containerTop = lerp(Color(0xFF181B1E), scheme.primaryContainer, 0.08f + colorIntensity * 0.52f).copy(alpha = 1f),
+            containerBottom = lerp(Color(0xFF131619), scheme.primaryContainer, 0.05f + colorIntensity * 0.38f).copy(alpha = 1f),
+            badge = lerp(scheme.primary, Color.White, 0.22f).copy(alpha = 1f),
+            iconTint = scheme.onPrimary.copy(alpha = 1f),
+            titleColor = scheme.onSurface,
+            valueColor = scheme.onSurfaceVariant,
+            borderColor = Color.Transparent
+        )
+        isDark -> ExpressiveTileColors(
+            containerTop = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.08f + colorIntensity * 0.56f).copy(alpha = 1f),
+            containerBottom = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.05f + colorIntensity * 0.40f).copy(alpha = 1f),
+            badge = lerp(scheme.primary, Color.White, 0.22f).copy(alpha = 1f),
+            iconTint = scheme.onPrimary.copy(alpha = 1f),
+            titleColor = scheme.onSurface,
+            valueColor = scheme.onSurfaceVariant,
+            borderColor = Color.Transparent
+        )
+        else -> {
+            val cardTint = ((colorIntensity - 0.45f).coerceAtLeast(0f) / 0.55f) * 0.30f
+            val fill = lerp(Color.White, scheme.primaryContainer, cardTint).copy(alpha = 1f)
+            ExpressiveTileColors(
+                containerTop = fill,
+                containerBottom = fill,
+                badge = scheme.primary.copy(alpha = 1f),
+                iconTint = scheme.onPrimary.copy(alpha = 1f),
+                titleColor = scheme.onSurface,
+                valueColor = scheme.onSurfaceVariant,
+                borderColor = Color.Transparent
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberLook1FeaturedBannerColors(colorIntensity: Float): ExpressiveTileColors {
+    val scheme = MaterialTheme.colorScheme
+    val isAmoled = LocalIsAmoledBlack.current
+    val isDark = isAmoled || scheme.background.luminance() < 0.35f
+
+    return when {
+        isAmoled -> ExpressiveTileColors(
+            containerTop = lerp(Color(0xFF1F2427), scheme.primaryContainer, 0.16f + colorIntensity * 0.62f).copy(alpha = 1f),
+            containerBottom = lerp(Color(0xFF171B1E), scheme.primaryContainer, 0.10f + colorIntensity * 0.46f).copy(alpha = 1f),
+            badge = lerp(scheme.primary, Color.White, 0.22f).copy(alpha = 1f),
+            iconTint = scheme.onPrimary.copy(alpha = 1f),
+            titleColor = scheme.onSurface,
+            valueColor = scheme.onSurfaceVariant,
+            borderColor = Color.Transparent
+        )
+        isDark -> ExpressiveTileColors(
+            containerTop = lerp(scheme.surfaceContainerHighest, scheme.primaryContainer, 0.18f + colorIntensity * 0.64f).copy(alpha = 1f),
+            containerBottom = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.12f + colorIntensity * 0.48f).copy(alpha = 1f),
+            badge = lerp(scheme.primary, Color.White, 0.22f).copy(alpha = 1f),
+            iconTint = scheme.onPrimary.copy(alpha = 1f),
+            titleColor = scheme.onSurface,
+            valueColor = scheme.onSurfaceVariant,
+            borderColor = Color.Transparent
+        )
+        else -> {
+            val topMix = (0.34f + colorIntensity * 0.52f).coerceIn(0.28f, 0.88f)
+            val botMix = (0.26f + colorIntensity * 0.44f).coerceIn(0.20f, 0.78f)
+            ExpressiveTileColors(
+                containerTop = lerp(Color.White, scheme.primaryContainer, topMix).copy(alpha = 1f),
+                containerBottom = lerp(Color.White, scheme.primaryContainer, botMix).copy(alpha = 1f),
+                badge = scheme.primary.copy(alpha = 1f),
+                iconTint = scheme.onPrimary.copy(alpha = 1f),
+                titleColor = scheme.onPrimaryContainer,
+                valueColor = scheme.onPrimaryContainer.copy(alpha = 0.78f),
+                borderColor = Color.Transparent
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberLook1HighlightBannerColors(): ExpressiveTileColors {
+    val scheme = MaterialTheme.colorScheme
+    val isAmoled = LocalIsAmoledBlack.current
+    val isDark = isAmoled || scheme.background.luminance() < 0.35f
+
+    return if (isDark) {
+        ExpressiveTileColors(
+            containerTop = lerp(scheme.surfaceContainerHighest, scheme.secondaryContainer, 0.48f).copy(alpha = 1f),
+            containerBottom = lerp(scheme.surfaceContainerHigh, scheme.secondaryContainer, 0.32f).copy(alpha = 1f),
+            badge = scheme.primary.copy(alpha = 1f),
+            iconTint = scheme.onPrimary.copy(alpha = 1f),
+            titleColor = scheme.onSurface,
+            valueColor = scheme.onSurfaceVariant,
+            borderColor = Color.Transparent
+        )
+    } else {
+        ExpressiveTileColors(
+            containerTop = scheme.primaryContainer.copy(alpha = 1f),
+            containerBottom = lerp(scheme.primaryContainer, Color.White, 0.16f).copy(alpha = 1f),
+            badge = scheme.primary.copy(alpha = 1f),
+            iconTint = scheme.onPrimary.copy(alpha = 1f),
+            titleColor = scheme.onPrimaryContainer,
+            valueColor = scheme.onPrimaryContainer.copy(alpha = 0.80f),
+            borderColor = Color.Transparent
+        )
+    }
 }
 
 @Composable
 private fun SettingsSearchBar(
     query: String,
+    containerColor: Color,
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(50),
-        color = settingsCardContainerColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-        border = settingsCardBorder(),
+        color = containerColor,
+        border = null,
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .height(48.dp)
+            .testTag("settings_search_bar")
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 18.dp)
+                .padding(horizontal = 16.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Search,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(19.dp)
             )
             Box(modifier = Modifier.weight(1f)) {
                 if (query.isEmpty()) {
@@ -678,7 +967,7 @@ private fun SettingsSearchBar(
                 IconButton(
                     onClick = onClear,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(34.dp)
                         .testTag("settings_search_clear")
                 ) {
                     Icon(
@@ -696,13 +985,14 @@ private fun SettingsSearchBar(
 @Composable
 private fun SettingsSearchResultRow(
     entry: SettingsSearchEntry,
+    containerColor: Color,
     onClick: () -> Unit
 ) {
     val shape = settingsCardShape()
     Surface(
         shape = shape,
-        color = settingsCardContainerColor(),
-        border = settingsCardBorder(),
+        color = containerColor,
+        border = null,
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
@@ -714,10 +1004,10 @@ private fun SettingsSearchResultRow(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 14.dp)
+                .padding(horizontal = 16.dp, vertical = 13.dp)
         ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Text(

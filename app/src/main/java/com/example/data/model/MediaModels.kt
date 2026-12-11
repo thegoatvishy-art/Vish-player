@@ -1427,6 +1427,16 @@ enum class CustomSeekBarStyle(
     )
 }
 
+/**
+ * Layout style presets for the Settings Home cards, selectable live from the Settings top bar.
+ */
+enum class SettingsCardStylePreset(val label: String) {
+    BENTO("Bento"),
+    RECTANGLE("Rectangle"),
+    SQUARE("Square"),
+    COMPACT("Compact")
+}
+
 enum class MiniPlayerControlId(val label: String) {
     FAVOURITE("Favorite"),
     QUEUE("Queue"),

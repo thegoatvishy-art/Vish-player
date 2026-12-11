@@ -43,6 +43,7 @@ import com.example.data.model.PopupControlOrder
 import com.example.data.model.PopupPlayerConfig
 import com.example.data.model.PopupSizePreset
 import com.example.data.model.ScreenOrientationMode
+import com.example.data.model.SettingsCardStylePreset
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.SubtitleEdgeStyle
@@ -124,9 +125,13 @@ data class PlayerPreferences(
     val tapThumbnailToSelect: Boolean = false,
     val showNetworkThumbnails: Boolean = false,
     val hapticsEnabled: Boolean = true,
-    // Independent Settings corner radius & custom seekbar preferences
+    // Independent Settings corner radius, live card customization & custom seekbar preferences
     val settingsCardsCornerRadiusDp: Int = DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP,
     val settingsLayoutCornerRadiusDp: Int = DEFAULT_SETTINGS_LAYOUT_CORNER_RADIUS_DP,
+    val settingsCardStylePreset: SettingsCardStylePreset = SettingsCardStylePreset.BENTO,
+    val settingsCardHeightScale: Float = DEFAULT_SETTINGS_CARD_HEIGHT_SCALE,
+    val settingsCardWidthScale: Float = DEFAULT_SETTINGS_CARD_WIDTH_SCALE,
+    val settingsCardColorIntensity: Float = DEFAULT_SETTINGS_CARD_COLOR_INTENSITY,
     val customSeekBarStyle: CustomSeekBarStyle = CustomSeekBarStyle.WAVY_SEEKBAR,
     // Legacy compatibility fields (Settings UI NEVER uses opacity or universal radius coupling)
     val overallCornerRadiusDp: Int = DEFAULT_OVERALL_CORNER_RADIUS_DP,
@@ -151,8 +156,17 @@ data class PlayerPreferences(
     companion object {
         const val MIN_SETTINGS_CORNER_RADIUS_DP = 8
         const val MAX_SETTINGS_CORNER_RADIUS_DP = 36
-        const val DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP = 26
+        const val DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP = 24
         const val DEFAULT_SETTINGS_LAYOUT_CORNER_RADIUS_DP = 24
+        const val MIN_SETTINGS_CARD_HEIGHT_SCALE = 0.75f
+        const val MAX_SETTINGS_CARD_HEIGHT_SCALE = 1.35f
+        const val DEFAULT_SETTINGS_CARD_HEIGHT_SCALE = 1.0f
+        const val MIN_SETTINGS_CARD_WIDTH_SCALE = 0.80f
+        const val MAX_SETTINGS_CARD_WIDTH_SCALE = 1.00f
+        const val DEFAULT_SETTINGS_CARD_WIDTH_SCALE = 1.0f
+        const val MIN_SETTINGS_CARD_COLOR_INTENSITY = 0.0f
+        const val MAX_SETTINGS_CARD_COLOR_INTENSITY = 1.0f
+        const val DEFAULT_SETTINGS_CARD_COLOR_INTENSITY = 0.45f
         const val MIN_OVERALL_CORNER_RADIUS_DP = 8
         const val MAX_OVERALL_CORNER_RADIUS_DP = 36
         const val DEFAULT_OVERALL_CORNER_RADIUS_DP = 24
@@ -382,6 +396,10 @@ class PreferencesRepository(context: Context) {
         // Complete Settings Architecture keys
         val SETTINGS_CARDS_CORNER_RADIUS_DP = intPreferencesKey("settings_cards_corner_radius_dp")
         val SETTINGS_LAYOUT_CORNER_RADIUS_DP = intPreferencesKey("settings_layout_corner_radius_dp")
+        val SETTINGS_CARD_STYLE_PRESET = stringPreferencesKey("settings_card_style_preset")
+        val SETTINGS_CARD_HEIGHT_SCALE = floatPreferencesKey("settings_card_height_scale")
+        val SETTINGS_CARD_WIDTH_SCALE = floatPreferencesKey("settings_card_width_scale")
+        val SETTINGS_CARD_COLOR_INTENSITY = floatPreferencesKey("settings_card_color_intensity")
         val CUSTOM_SEEK_BAR_STYLE = stringPreferencesKey("custom_seek_bar_style")
         val OVERALL_CORNER_RADIUS_DP = intPreferencesKey("overall_corner_radius_dp")
         val OVERALL_SURFACE_OPACITY = floatPreferencesKey("overall_surface_opacity")
@@ -728,6 +746,27 @@ class PreferencesRepository(context: Context) {
                 .coerceIn(
                     PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
                     PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+                ),
+            settingsCardStylePreset = prefs[Keys.SETTINGS_CARD_STYLE_PRESET]?.let { n ->
+                SettingsCardStylePreset.entries.find { it.name == n }
+            } ?: SettingsCardStylePreset.BENTO,
+            settingsCardHeightScale = (prefs[Keys.SETTINGS_CARD_HEIGHT_SCALE]
+                ?: PlayerPreferences.DEFAULT_SETTINGS_CARD_HEIGHT_SCALE)
+                .coerceIn(
+                    PlayerPreferences.MIN_SETTINGS_CARD_HEIGHT_SCALE,
+                    PlayerPreferences.MAX_SETTINGS_CARD_HEIGHT_SCALE
+                ),
+            settingsCardWidthScale = (prefs[Keys.SETTINGS_CARD_WIDTH_SCALE]
+                ?: PlayerPreferences.DEFAULT_SETTINGS_CARD_WIDTH_SCALE)
+                .coerceIn(
+                    PlayerPreferences.MIN_SETTINGS_CARD_WIDTH_SCALE,
+                    PlayerPreferences.MAX_SETTINGS_CARD_WIDTH_SCALE
+                ),
+            settingsCardColorIntensity = (prefs[Keys.SETTINGS_CARD_COLOR_INTENSITY]
+                ?: PlayerPreferences.DEFAULT_SETTINGS_CARD_COLOR_INTENSITY)
+                .coerceIn(
+                    PlayerPreferences.MIN_SETTINGS_CARD_COLOR_INTENSITY,
+                    PlayerPreferences.MAX_SETTINGS_CARD_COLOR_INTENSITY
                 ),
             customSeekBarStyle = prefs[Keys.CUSTOM_SEEK_BAR_STYLE]?.let { n ->
                 CustomSeekBarStyle.entries.find { it.name == n }
@@ -1509,6 +1548,44 @@ class PreferencesRepository(context: Context) {
         context.vishDataStore.edit { it[Keys.SETTINGS_CARDS_CORNER_RADIUS_DP] = clamped }
     }
 
+    suspend fun setSettingsCardStylePreset(preset: SettingsCardStylePreset) {
+        context.vishDataStore.edit { it[Keys.SETTINGS_CARD_STYLE_PRESET] = preset.name }
+    }
+
+    suspend fun setSettingsCardHeightScale(scale: Float) {
+        val clamped = scale.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CARD_HEIGHT_SCALE,
+            PlayerPreferences.MAX_SETTINGS_CARD_HEIGHT_SCALE
+        )
+        context.vishDataStore.edit { it[Keys.SETTINGS_CARD_HEIGHT_SCALE] = clamped }
+    }
+
+    suspend fun setSettingsCardWidthScale(scale: Float) {
+        val clamped = scale.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CARD_WIDTH_SCALE,
+            PlayerPreferences.MAX_SETTINGS_CARD_WIDTH_SCALE
+        )
+        context.vishDataStore.edit { it[Keys.SETTINGS_CARD_WIDTH_SCALE] = clamped }
+    }
+
+    suspend fun setSettingsCardColorIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CARD_COLOR_INTENSITY,
+            PlayerPreferences.MAX_SETTINGS_CARD_COLOR_INTENSITY
+        )
+        context.vishDataStore.edit { it[Keys.SETTINGS_CARD_COLOR_INTENSITY] = clamped }
+    }
+
+    suspend fun resetSettingsCardsCustomization() {
+        context.vishDataStore.edit {
+            it[Keys.SETTINGS_CARD_STYLE_PRESET] = SettingsCardStylePreset.BENTO.name
+            it[Keys.SETTINGS_CARD_HEIGHT_SCALE] = PlayerPreferences.DEFAULT_SETTINGS_CARD_HEIGHT_SCALE
+            it[Keys.SETTINGS_CARD_WIDTH_SCALE] = PlayerPreferences.DEFAULT_SETTINGS_CARD_WIDTH_SCALE
+            it[Keys.SETTINGS_CARDS_CORNER_RADIUS_DP] = PlayerPreferences.DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP
+            it[Keys.SETTINGS_CARD_COLOR_INTENSITY] = PlayerPreferences.DEFAULT_SETTINGS_CARD_COLOR_INTENSITY
+        }
+    }
+
     suspend fun setSettingsLayoutCornerRadiusDp(radiusDp: Int) {
         val clamped = radiusDp.coerceIn(
             PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
@@ -1869,6 +1946,19 @@ class PreferencesRepository(context: Context) {
             prefs[Keys.SETTINGS_LAYOUT_CORNER_RADIUS_DP] = snapshot.settingsLayoutCornerRadiusDp.coerceIn(
                 PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
                 PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+            )
+            prefs[Keys.SETTINGS_CARD_STYLE_PRESET] = snapshot.settingsCardStylePreset.name
+            prefs[Keys.SETTINGS_CARD_HEIGHT_SCALE] = snapshot.settingsCardHeightScale.coerceIn(
+                PlayerPreferences.MIN_SETTINGS_CARD_HEIGHT_SCALE,
+                PlayerPreferences.MAX_SETTINGS_CARD_HEIGHT_SCALE
+            )
+            prefs[Keys.SETTINGS_CARD_WIDTH_SCALE] = snapshot.settingsCardWidthScale.coerceIn(
+                PlayerPreferences.MIN_SETTINGS_CARD_WIDTH_SCALE,
+                PlayerPreferences.MAX_SETTINGS_CARD_WIDTH_SCALE
+            )
+            prefs[Keys.SETTINGS_CARD_COLOR_INTENSITY] = snapshot.settingsCardColorIntensity.coerceIn(
+                PlayerPreferences.MIN_SETTINGS_CARD_COLOR_INTENSITY,
+                PlayerPreferences.MAX_SETTINGS_CARD_COLOR_INTENSITY
             )
             prefs[Keys.CUSTOM_SEEK_BAR_STYLE] = snapshot.customSeekBarStyle.name
             prefs[Keys.OVERALL_CORNER_RADIUS_DP] = snapshot.overallCornerRadiusDp.coerceIn(

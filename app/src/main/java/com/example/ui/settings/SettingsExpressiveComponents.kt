@@ -49,6 +49,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -130,34 +132,78 @@ fun settingsHomeCardShape(overrideCornerDp: Int? = null): RoundedCornerShape {
 }
 
 /**
- * Returns a clean, 100% opaque native Material 3 surface color for Settings containers.
- * Intentionally ignores Global Liquid Glass mode and any player/dock opacity preference.
+ * Distinct Settings canvas background guaranteeing unmistakable card-to-canvas separation
+ * across Light Mode (soft accent-tinted Material You canvas so white/pastel cards pop),
+ * Dark Mode (deep accent-tinted charcoal), and AMOLED Black (pure #000000) — with ZERO borders.
  */
 @Composable
-fun settingsCardContainerColor(
-    baseColor: Color = MaterialTheme.colorScheme.surfaceContainerLow
-): Color {
+fun settingsCanvasColor(): Color {
+    val scheme = MaterialTheme.colorScheme
     val isAmoled = LocalIsAmoledBlack.current
-    val raw = if (isAmoled) {
-        MaterialTheme.colorScheme.surfaceContainerLowest
+    if (isAmoled) return Color.Black
+    val isDark = scheme.background.luminance() < 0.35f
+    return if (isDark) {
+        lerp(scheme.surfaceContainerLowest, Color.Black, 0.38f).copy(alpha = 1f)
     } else {
-        baseColor
+        val tinted = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.28f)
+        if (tinted.luminance() > 0.84f) {
+            lerp(tinted, scheme.primary, 0.08f).copy(alpha = 1f)
+        } else {
+            tinted.copy(alpha = 1f)
+        }
     }
-    return raw.copy(alpha = 1f)
 }
 
 /**
- * Clean native Material 3 hairline border for Settings containers (never Glass rim).
+ * Returns a clean, 100% opaque elevated Material You card surface color for Settings containers.
+ * Strictly ignores Global Liquid Glass mode and any player/dock opacity preference, and always
+ * separates unmistakably from [settingsCanvasColor] in Light, Dark, and AMOLED Black.
  */
 @Composable
-fun settingsCardBorder(): BorderStroke {
+fun settingsCardContainerColor(
+    baseColor: Color = Color.Unspecified
+): Color {
+    val scheme = MaterialTheme.colorScheme
     val isAmoled = LocalIsAmoledBlack.current
-    return if (isAmoled) {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
-    } else {
-        BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
+    val isDark = isAmoled || scheme.background.luminance() < 0.35f
+    return when {
+        isAmoled -> lerp(Color(0xFF17191B), scheme.primaryContainer, 0.24f).copy(alpha = 1f)
+        isDark -> {
+            val anchor = if (baseColor == Color.Unspecified) scheme.surfaceContainerHigh else baseColor
+            lerp(anchor, scheme.primaryContainer, 0.28f).copy(alpha = 1f)
+        }
+        else -> {
+            if (baseColor == Color.Unspecified || baseColor == scheme.surfaceContainerLow) {
+                Color.White
+            } else {
+                lerp(Color.White, baseColor, 0.22f).copy(alpha = 1f)
+            }
+        }
     }
 }
+
+/**
+ * Clean borderless tonal surface for controls nested inside Settings cards (option pills,
+ * secondary rows, preview surfaces) in Light, Dark, and AMOLED Black.
+ */
+@Composable
+fun settingsNestedContainerColor(): Color {
+    val scheme = MaterialTheme.colorScheme
+    val isAmoled = LocalIsAmoledBlack.current
+    val isDark = isAmoled || scheme.background.luminance() < 0.35f
+    return when {
+        isAmoled -> lerp(Color(0xFF23272B), scheme.primaryContainer, 0.22f).copy(alpha = 1f)
+        isDark -> lerp(scheme.surfaceContainerHighest, scheme.primaryContainer, 0.22f).copy(alpha = 1f)
+        else -> lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.26f).copy(alpha = 1f)
+    }
+}
+
+/**
+ * Zero-border Material You Settings policy: returns null so Settings containers rely
+ * purely on clean tonal elevation rather than harsh hairline borders around edges.
+ */
+@Composable
+fun settingsCardBorder(): BorderStroke? = null
 
 /**
  * Spacious Material 3 Expressive expandable settings container.
@@ -256,7 +302,7 @@ fun ExpandableSettingsSection(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .background(settingsNestedContainerColor())
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -461,7 +507,7 @@ fun <T> CompactSingleRowOptionSelector(
                 color = if (isSelected) {
                     MaterialTheme.colorScheme.primaryContainer
                 } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
+                    settingsNestedContainerColor()
                 },
                 contentColor = if (isSelected) {
                     MaterialTheme.colorScheme.onPrimaryContainer
@@ -469,11 +515,7 @@ fun <T> CompactSingleRowOptionSelector(
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 shape = RoundedCornerShape(14.dp),
-                border = if (isSelected) {
-                    BorderStroke(1.4.dp, MaterialTheme.colorScheme.primary)
-                } else {
-                    BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                },
+                border = null,
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = minHeight)
@@ -593,8 +635,8 @@ internal fun ExpressiveBackCircleButton(
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        color = settingsCardContainerColor(),
+        border = null,
         modifier = Modifier
             .size(48.dp)
             .testTag(testTag)

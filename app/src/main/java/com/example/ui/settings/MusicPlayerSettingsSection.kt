@@ -128,9 +128,9 @@ fun MusicPlayerSettingsSection(
     ) {
         // Compact Lyrics Source picker row opening full 15-provider selector dialog
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+            color = settingsNestedContainerColor(),
             shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+            border = null,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))

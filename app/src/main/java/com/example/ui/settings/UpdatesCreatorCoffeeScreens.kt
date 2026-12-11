@@ -99,7 +99,7 @@ fun UpdatesScreen(
     val updateState = updateViewModel?.uiState?.collectAsStateWithLifecycle()?.value ?: fallbackUpdateState
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = settingsCanvasColor(),
         contentWindowInsets = WindowInsets.safeDrawing
     ) { innerPadding ->
         Box(
@@ -491,7 +491,7 @@ fun CreatorProfileScreen(
     val context = LocalContext.current
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = settingsCanvasColor(),
         contentWindowInsets = WindowInsets.safeDrawing
     ) { innerPadding ->
         Box(
@@ -528,11 +528,9 @@ fun CreatorProfileScreen(
 
                 item(key = "creator_hero") {
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        color = settingsCardContainerColor(),
                         shape = RoundedCornerShape(28.dp),
-                        border = if (LocalIsAmoledBlack.current) {
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-                        } else null,
+                        border = null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -653,7 +651,7 @@ fun BuyMeACoffeeScreen(
     val hasValidDonationUrl = isValidSupportUrl(trimmedUrl)
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = settingsCanvasColor(),
         contentWindowInsets = WindowInsets.safeDrawing
     ) { innerPadding ->
         Box(
@@ -690,11 +688,9 @@ fun BuyMeACoffeeScreen(
 
                 item(key = "coffee_hero") {
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        color = settingsCardContainerColor(),
                         shape = RoundedCornerShape(28.dp),
-                        border = if (LocalIsAmoledBlack.current) {
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-                        } else null,
+                        border = null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -804,11 +800,9 @@ private fun ExpressiveNavTile(
     onClick: () -> Unit
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = settingsCardContainerColor(),
         shape = RoundedCornerShape(22.dp),
-        border = if (LocalIsAmoledBlack.current) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-        } else null,
+        border = null,
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
@@ -852,11 +846,9 @@ private fun ExternalSocialCard(
     onClick: () -> Unit
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = settingsCardContainerColor(),
         shape = RoundedCornerShape(22.dp),
-        border = if (LocalIsAmoledBlack.current) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-        } else null,
+        border = null,
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()

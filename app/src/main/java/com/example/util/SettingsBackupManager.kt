@@ -34,6 +34,7 @@ import com.example.data.model.PopupControlOrder
 import com.example.data.model.PopupPlayerConfig
 import com.example.data.model.PopupSizePreset
 import com.example.data.model.ScreenOrientationMode
+import com.example.data.model.SettingsCardStylePreset
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.SubtitleEdgeStyle
@@ -86,6 +87,10 @@ data class SettingsBackupData(
     val hapticsEnabled: Boolean = true,
     val settingsCardsCornerRadiusDp: Int = PlayerPreferences.DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP,
     val settingsLayoutCornerRadiusDp: Int = PlayerPreferences.DEFAULT_SETTINGS_LAYOUT_CORNER_RADIUS_DP,
+    val settingsCardStylePreset: String = SettingsCardStylePreset.BENTO.name,
+    val settingsCardHeightScale: Float = PlayerPreferences.DEFAULT_SETTINGS_CARD_HEIGHT_SCALE,
+    val settingsCardWidthScale: Float = PlayerPreferences.DEFAULT_SETTINGS_CARD_WIDTH_SCALE,
+    val settingsCardColorIntensity: Float = PlayerPreferences.DEFAULT_SETTINGS_CARD_COLOR_INTENSITY,
     val customSeekBarStyle: String = CustomSeekBarStyle.WAVY_SEEKBAR.name,
     val overallCornerRadiusDp: Int = PlayerPreferences.DEFAULT_OVERALL_CORNER_RADIUS_DP,
     val overallSurfaceOpacity: Float = PlayerPreferences.DEFAULT_OVERALL_SURFACE_OPACITY,
@@ -373,6 +378,10 @@ object SettingsBackupManager {
         hapticsEnabled = hapticsEnabled,
         settingsCardsCornerRadiusDp = settingsCardsCornerRadiusDp,
         settingsLayoutCornerRadiusDp = settingsLayoutCornerRadiusDp,
+        settingsCardStylePreset = settingsCardStylePreset.name,
+        settingsCardHeightScale = settingsCardHeightScale,
+        settingsCardWidthScale = settingsCardWidthScale,
+        settingsCardColorIntensity = settingsCardColorIntensity,
         customSeekBarStyle = customSeekBarStyle.name,
         overallCornerRadiusDp = overallCornerRadiusDp,
         overallSurfaceOpacity = overallSurfaceOpacity,
@@ -503,6 +512,20 @@ object SettingsBackupManager {
         settingsLayoutCornerRadiusDp = settingsLayoutCornerRadiusDp.coerceIn(
             PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
             PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+        ),
+        settingsCardStylePreset = SettingsCardStylePreset.entries.find { it.name == settingsCardStylePreset }
+            ?: base.settingsCardStylePreset,
+        settingsCardHeightScale = settingsCardHeightScale.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CARD_HEIGHT_SCALE,
+            PlayerPreferences.MAX_SETTINGS_CARD_HEIGHT_SCALE
+        ),
+        settingsCardWidthScale = settingsCardWidthScale.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CARD_WIDTH_SCALE,
+            PlayerPreferences.MAX_SETTINGS_CARD_WIDTH_SCALE
+        ),
+        settingsCardColorIntensity = settingsCardColorIntensity.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CARD_COLOR_INTENSITY,
+            PlayerPreferences.MAX_SETTINGS_CARD_COLOR_INTENSITY
         ),
         customSeekBarStyle = CustomSeekBarStyle.entries.find { it.name == customSeekBarStyle }
             ?: base.customSeekBarStyle,

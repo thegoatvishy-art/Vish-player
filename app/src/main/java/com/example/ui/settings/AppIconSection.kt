@@ -288,7 +288,7 @@ private fun CompactQuickIconTile(
         targetValue = if (isSelected) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
+            settingsNestedContainerColor()
         },
         animationSpec = if (reducedMotion) tween(0) else tween(180),
         label = "quick_icon_bg"
@@ -298,16 +298,11 @@ private fun CompactQuickIconTile(
         animationSpec = if (reducedMotion) tween(0) else spring(dampingRatio = 0.72f, stiffness = 420f),
         label = "quick_icon_scale"
     )
-    val border = if (isSelected) {
-        BorderStroke(1.6.dp, MaterialTheme.colorScheme.primary)
-    } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-    }
 
     Surface(
         color = containerColor,
         shape = RoundedCornerShape(18.dp),
-        border = border,
+        border = null,
         onClick = onClick,
         modifier = modifier
             .heightIn(min = 90.dp)
@@ -376,7 +371,7 @@ private fun AppIconOptionCard(
         targetValue = if (isSelected) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
+            settingsNestedContainerColor()
         },
         animationSpec = if (reducedMotion) tween(0) else tween(200),
         label = "app_icon_card_bg"
@@ -396,16 +391,11 @@ private fun AppIconOptionCard(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val border = if (isSelected) {
-        BorderStroke(1.8.dp, MaterialTheme.colorScheme.primary)
-    } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-    }
 
     Surface(
         color = containerColor,
         shape = RoundedCornerShape(20.dp),
-        border = border,
+        border = null,
         onClick = onClick,
         modifier = modifier
             .heightIn(min = 128.dp)

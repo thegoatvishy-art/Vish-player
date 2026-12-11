@@ -78,7 +78,7 @@ fun CustomizationSettingsSection(
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = VishSeekBarPreviewPalette.PreviewSurface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                border = null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("custom_seekbar_live_preview_card")
@@ -375,15 +375,11 @@ private fun CustomSeekBarStyleOptionCard(
     Surface(
         shape = shape,
         color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+            MaterialTheme.colorScheme.primaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
+            settingsNestedContainerColor()
         },
-        border = if (selected) {
-            BorderStroke(1.6.dp, MaterialTheme.colorScheme.primary)
-        } else {
-            BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-        },
+        border = null,
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
