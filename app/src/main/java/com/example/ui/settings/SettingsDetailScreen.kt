@@ -84,19 +84,19 @@ fun SettingsDetailScreen(
             ) {
                 LazyColumn(
                     contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 12.dp,
-                        bottom = 36.dp
+                        start = 18.dp,
+                        end = 18.dp,
+                        top = 16.dp,
+                        bottom = 40.dp
                     ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier
                         .widthIn(max = 680.dp)
                         .fillMaxSize()
                         .testTag("settings_detail_${category.name.lowercase()}")
                 ) {
                     item(key = "detail_header") {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -114,7 +114,7 @@ fun SettingsDetailScreen(
                             }
                             Text(
                                 text = category.helpText,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 4.dp)
                             )
@@ -122,7 +122,7 @@ fun SettingsDetailScreen(
                     }
 
                     item(key = "detail_body_${category.name}") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             when (category) {
                                 SettingsCategory.APPEARANCE -> {
                                     AppearanceSettingsSection(uiState = uiState, viewModel = viewModel)
@@ -205,18 +205,15 @@ fun SettingsDetailScreen(
 internal fun DetailGroupCard(
     content: @Composable () -> Unit
 ) {
-    val isAmoledBlack = LocalIsAmoledBlack.current
     Surface(
-        color = settingsCardContainerColor(MaterialTheme.colorScheme.surfaceContainer),
+        color = settingsCardContainerColor(MaterialTheme.colorScheme.surfaceContainerLow),
         shape = settingsCardShape(),
-        border = settingsCardBorder() ?: if (isAmoledBlack) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-        } else null,
+        border = settingsCardBorder(),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.padding(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.padding(18.dp)
         ) {
             content()
         }

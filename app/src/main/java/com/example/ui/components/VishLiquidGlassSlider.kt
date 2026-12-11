@@ -64,6 +64,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.example.data.model.CustomSeekBarStyle
 import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.VideoSeekBarStyle
 import com.example.ui.theme.LocalGlobalAppearanceMode
@@ -120,19 +121,55 @@ fun VishLiquidGlassSlider(
     reducedMotion: Boolean = false,
     bufferedFraction: Float = 0f,
     seekBarStyle: VideoSeekBarStyle? = null,
+    customSeekBarStyle: CustomSeekBarStyle? = null,
+    isPlaying: Boolean = false,
     colors: SliderColors = vishAdaptiveSliderColors(
         isOnDarkMediaBackdrop = isOnDarkMediaBackdrop,
         accentColor = accentColor,
         isGlassOverride = forceGlass
     )
 ) {
+    val clampedBuffered = bufferedFraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+
+    if (customSeekBarStyle != null) {
+        val bufferedTrackColor = if (isOnDarkMediaBackdrop) {
+            Color.White.copy(alpha = 0.44f)
+        } else {
+            accentColor.copy(alpha = 0.38f)
+        }
+        val inactiveTrackColor = if (isOnDarkMediaBackdrop) {
+            Color.White.copy(alpha = 0.24f)
+        } else {
+            accentColor.copy(alpha = 0.20f)
+        }
+        VishCustomSeekBar(
+            value = value,
+            onValueChange = onValueChange,
+            style = customSeekBarStyle,
+            modifier = modifier,
+            enabled = enabled,
+            valueRange = valueRange,
+            bufferedFraction = clampedBuffered,
+            isPlaying = isPlaying,
+            reducedMotion = reducedMotion,
+            activeColor = accentColor,
+            bufferedColor = bufferedTrackColor,
+            inactiveColor = inactiveTrackColor,
+            thumbColor = Color.White,
+            onValueChangeStarted = onValueChangeStarted,
+            onValueChangeFinished = onValueChangeFinished,
+            onValueChangeCancelled = onValueChangeCancelled,
+            onScrubActiveChanged = onScrubActiveChanged
+        )
+        return
+    }
+
     val isGlass = when {
         seekBarStyle == VideoSeekBarStyle.LIQUID_IOS -> true
         seekBarStyle != null -> false
         forceGlass != null -> forceGlass
         else -> LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS
     }
-    val clampedBuffered = bufferedFraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
 
     val latestEnabled by rememberUpdatedState(enabled)
     val latestOnValueChange by rememberUpdatedState(onValueChange)

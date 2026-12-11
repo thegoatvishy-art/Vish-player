@@ -1401,6 +1401,32 @@ enum class VideoSeekBarStyle(val label: String, val subtitle: String) {
     LIQUID_IOS("Liquid iOS", "Sleek translucent glass rail")
 }
 
+/**
+ * Unified custom seekbar visual styles matching VISH PLAYER's 4 expressive designs,
+ * applied seamlessly to both the Video Player and Music Player seekbars.
+ */
+enum class CustomSeekBarStyle(
+    val label: String,
+    val subtitle: String
+) {
+    ROUNDED_THUMB_TRACK(
+        label = "Rounded Thumb Track",
+        subtitle = "Clean rail with crisp rounded pill thumb"
+    ),
+    SEGMENTED_TRACK(
+        label = "Segmented Track",
+        subtitle = "Bold active bar split by a sleek vertical indicator"
+    ),
+    SMOOTH_PROGRESS_TRACK(
+        label = "Smooth Progress Track",
+        subtitle = "Minimal continuous three-tone progress bar"
+    ),
+    WAVY_SEEKBAR(
+        label = "Wavy Seekbar",
+        subtitle = "Animated wavy active rail with vertical playhead"
+    )
+}
+
 enum class MiniPlayerControlId(val label: String) {
     FAVOURITE("Favorite"),
     QUEUE("Queue"),

@@ -64,16 +64,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.PlayerPreferences
+import com.example.data.model.CustomSeekBarStyle
+import com.example.data.model.DockSurfaceAppearance
 import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.PlayerShortcutId
-import com.example.data.model.VideoSeekBarStyle
 import com.example.data.model.VideoTopRightControlId
+import com.example.ui.components.VishCustomSeekBarPreviewTrack
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.theme.LocalGlobalAppearanceMode
-import kotlin.math.PI
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 private enum class VideoPreviewEditableRegion {
     NONE,
@@ -152,8 +152,9 @@ fun VideoPlayerSettingsSection(
         InteractiveVideoPlayerLandscapePreview(
             topRightControls = prefs.videoTopRightControls,
             bottomLeftShortcuts = prefs.playerShortcuts,
-            seekBarStyle = prefs.videoSeekBarStyle,
+            seekBarStyle = prefs.customSeekBarStyle,
             controlsOpacity = controlsOpacity,
+            controlsCornerRadiusDp = prefs.playerControlsAppearance.cornerRadiusDp,
             activeRegion = editingRegion,
             onTapTopRight = {
                 editingRegion = if (editingRegion == VideoPreviewEditableRegion.TOP_RIGHT) {
@@ -195,7 +196,7 @@ fun VideoPlayerSettingsSection(
         }
     }
 
-    // 2. Controls Transparency / Opacity + Seek Bar Style
+    // 2. Controls Opacity, Independent Controls Radius & Custom Seek Bar Style
     CompactSettingsGroupCard {
         CompactSettingsSliderRow(
             title = "Controls Transparency / Opacity",
@@ -212,32 +213,50 @@ fun VideoPlayerSettingsSection(
             sliderTestTag = "video_controls_opacity_slider"
         )
 
+        CompactSettingsSliderRow(
+            title = "Video Player Controls Radius",
+            subtitle = "Adjusts ONLY Video Player control overlays and pills",
+            valueLabel = "${prefs.playerControlsAppearance.cornerRadiusDp} dp",
+            value = prefs.playerControlsAppearance.cornerRadiusDp.toFloat(),
+            valueRange = DockSurfaceAppearance.MIN_CORNER_DP.toFloat()..DockSurfaceAppearance.MAX_CORNER_DP.toFloat(),
+            onValueChange = { viewModel.setVideoPlayerControlsCornerRadiusDp(it.roundToInt()) },
+            reducedMotion = prefs.reducedMotion,
+            sliderTestTag = "video_controls_radius_slider_section"
+        )
+
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Seek Bar Style",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    text = "Custom Seekbar Style",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = prefs.videoSeekBarStyle.subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = prefs.customSeekBarStyle.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             CompactSingleRowOptionSelector(
-                options = VideoSeekBarStyle.entries,
-                selected = prefs.videoSeekBarStyle,
-                labelProvider = { it.label },
-                onSelect = { viewModel.setVideoSeekBarStyle(it) },
+                options = CustomSeekBarStyle.entries,
+                selected = prefs.customSeekBarStyle,
+                labelProvider = {
+                    when (it) {
+                        CustomSeekBarStyle.ROUNDED_THUMB_TRACK -> "Rounded"
+                        CustomSeekBarStyle.SEGMENTED_TRACK -> "Segment"
+                        CustomSeekBarStyle.SMOOTH_PROGRESS_TRACK -> "Smooth"
+                        CustomSeekBarStyle.WAVY_SEEKBAR -> "Wavy"
+                    }
+                },
+                onSelect = { viewModel.setCustomSeekBarStyle(it) },
                 optionTestTag = { "seek_bar_style_${it.name.lowercase()}" }
             )
         }
@@ -403,12 +422,14 @@ fun VideoPlayerSettingsSection(
 private fun InteractiveVideoPlayerLandscapePreview(
     topRightControls: List<VideoTopRightControlId>,
     bottomLeftShortcuts: List<PlayerShortcutId>,
-    seekBarStyle: VideoSeekBarStyle,
+    seekBarStyle: CustomSeekBarStyle,
     controlsOpacity: Float,
+    controlsCornerRadiusDp: Int,
     activeRegion: VideoPreviewEditableRegion,
     onTapTopRight: () -> Unit,
     onTapBottomLeft: () -> Unit
 ) {
+    val pillCornerDp = (controlsCornerRadiusDp * 0.58f).coerceIn(8f, 22f).dp
     val isGlass = LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS
     val primaryColor = MaterialTheme.colorScheme.primary
     val pillBase = if (isGlass) {
@@ -507,13 +528,13 @@ private fun InteractiveVideoPlayerLandscapePreview(
             val topRightActive = activeRegion == VideoPreviewEditableRegion.TOP_RIGHT
             Surface(
                 color = pillBase,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(pillCornerDp),
                 border = BorderStroke(
                     width = if (topRightActive) 1.8.dp else 1.dp,
                     color = if (topRightActive) primaryColor else pillBorder
                 ),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(pillCornerDp))
                     .clickable(onClick = onTapTopRight)
                     .testTag("video_preview_top_right_region")
             ) {
@@ -579,12 +600,16 @@ private fun InteractiveVideoPlayerLandscapePreview(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("14:22", color = Color.White.copy(alpha = 0.85f), fontSize = 9.sp)
-                PreviewStyledSeekBar(
+                VishCustomSeekBarPreviewTrack(
                     style = seekBarStyle,
-                    accentColor = primaryColor,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(16.dp)
+                    fraction = 0.45f,
+                    bufferedFraction = 0.74f,
+                    activeColor = primaryColor,
+                    bufferedColor = Color.White.copy(alpha = 0.42f),
+                    inactiveColor = Color.White.copy(alpha = 0.22f),
+                    thumbColor = Color.White,
+                    height = 18.dp,
+                    modifier = Modifier.weight(1f)
                 )
                 Text("48:10", color = Color.White.copy(alpha = 0.65f), fontSize = 9.sp)
             }
@@ -598,13 +623,13 @@ private fun InteractiveVideoPlayerLandscapePreview(
                 val bottomLeftActive = activeRegion == VideoPreviewEditableRegion.BOTTOM_LEFT
                 Surface(
                     color = pillBase,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(pillCornerDp),
                     border = BorderStroke(
                         width = if (bottomLeftActive) 1.8.dp else 1.dp,
                         color = if (bottomLeftActive) primaryColor else pillBorder
                     ),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(pillCornerDp))
                         .clickable(onClick = onTapBottomLeft)
                         .testTag("video_preview_bottom_left_region")
                 ) {
@@ -666,91 +691,7 @@ private fun PreviewTransportCircle(
     }
 }
 
-@Composable
-private fun PreviewStyledSeekBar(
-    style: VideoSeekBarStyle,
-    accentColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val cy = size.height / 2f
-        val progress = 0.42f
-        val activeEndX = size.width * progress
 
-        when (style) {
-            VideoSeekBarStyle.WAVY -> {
-                // Inactive track
-                drawLine(
-                    color = Color.White.copy(alpha = 0.28f),
-                    start = Offset(activeEndX, cy),
-                    end = Offset(size.width, cy),
-                    strokeWidth = 3.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                // Expressive wavy active path
-                val wavePath = Path()
-                val amp = 2.6.dp.toPx()
-                val wavelength = 11.dp.toPx()
-                val steps = (activeEndX / 2f).toInt().coerceAtLeast(8)
-                for (i in 0..steps) {
-                    val x = (activeEndX * i / steps)
-                    val y = cy + sin((x / wavelength) * 2.0 * PI).toFloat() * amp
-                    if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
-                }
-                drawPath(
-                    path = wavePath,
-                    color = accentColor,
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-                )
-                drawCircle(color = Color.White, radius = 5.dp.toPx(), center = Offset(activeEndX, cy))
-            }
-
-            VideoSeekBarStyle.THICK -> {
-                val trackH = 7.dp.toPx()
-                drawLine(
-                    color = Color.White.copy(alpha = 0.25f),
-                    start = Offset(0f, cy),
-                    end = Offset(size.width, cy),
-                    strokeWidth = trackH,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = accentColor,
-                    start = Offset(0f, cy),
-                    end = Offset(activeEndX, cy),
-                    strokeWidth = trackH,
-                    cap = StrokeCap.Round
-                )
-                drawCircle(color = Color.White, radius = 6.dp.toPx(), center = Offset(activeEndX, cy))
-            }
-
-            VideoSeekBarStyle.LIQUID_IOS -> {
-                val trackH = 5.dp.toPx()
-                drawLine(
-                    color = Color.White.copy(alpha = 0.24f),
-                    start = Offset(0f, cy),
-                    end = Offset(size.width, cy),
-                    strokeWidth = trackH,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.95f), accentColor.copy(alpha = 0.95f))
-                    ),
-                    start = Offset(0f, cy),
-                    end = Offset(activeEndX, cy),
-                    strokeWidth = trackH,
-                    cap = StrokeCap.Round
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.96f),
-                    radius = 5.5.dp.toPx(),
-                    center = Offset(activeEndX, cy)
-                )
-            }
-        }
-    }
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

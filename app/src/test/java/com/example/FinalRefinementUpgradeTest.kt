@@ -128,7 +128,9 @@ class FinalRefinementUpgradeTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Live search before scrolling the list down
+        // 1. Live search via top-bar circular Search toggle (Reference Image 1)
+        composeRule.onNodeWithTag("settings_search_toggle").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_search_input").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_search_input").performTextInput("amoled")
         composeRule.waitForIdle()
@@ -139,10 +141,13 @@ class FinalRefinementUpgradeTest {
         composeRule.onNodeWithTag("settings_card_appearance").assertIsDisplayed()
 
         // Unmatched query renders clean empty state
+        composeRule.onNodeWithTag("settings_search_toggle").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_search_input").performTextInput("qwerty_no_match")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("No matching settings found", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("settings_search_clear").performClick()
+        composeRule.onNodeWithTag("settings_search_toggle").performClick()
         composeRule.waitForIdle()
 
         // 2. Verify compact expressive grid categories across sections

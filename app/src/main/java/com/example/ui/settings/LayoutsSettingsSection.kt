@@ -92,7 +92,7 @@ fun LayoutsSettingsSection(
     }
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("layouts_settings_section")
@@ -174,9 +174,33 @@ fun LayoutsSettingsSection(
                 sliderTestTag = "layouts_dock_icon_scale_slider"
             )
 
+            CompactSettingsSliderRow(
+                title = "Dock Radius",
+                subtitle = "Adjusts ONLY the bottom navigation dock corners",
+                valueLabel = "${prefs.mainDockAppearance.cornerRadiusDp} dp",
+                value = prefs.mainDockAppearance.cornerRadiusDp.toFloat(),
+                valueRange = DockSurfaceAppearance.MIN_CORNER_DP.toFloat()..DockSurfaceAppearance.MAX_CORNER_DP.toFloat(),
+                onValueChange = { viewModel.setDockCornerRadiusDp(it.roundToInt()) },
+                reducedMotion = reducedMotion,
+                sliderTestTag = "layouts_dock_radius_slider"
+            )
+
+            CompactSettingsSliderRow(
+                title = "Dock Opacity",
+                subtitle = "Adjusts floating dock fill opacity only",
+                valueLabel = "${(mainDockApp.opacity * 100f).roundToInt()}%",
+                value = mainDockApp.opacity,
+                valueRange = DockSurfaceAppearance.MIN_OPACITY..DockSurfaceAppearance.MAX_OPACITY,
+                onValueChange = {
+                    viewModel.updateMainDockAppearance(prefs.mainDockAppearance.copy(opacity = it))
+                },
+                reducedMotion = reducedMotion,
+                sliderTestTag = "layouts_dock_opacity_slider"
+            )
+
             Text(
                 text = "Selection Indicator Style",
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface
             )
             // All options strictly in ONE horizontal row
@@ -262,6 +286,30 @@ fun LayoutsSettingsSection(
                 },
                 reducedMotion = reducedMotion,
                 sliderTestTag = "layouts_mini_width_slider"
+            )
+
+            CompactSettingsSliderRow(
+                title = "Mini Player Radius",
+                subtitle = "Adjusts ONLY the floating Mini Player corners",
+                valueLabel = "${popupCfg.cornerRadiusDp} dp",
+                value = popupCfg.cornerRadiusDp.toFloat(),
+                valueRange = DockSurfaceAppearance.MIN_CORNER_DP.toFloat()..DockSurfaceAppearance.MAX_CORNER_DP.toFloat(),
+                onValueChange = { viewModel.setMiniPlayerCornerRadiusDp(it.roundToInt()) },
+                reducedMotion = reducedMotion,
+                sliderTestTag = "layouts_mini_radius_slider"
+            )
+
+            CompactSettingsSliderRow(
+                title = "Mini Player Opacity",
+                subtitle = "Adjusts floating Mini Player fill opacity only",
+                valueLabel = "${(miniApp.opacity * 100f).roundToInt()}%",
+                value = miniApp.opacity,
+                valueRange = DockSurfaceAppearance.MIN_OPACITY..DockSurfaceAppearance.MAX_OPACITY,
+                onValueChange = {
+                    viewModel.updateMiniPlayerPillAppearance(prefs.miniPlayerPillAppearance.copy(opacity = it))
+                },
+                reducedMotion = reducedMotion,
+                sliderTestTag = "layouts_mini_opacity_slider"
             )
 
             Text(
@@ -469,6 +517,32 @@ fun LayoutsSettingsSection(
                 sliderTestTag = "layouts_music_pill_length_slider"
             )
 
+            CompactSettingsSliderRow(
+                title = "Music Player Radius",
+                subtitle = "Adjusts ONLY the Music Player pill corners",
+                valueLabel = "${prefs.musicControlPillAppearance.cornerRadiusDp} dp",
+                value = prefs.musicControlPillAppearance.cornerRadiusDp.toFloat(),
+                valueRange = DockSurfaceAppearance.MIN_CORNER_DP.toFloat()..DockSurfaceAppearance.MAX_CORNER_DP.toFloat(),
+                onValueChange = { viewModel.setMusicPlayerCornerRadiusDp(it.roundToInt()) },
+                reducedMotion = reducedMotion,
+                sliderTestTag = "layouts_music_pill_radius_slider"
+            )
+
+            CompactSettingsSliderRow(
+                title = "Music Player Pill Opacity",
+                subtitle = "Adjusts Music Player pill fill opacity only",
+                valueLabel = "${(musicPillApp.opacity * 100f).roundToInt()}%",
+                value = musicPillApp.opacity,
+                valueRange = DockSurfaceAppearance.MIN_OPACITY..DockSurfaceAppearance.MAX_OPACITY,
+                onValueChange = {
+                    viewModel.updateMusicControlPillAppearance(
+                        prefs.musicControlPillAppearance.copy(opacity = it)
+                    )
+                },
+                reducedMotion = reducedMotion,
+                sliderTestTag = "layouts_music_pill_opacity_slider"
+            )
+
             CompactSettingsSwitchRow(
                 title = "Remove Favorite Button",
                 subtitle = "Hides favorite from the bottom pill and moves it beside Playback Speed at the top",
@@ -478,20 +552,24 @@ fun LayoutsSettingsSection(
             )
         }
 
-        // 4. Overall Settings ↓ (Exact same synchronized global Corner Radius & Opacity)
+        // 4. Corner Radius ↓ (All 6 independent component corner radius controls)
         ExpandableSettingsSection(
-            title = "Overall Settings",
-            subtitle = "Corner ${prefs.overallCornerRadiusDp}dp • Opacity ${(prefs.overallSurfaceOpacity * 100f).roundToInt()}%",
+            title = "Corner Radius",
+            subtitle = "Independent radii for Settings, Dock, Music, Mini & Video",
             icon = VishIcons.Tune,
             initiallyExpanded = false,
             reducedMotion = reducedMotion,
-            headerTestTag = "layouts_overall_settings_header",
-            contentTestTag = "layouts_overall_settings_content"
+            headerTestTag = "layouts_corner_radius_header",
+            contentTestTag = "layouts_corner_radius_content"
         ) {
-            OverallSurfaceSettingsContent(
+            IndependentCornerRadiusControlsContent(
                 preferences = prefs,
-                onCornerRadiusChange = { viewModel.setOverallCornerRadiusDp(it) },
-                onSurfaceOpacityChange = { viewModel.setOverallSurfaceOpacity(it) },
+                onSettingsCardsRadiusChange = { viewModel.setSettingsCardsCornerRadiusDp(it) },
+                onSettingsLayoutRadiusChange = { viewModel.setSettingsLayoutCornerRadiusDp(it) },
+                onDockRadiusChange = { viewModel.setDockCornerRadiusDp(it) },
+                onMusicPlayerRadiusChange = { viewModel.setMusicPlayerCornerRadiusDp(it) },
+                onMiniPlayerRadiusChange = { viewModel.setMiniPlayerCornerRadiusDp(it) },
+                onVideoPlayerControlsRadiusChange = { viewModel.setVideoPlayerControlsCornerRadiusDp(it) },
                 reducedMotion = reducedMotion
             )
         }

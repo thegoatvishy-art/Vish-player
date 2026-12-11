@@ -143,23 +143,26 @@ class SettingsArchitectureRedesignTest {
     }
 
     @Test
-    fun `overall corner radius and surface opacity stay synchronized across Appearance and Layouts`() = runBlocking {
+    fun `six corner radius controls persist independently without affecting any other component`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val repo = PreferencesRepository(app)
         repo.clearAllPreferencesForTest()
 
-        repo.setOverallCornerRadiusDp(26)
-        repo.setOverallSurfaceOpacity(0.74f)
+        repo.setSettingsCardsCornerRadiusDp(30)
+        repo.setSettingsLayoutCornerRadiusDp(18)
+        repo.setDockCornerRadiusDp(34)
+        repo.setMusicPlayerCornerRadiusDp(22)
+        repo.setMiniPlayerCornerRadiusDp(16)
+        repo.setVideoPlayerControlsCornerRadiusDp(28)
 
         val saved = repo.preferencesFlow.first()
-        assertEquals(26, saved.overallCornerRadiusDp)
-        assertEquals(26, saved.mainDockAppearance.cornerRadiusDp)
-        assertEquals(26, saved.miniPlayerPillAppearance.cornerRadiusDp)
-        assertEquals(26, saved.musicControlPillAppearance.cornerRadiusDp)
-        assertEquals(0.74f, saved.overallSurfaceOpacity, 0.01f)
-        assertEquals(0.74f, saved.mainDockAppearance.opacity, 0.01f)
-        assertEquals(0.74f, saved.miniPlayerPillAppearance.opacity, 0.01f)
-        assertEquals(0.74f, saved.musicControlPillAppearance.opacity, 0.01f)
+        assertEquals(30, saved.settingsCardsCornerRadiusDp)
+        assertEquals(18, saved.settingsLayoutCornerRadiusDp)
+        assertEquals(34, saved.mainDockAppearance.cornerRadiusDp)
+        assertEquals(22, saved.musicControlPillAppearance.cornerRadiusDp)
+        assertEquals(16, saved.miniPlayerPillAppearance.cornerRadiusDp)
+        assertEquals(16, saved.popupPlayerConfig.cornerRadiusDp)
+        assertEquals(28, saved.playerControlsAppearance.cornerRadiusDp)
     }
 
     @Test

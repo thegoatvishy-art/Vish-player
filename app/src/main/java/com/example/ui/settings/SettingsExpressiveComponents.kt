@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -50,29 +51,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.data.local.PlayerPreferences
-import com.example.data.model.GlobalAppearanceMode
-import com.example.ui.components.VishLiquidGlassSlider
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.ui.res.stringResource
 import com.example.R
+import com.example.data.local.PlayerPreferences
+import com.example.data.model.DockSurfaceAppearance
+import com.example.ui.components.VishLiquidGlassSlider
 import com.example.ui.components.VishMotion
-import com.example.ui.theme.LocalGlobalAppearanceMode
 import com.example.ui.theme.LocalIsAmoledBlack
 import kotlin.math.roundToInt
 
 /**
- * Global settings surface metrics provided to all Settings detail screens so
- * Overall Corner Radius and Overall Surface Opacity apply cleanly across cards
- * without ever fading text or icons.
+ * Independent Settings corner-radius metrics provided to Settings screens.
+ * Settings UI is strictly excluded from Liquid Glass and surface opacity effects:
+ * every Settings container always renders with clean, opaque native Material 3 surfaces.
  */
 data class SettingsSurfaceStyleMetrics(
-    val cornerRadiusDp: Int = PlayerPreferences.DEFAULT_OVERALL_CORNER_RADIUS_DP,
-    val surfaceOpacity: Float = PlayerPreferences.DEFAULT_OVERALL_SURFACE_OPACITY
+    val settingsCardsCornerRadiusDp: Int = PlayerPreferences.DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP,
+    val settingsLayoutCornerRadiusDp: Int = PlayerPreferences.DEFAULT_SETTINGS_LAYOUT_CORNER_RADIUS_DP
 )
 
 val LocalSettingsSurfaceStyleMetrics = compositionLocalOf { SettingsSurfaceStyleMetrics() }
@@ -82,15 +81,18 @@ fun ProvideSettingsSurfaceStyleMetrics(
     preferences: PlayerPreferences,
     content: @Composable () -> Unit
 ) {
-    val metrics = remember(preferences.overallCornerRadiusDp, preferences.overallSurfaceOpacity) {
+    val metrics = remember(
+        preferences.settingsCardsCornerRadiusDp,
+        preferences.settingsLayoutCornerRadiusDp
+    ) {
         SettingsSurfaceStyleMetrics(
-            cornerRadiusDp = preferences.overallCornerRadiusDp.coerceIn(
-                PlayerPreferences.MIN_OVERALL_CORNER_RADIUS_DP,
-                PlayerPreferences.MAX_OVERALL_CORNER_RADIUS_DP
+            settingsCardsCornerRadiusDp = preferences.settingsCardsCornerRadiusDp.coerceIn(
+                PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
+                PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
             ),
-            surfaceOpacity = preferences.overallSurfaceOpacity.coerceIn(
-                PlayerPreferences.MIN_OVERALL_SURFACE_OPACITY,
-                PlayerPreferences.MAX_OVERALL_SURFACE_OPACITY
+            settingsLayoutCornerRadiusDp = preferences.settingsLayoutCornerRadiusDp.coerceIn(
+                PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
+                PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
             )
         )
     }
@@ -99,48 +101,67 @@ fun ProvideSettingsSurfaceStyleMetrics(
     }
 }
 
+/**
+ * Shape for inner Settings detail layout containers & expandable sections.
+ * Driven exclusively by [SettingsSurfaceStyleMetrics.settingsLayoutCornerRadiusDp].
+ */
 @Composable
 fun settingsCardShape(overrideCornerDp: Int? = null): RoundedCornerShape {
     val metrics = LocalSettingsSurfaceStyleMetrics.current
-    val radius = (overrideCornerDp ?: metrics.cornerRadiusDp).coerceIn(8, 36)
+    val radius = (overrideCornerDp ?: metrics.settingsLayoutCornerRadiusDp).coerceIn(
+        PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
+        PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+    )
     return RoundedCornerShape(radius.dp)
 }
 
+/**
+ * Shape for Settings Home category cards.
+ * Driven exclusively by [SettingsSurfaceStyleMetrics.settingsCardsCornerRadiusDp].
+ */
+@Composable
+fun settingsHomeCardShape(overrideCornerDp: Int? = null): RoundedCornerShape {
+    val metrics = LocalSettingsSurfaceStyleMetrics.current
+    val radius = (overrideCornerDp ?: metrics.settingsCardsCornerRadiusDp).coerceIn(
+        PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
+        PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+    )
+    return RoundedCornerShape(radius.dp)
+}
+
+/**
+ * Returns a clean, 100% opaque native Material 3 surface color for Settings containers.
+ * Intentionally ignores Global Liquid Glass mode and any player/dock opacity preference.
+ */
 @Composable
 fun settingsCardContainerColor(
     baseColor: Color = MaterialTheme.colorScheme.surfaceContainerLow
 ): Color {
     val isAmoled = LocalIsAmoledBlack.current
-    val isGlass = LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS
-    val metrics = LocalSettingsSurfaceStyleMetrics.current
-    val raw = when {
-        isAmoled -> MaterialTheme.colorScheme.surfaceContainerLowest
-        isGlass -> MaterialTheme.colorScheme.surfaceContainerHigh
-        else -> baseColor
-    }
-    val effectiveAlpha = if (isGlass) {
-        (metrics.surfaceOpacity * 0.78f).coerceIn(0.28f, 0.88f)
+    val raw = if (isAmoled) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
     } else {
-        metrics.surfaceOpacity.coerceIn(0.35f, 1.0f)
+        baseColor
     }
-    return raw.copy(alpha = effectiveAlpha)
+    return raw.copy(alpha = 1f)
 }
 
+/**
+ * Clean native Material 3 hairline border for Settings containers (never Glass rim).
+ */
 @Composable
-fun settingsCardBorder(): BorderStroke? {
+fun settingsCardBorder(): BorderStroke {
     val isAmoled = LocalIsAmoledBlack.current
-    val isGlass = LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS
-    return when {
-        isGlass -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-        isAmoled -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f))
-        else -> BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
+    return if (isAmoled) {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
+    } else {
+        BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
     }
 }
 
 /**
- * Compact Material 3 Expressive expandable settings container.
- * Uses a small rotating downward arrow (↓), collapses to a sleek single-row header,
- * and smoothly reveals inner settings without excessive card nesting.
+ * Spacious Material 3 Expressive expandable settings container.
+ * Uses a rotating downward arrow (↓), comfortable touch targets, and clean opaque M3 surfaces.
  */
 @Composable
 fun ExpandableSettingsSection(
@@ -172,37 +193,37 @@ fun ExpandableSettingsSection(
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 56.dp)
+                    .heightIn(min = 64.dp)
                     .clickable { expanded = !expanded }
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 18.dp, vertical = 14.dp)
                     .then(if (headerTestTag != null) Modifier.testTag(headerTestTag) else Modifier)
             ) {
                 if (icon != null) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f))
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer)
                     ) {
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -226,23 +247,23 @@ fun ExpandableSettingsSection(
                             text = badgeText,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = if (expanded) "Collapse $title" else "Expand $title",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
-                            .size(18.dp)
+                            .size(20.dp)
                             .graphicsLayer { rotationZ = arrowRotation }
                     )
                 }
@@ -264,10 +285,10 @@ fun ExpandableSettingsSection(
                 }
             ) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+                        .padding(start = 18.dp, end = 18.dp, bottom = 18.dp)
                         .then(if (contentTestTag != null) Modifier.testTag(contentTestTag) else Modifier)
                 ) {
                     HorizontalDivider(
@@ -283,7 +304,7 @@ fun ExpandableSettingsSection(
 @Composable
 fun CompactSettingsGroupCard(
     modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(14.dp),
+    contentPadding: PaddingValues = PaddingValues(18.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
@@ -293,7 +314,7 @@ fun CompactSettingsGroupCard(
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(contentPadding),
@@ -313,23 +334,23 @@ fun CompactSettingsSwitchRow(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 52.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) { onCheckedChange(!checked) }
-            .padding(vertical = 2.dp)
+            .padding(vertical = 4.dp)
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier.weight(1f)
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface
             )
             if (!subtitle.isNullOrBlank()) {
@@ -362,7 +383,7 @@ fun CompactSettingsSliderRow(
     sliderTestTag: String? = null
 ) {
     Column(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -370,10 +391,13 @@ fun CompactSettingsSliderRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f)
+            ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 if (!subtitle.isNullOrBlank()) {
@@ -384,36 +408,37 @@ fun CompactSettingsSliderRow(
                     )
                 }
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
             Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                color = MaterialTheme.colorScheme.primaryContainer,
                 shape = RoundedCornerShape(50)
             ) {
                 Text(
                     text = valueLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
                 )
             }
         }
+        // Strictly force Material 3 slider (forceGlass = false) so Settings UI never picks up Glass effects.
         VishLiquidGlassSlider(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),
             onValueChange = onValueChange,
             valueRange = valueRange,
             steps = steps,
+            forceGlass = false,
             reducedMotion = reducedMotion,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
+                .height(42.dp)
                 .then(if (sliderTestTag != null) Modifier.testTag(sliderTestTag) else Modifier)
         )
     }
 }
 
 /**
- * Guarantees all options render inside ONE compact horizontal row with equal weight,
- * avoiding awkward multi-line wrapping for 3-5 discrete presets.
+ * Guarantees all options render inside ONE balanced horizontal row with comfortable 44dp+ targets.
  */
 @Composable
 fun <T> CompactSingleRowOptionSelector(
@@ -423,10 +448,10 @@ fun <T> CompactSingleRowOptionSelector(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     optionTestTag: ((T) -> String)? = null,
-    minHeight: Dp = 38.dp
+    minHeight: Dp = 44.dp
 ) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.fillMaxWidth()
     ) {
@@ -443,16 +468,16 @@ fun <T> CompactSingleRowOptionSelector(
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = if (isSelected) {
-                    BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary)
+                    BorderStroke(1.4.dp, MaterialTheme.colorScheme.primary)
                 } else {
                     BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                 },
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = minHeight)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable { onSelect(option) }
                     .then(
                         if (optionTestTag != null) Modifier.testTag(optionTestTag(option)) else Modifier
@@ -460,11 +485,11 @@ fun <T> CompactSingleRowOptionSelector(
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
                 ) {
                     Text(
                         text = labelProvider(option),
-                        style = MaterialTheme.typography.labelMedium.copy(
+                        style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         ),
                         maxLines = 1,
@@ -477,36 +502,86 @@ fun <T> CompactSingleRowOptionSelector(
 }
 
 /**
- * Shared "Overall Settings" content used in BOTH Appearance and Layouts
- * so Corner Radius and Transparency/Opacity stay synchronized as one source of truth.
+ * Six completely independent corner radius sliders so adjusting one component's
+ * roundness NEVER affects any other component in VISH PLAYER.
  */
 @Composable
-fun OverallSurfaceSettingsContent(
+fun IndependentCornerRadiusControlsContent(
     preferences: PlayerPreferences,
-    onCornerRadiusChange: (Int) -> Unit,
-    onSurfaceOpacityChange: (Float) -> Unit,
+    onSettingsCardsRadiusChange: (Int) -> Unit,
+    onSettingsLayoutRadiusChange: (Int) -> Unit,
+    onDockRadiusChange: (Int) -> Unit,
+    onMusicPlayerRadiusChange: (Int) -> Unit,
+    onMiniPlayerRadiusChange: (Int) -> Unit,
+    onVideoPlayerControlsRadiusChange: (Int) -> Unit,
     reducedMotion: Boolean = false
 ) {
     CompactSettingsSliderRow(
-        title = "Overall Corner Radius",
-        subtitle = "Cards, dock, mini player, and floating surfaces",
-        valueLabel = "${preferences.overallCornerRadiusDp} dp",
-        value = preferences.overallCornerRadiusDp.toFloat(),
-        valueRange = PlayerPreferences.MIN_OVERALL_CORNER_RADIUS_DP.toFloat()..PlayerPreferences.MAX_OVERALL_CORNER_RADIUS_DP.toFloat(),
-        onValueChange = { onCornerRadiusChange(it.roundToInt()) },
+        title = "Settings Cards Radius",
+        subtitle = "Adjusts ONLY the Settings home category cards",
+        valueLabel = "${preferences.settingsCardsCornerRadiusDp} dp",
+        value = preferences.settingsCardsCornerRadiusDp.toFloat(),
+        valueRange = PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP.toFloat()..PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP.toFloat(),
+        onValueChange = { onSettingsCardsRadiusChange(it.roundToInt()) },
         reducedMotion = reducedMotion,
-        sliderTestTag = "overall_corner_radius_slider"
+        sliderTestTag = "settings_cards_radius_slider"
     )
 
     CompactSettingsSliderRow(
-        title = "Overall Transparency / Opacity",
-        subtitle = "Adjusts surface fill opacity without fading text or icons",
-        valueLabel = "${(preferences.overallSurfaceOpacity * 100f).roundToInt()}%",
-        value = preferences.overallSurfaceOpacity,
-        valueRange = PlayerPreferences.MIN_OVERALL_SURFACE_OPACITY..PlayerPreferences.MAX_OVERALL_SURFACE_OPACITY,
-        onValueChange = onSurfaceOpacityChange,
+        title = "Settings Layout Radius",
+        subtitle = "Adjusts ONLY inner Settings panels and expandable sections",
+        valueLabel = "${preferences.settingsLayoutCornerRadiusDp} dp",
+        value = preferences.settingsLayoutCornerRadiusDp.toFloat(),
+        valueRange = PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP.toFloat()..PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP.toFloat(),
+        onValueChange = { onSettingsLayoutRadiusChange(it.roundToInt()) },
         reducedMotion = reducedMotion,
-        sliderTestTag = "overall_surface_opacity_slider"
+        sliderTestTag = "settings_layout_radius_slider"
+    )
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+
+    CompactSettingsSliderRow(
+        title = "Dock Radius",
+        subtitle = "Adjusts ONLY the floating bottom navigation dock",
+        valueLabel = "${preferences.mainDockAppearance.cornerRadiusDp} dp",
+        value = preferences.mainDockAppearance.cornerRadiusDp.toFloat(),
+        valueRange = DockSurfaceAppearance.MIN_CORNER_DP.toFloat()..DockSurfaceAppearance.MAX_CORNER_DP.toFloat(),
+        onValueChange = { onDockRadiusChange(it.roundToInt()) },
+        reducedMotion = reducedMotion,
+        sliderTestTag = "dock_radius_slider"
+    )
+
+    CompactSettingsSliderRow(
+        title = "Music Player Radius",
+        subtitle = "Adjusts ONLY the Music Player control pill surfaces",
+        valueLabel = "${preferences.musicControlPillAppearance.cornerRadiusDp} dp",
+        value = preferences.musicControlPillAppearance.cornerRadiusDp.toFloat(),
+        valueRange = DockSurfaceAppearance.MIN_CORNER_DP.toFloat()..DockSurfaceAppearance.MAX_CORNER_DP.toFloat(),
+        onValueChange = { onMusicPlayerRadiusChange(it.roundToInt()) },
+        reducedMotion = reducedMotion,
+        sliderTestTag = "music_player_radius_slider"
+    )
+
+    CompactSettingsSliderRow(
+        title = "Mini Player Radius",
+        subtitle = "Adjusts ONLY the floating Mini Player bar",
+        valueLabel = "${preferences.popupPlayerConfig.cornerRadiusDp} dp",
+        value = preferences.popupPlayerConfig.cornerRadiusDp.toFloat(),
+        valueRange = DockSurfaceAppearance.MIN_CORNER_DP.toFloat()..DockSurfaceAppearance.MAX_CORNER_DP.toFloat(),
+        onValueChange = { onMiniPlayerRadiusChange(it.roundToInt()) },
+        reducedMotion = reducedMotion,
+        sliderTestTag = "mini_player_radius_slider"
+    )
+
+    CompactSettingsSliderRow(
+        title = "Video Player Controls Radius",
+        subtitle = "Adjusts ONLY Video Player control overlays and pills",
+        valueLabel = "${preferences.playerControlsAppearance.cornerRadiusDp} dp",
+        value = preferences.playerControlsAppearance.cornerRadiusDp.toFloat(),
+        valueRange = DockSurfaceAppearance.MIN_CORNER_DP.toFloat()..DockSurfaceAppearance.MAX_CORNER_DP.toFloat(),
+        onValueChange = { onVideoPlayerControlsRadiusChange(it.roundToInt()) },
+        reducedMotion = reducedMotion,
+        sliderTestTag = "video_controls_radius_slider"
     )
 }
 
@@ -521,7 +596,7 @@ internal fun ExpressiveBackCircleButton(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         modifier = Modifier
-            .size(44.dp)
+            .size(48.dp)
             .testTag(testTag)
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -529,7 +604,7 @@ internal fun ExpressiveBackCircleButton(
                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = stringResource(R.string.action_back),
                 tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
     }
@@ -555,4 +630,3 @@ internal fun SettingsCreditSection() {
         )
     }
 }
-

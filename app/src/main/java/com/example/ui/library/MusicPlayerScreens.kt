@@ -976,7 +976,8 @@ fun MusicNowPlayingSheet(
     onStartLongPressBoost: (Float) -> Unit = {},
     onUpdateLongPressBoostSpeed: (Float) -> Unit = {},
     onEndLongPressBoost: () -> Unit = {},
-    isFullPlayerActive: Boolean = true
+    isFullPlayerActive: Boolean = true,
+    customSeekBarStyle: com.example.data.model.CustomSeekBarStyle = com.example.data.model.CustomSeekBarStyle.WAVY_SEEKBAR
 ) {
     val track = musicState.currentTrack ?: return
     val context = LocalContext.current
@@ -1697,6 +1698,7 @@ fun MusicNowPlayingSheet(
                             thumbColor = accentColor,
                             progressProvider = { smoothProgress.value },
                             returnPoint = returnPoint,
+                            seekBarStyle = customSeekBarStyle,
                             onFractionChange = { frac ->
                                 isScrubbing = true
                                 scrubFraction = frac

@@ -63,6 +63,7 @@ import com.example.data.model.VideoPropertiesInfo
 import com.example.data.model.CodecCapabilityEntry
 import com.example.data.model.MiniPlayerControlId
 import com.example.data.model.SubtitleSourceProvider
+import com.example.data.model.CustomSeekBarStyle
 import com.example.data.model.VideoSeekBarStyle
 import com.example.data.model.VideoTopRightControlId
 import com.example.data.repository.MediaLibraryRepository
@@ -1556,7 +1557,35 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.toggleFavourite(uri) }
     }
 
-    // --- Complete Settings Architecture Actions ---
+    // --- 6 Independent Corner Radius & Custom Seekbar Actions ---
+
+    fun setSettingsCardsCornerRadiusDp(radiusDp: Int) {
+        viewModelScope.launch { prefsRepository.setSettingsCardsCornerRadiusDp(radiusDp) }
+    }
+
+    fun setSettingsLayoutCornerRadiusDp(radiusDp: Int) {
+        viewModelScope.launch { prefsRepository.setSettingsLayoutCornerRadiusDp(radiusDp) }
+    }
+
+    fun setDockCornerRadiusDp(radiusDp: Int) {
+        viewModelScope.launch { prefsRepository.setDockCornerRadiusDp(radiusDp) }
+    }
+
+    fun setMusicPlayerCornerRadiusDp(radiusDp: Int) {
+        viewModelScope.launch { prefsRepository.setMusicPlayerCornerRadiusDp(radiusDp) }
+    }
+
+    fun setMiniPlayerCornerRadiusDp(radiusDp: Int) {
+        viewModelScope.launch { prefsRepository.setMiniPlayerCornerRadiusDp(radiusDp) }
+    }
+
+    fun setVideoPlayerControlsCornerRadiusDp(radiusDp: Int) {
+        viewModelScope.launch { prefsRepository.setVideoPlayerControlsCornerRadiusDp(radiusDp) }
+    }
+
+    fun setCustomSeekBarStyle(style: CustomSeekBarStyle) {
+        viewModelScope.launch { prefsRepository.setCustomSeekBarStyle(style) }
+    }
 
     fun setOverallCornerRadiusDp(radiusDp: Int) {
         viewModelScope.launch { prefsRepository.setOverallCornerRadiusDp(radiusDp) }

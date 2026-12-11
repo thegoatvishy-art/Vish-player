@@ -56,6 +56,7 @@ import com.example.data.model.ThemeMode
 import com.example.data.model.ThumbnailGenerationStrategy
 import com.example.data.model.ThumbnailGeneratorMode
 import com.example.data.model.VideoDecoderMode
+import com.example.data.model.CustomSeekBarStyle
 import com.example.data.model.VideoSeekBarStyle
 import com.example.data.model.VideoTopRightControlId
 import com.example.data.model.ZoomMath
@@ -123,7 +124,11 @@ data class PlayerPreferences(
     val tapThumbnailToSelect: Boolean = false,
     val showNetworkThumbnails: Boolean = false,
     val hapticsEnabled: Boolean = true,
-    // Complete Settings Architecture fields (backward-compatible defaults)
+    // Independent Settings corner radius & custom seekbar preferences
+    val settingsCardsCornerRadiusDp: Int = DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP,
+    val settingsLayoutCornerRadiusDp: Int = DEFAULT_SETTINGS_LAYOUT_CORNER_RADIUS_DP,
+    val customSeekBarStyle: CustomSeekBarStyle = CustomSeekBarStyle.WAVY_SEEKBAR,
+    // Legacy compatibility fields (Settings UI NEVER uses opacity or universal radius coupling)
     val overallCornerRadiusDp: Int = DEFAULT_OVERALL_CORNER_RADIUS_DP,
     val overallSurfaceOpacity: Float = DEFAULT_OVERALL_SURFACE_OPACITY,
     val hideFavoriteInMusicPill: Boolean = false,
@@ -144,6 +149,10 @@ data class PlayerPreferences(
     val includeDiagnosticsInFeedback: Boolean = false
 ) {
     companion object {
+        const val MIN_SETTINGS_CORNER_RADIUS_DP = 8
+        const val MAX_SETTINGS_CORNER_RADIUS_DP = 36
+        const val DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP = 26
+        const val DEFAULT_SETTINGS_LAYOUT_CORNER_RADIUS_DP = 24
         const val MIN_OVERALL_CORNER_RADIUS_DP = 8
         const val MAX_OVERALL_CORNER_RADIUS_DP = 36
         const val DEFAULT_OVERALL_CORNER_RADIUS_DP = 24
@@ -371,6 +380,9 @@ class PreferencesRepository(context: Context) {
         val UPDATE_PENDING_APK_VERSION = stringPreferencesKey("update_pending_apk_version")
 
         // Complete Settings Architecture keys
+        val SETTINGS_CARDS_CORNER_RADIUS_DP = intPreferencesKey("settings_cards_corner_radius_dp")
+        val SETTINGS_LAYOUT_CORNER_RADIUS_DP = intPreferencesKey("settings_layout_corner_radius_dp")
+        val CUSTOM_SEEK_BAR_STYLE = stringPreferencesKey("custom_seek_bar_style")
         val OVERALL_CORNER_RADIUS_DP = intPreferencesKey("overall_corner_radius_dp")
         val OVERALL_SURFACE_OPACITY = floatPreferencesKey("overall_surface_opacity")
         val DOCK_BOTTOM_OFFSET_DP = intPreferencesKey("dock_bottom_offset_dp")
@@ -705,6 +717,21 @@ class PreferencesRepository(context: Context) {
             tapThumbnailToSelect = prefs[Keys.TAP_THUMBNAIL_TO_SELECT] ?: false,
             showNetworkThumbnails = prefs[Keys.SHOW_NETWORK_THUMBNAILS] ?: false,
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+            settingsCardsCornerRadiusDp = (prefs[Keys.SETTINGS_CARDS_CORNER_RADIUS_DP]
+                ?: PlayerPreferences.DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP)
+                .coerceIn(
+                    PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
+                    PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+                ),
+            settingsLayoutCornerRadiusDp = (prefs[Keys.SETTINGS_LAYOUT_CORNER_RADIUS_DP]
+                ?: PlayerPreferences.DEFAULT_SETTINGS_LAYOUT_CORNER_RADIUS_DP)
+                .coerceIn(
+                    PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
+                    PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+                ),
+            customSeekBarStyle = prefs[Keys.CUSTOM_SEEK_BAR_STYLE]?.let { n ->
+                CustomSeekBarStyle.entries.find { it.name == n }
+            } ?: CustomSeekBarStyle.WAVY_SEEKBAR,
             overallCornerRadiusDp = (prefs[Keys.OVERALL_CORNER_RADIUS_DP] ?: PlayerPreferences.DEFAULT_OVERALL_CORNER_RADIUS_DP)
                 .coerceIn(PlayerPreferences.MIN_OVERALL_CORNER_RADIUS_DP, PlayerPreferences.MAX_OVERALL_CORNER_RADIUS_DP),
             overallSurfaceOpacity = (prefs[Keys.OVERALL_SURFACE_OPACITY] ?: PlayerPreferences.DEFAULT_OVERALL_SURFACE_OPACITY)
@@ -1472,22 +1499,79 @@ class PreferencesRepository(context: Context) {
         context.vishDataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled }
     }
 
+    // --- 6 Completely Independent Corner Radius Setters (zero cross-coupling) ---
+
+    suspend fun setSettingsCardsCornerRadiusDp(radiusDp: Int) {
+        val clamped = radiusDp.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
+            PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+        )
+        context.vishDataStore.edit { it[Keys.SETTINGS_CARDS_CORNER_RADIUS_DP] = clamped }
+    }
+
+    suspend fun setSettingsLayoutCornerRadiusDp(radiusDp: Int) {
+        val clamped = radiusDp.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
+            PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+        )
+        context.vishDataStore.edit { it[Keys.SETTINGS_LAYOUT_CORNER_RADIUS_DP] = clamped }
+    }
+
+    suspend fun setDockCornerRadiusDp(radiusDp: Int) {
+        val clamped = radiusDp.coerceIn(
+            DockSurfaceAppearance.MIN_CORNER_DP,
+            DockSurfaceAppearance.MAX_CORNER_DP
+        )
+        context.vishDataStore.edit { it[Keys.MAIN_DOCK_CORNER_DP] = clamped }
+    }
+
+    suspend fun setMusicPlayerCornerRadiusDp(radiusDp: Int) {
+        val clamped = radiusDp.coerceIn(
+            DockSurfaceAppearance.MIN_CORNER_DP,
+            DockSurfaceAppearance.MAX_CORNER_DP
+        )
+        context.vishDataStore.edit { it[Keys.MUSIC_CTRL_CORNER_DP] = clamped }
+    }
+
+    suspend fun setMiniPlayerCornerRadiusDp(radiusDp: Int) {
+        val clamped = radiusDp.coerceIn(
+            DockSurfaceAppearance.MIN_CORNER_DP,
+            DockSurfaceAppearance.MAX_CORNER_DP
+        )
+        context.vishDataStore.edit {
+            it[Keys.MINI_PILL_CORNER_DP] = clamped
+            it[Keys.POPUP_CORNER_RADIUS] = clamped
+        }
+    }
+
+    suspend fun setVideoPlayerControlsCornerRadiusDp(radiusDp: Int) {
+        val clamped = radiusDp.coerceIn(
+            DockSurfaceAppearance.MIN_CORNER_DP,
+            DockSurfaceAppearance.MAX_CORNER_DP
+        )
+        context.vishDataStore.edit { it[Keys.PLAYER_CTRL_CORNER_DP] = clamped }
+    }
+
+    suspend fun setCustomSeekBarStyle(style: CustomSeekBarStyle) {
+        context.vishDataStore.edit {
+            it[Keys.CUSTOM_SEEK_BAR_STYLE] = style.name
+            // Keep legacy videoSeekBarStyle aligned when switching to/from wavy/segmented
+            it[Keys.VIDEO_SEEK_BAR_STYLE] = when (style) {
+                CustomSeekBarStyle.WAVY_SEEKBAR -> VideoSeekBarStyle.WAVY.name
+                CustomSeekBarStyle.SEGMENTED_TRACK -> VideoSeekBarStyle.THICK.name
+                CustomSeekBarStyle.ROUNDED_THUMB_TRACK,
+                CustomSeekBarStyle.SMOOTH_PROGRESS_TRACK -> VideoSeekBarStyle.THICK.name
+            }
+        }
+    }
+
     suspend fun setOverallCornerRadiusDp(radiusDp: Int) {
         val clamped = radiusDp.coerceIn(
             PlayerPreferences.MIN_OVERALL_CORNER_RADIUS_DP,
             PlayerPreferences.MAX_OVERALL_CORNER_RADIUS_DP
         )
-        val dockClamped = clamped.coerceIn(
-            DockSurfaceAppearance.MIN_CORNER_DP,
-            DockSurfaceAppearance.MAX_CORNER_DP
-        )
         context.vishDataStore.edit {
             it[Keys.OVERALL_CORNER_RADIUS_DP] = clamped
-            it[Keys.MAIN_DOCK_CORNER_DP] = dockClamped
-            it[Keys.MINI_PILL_CORNER_DP] = dockClamped
-            it[Keys.MUSIC_CTRL_CORNER_DP] = dockClamped
-            it[Keys.PLAYER_CTRL_CORNER_DP] = dockClamped
-            it[Keys.POPUP_CORNER_RADIUS] = dockClamped
         }
     }
 
@@ -1500,6 +1584,7 @@ class PreferencesRepository(context: Context) {
             DockSurfaceAppearance.MIN_OPACITY,
             DockSurfaceAppearance.MAX_OPACITY
         )
+        // Applies ONLY to supported player & dock surfaces — NEVER Settings UI.
         context.vishDataStore.edit {
             it[Keys.OVERALL_SURFACE_OPACITY] = clamped
             it[Keys.MAIN_DOCK_OPACITY] = dockClamped
@@ -1514,7 +1599,15 @@ class PreferencesRepository(context: Context) {
     }
 
     suspend fun setVideoSeekBarStyle(style: VideoSeekBarStyle) {
-        context.vishDataStore.edit { it[Keys.VIDEO_SEEK_BAR_STYLE] = style.name }
+        context.vishDataStore.edit {
+            it[Keys.VIDEO_SEEK_BAR_STYLE] = style.name
+            val mapped = when (style) {
+                VideoSeekBarStyle.WAVY -> CustomSeekBarStyle.WAVY_SEEKBAR
+                VideoSeekBarStyle.THICK -> CustomSeekBarStyle.SEGMENTED_TRACK
+                VideoSeekBarStyle.LIQUID_IOS -> CustomSeekBarStyle.ROUNDED_THUMB_TRACK
+            }
+            it[Keys.CUSTOM_SEEK_BAR_STYLE] = mapped.name
+        }
     }
 
     suspend fun setPreferredAudioLanguage(langCode: String) {
@@ -1769,6 +1862,15 @@ class PreferencesRepository(context: Context) {
             prefs[Keys.TAP_THUMBNAIL_TO_SELECT] = snapshot.tapThumbnailToSelect
             prefs[Keys.SHOW_NETWORK_THUMBNAILS] = snapshot.showNetworkThumbnails
             prefs[Keys.HAPTICS_ENABLED] = snapshot.hapticsEnabled
+            prefs[Keys.SETTINGS_CARDS_CORNER_RADIUS_DP] = snapshot.settingsCardsCornerRadiusDp.coerceIn(
+                PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
+                PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+            )
+            prefs[Keys.SETTINGS_LAYOUT_CORNER_RADIUS_DP] = snapshot.settingsLayoutCornerRadiusDp.coerceIn(
+                PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
+                PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+            )
+            prefs[Keys.CUSTOM_SEEK_BAR_STYLE] = snapshot.customSeekBarStyle.name
             prefs[Keys.OVERALL_CORNER_RADIUS_DP] = snapshot.overallCornerRadiusDp.coerceIn(
                 PlayerPreferences.MIN_OVERALL_CORNER_RADIUS_DP,
                 PlayerPreferences.MAX_OVERALL_CORNER_RADIUS_DP

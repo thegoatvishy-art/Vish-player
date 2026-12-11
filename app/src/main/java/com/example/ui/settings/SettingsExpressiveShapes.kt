@@ -571,7 +571,7 @@ fun ExpressiveSettingsGridTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = minHeightDp)
-                .padding(horizontal = 17.dp, vertical = 15.dp)
+                .padding(horizontal = 18.dp, vertical = 18.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -584,8 +584,8 @@ fun ExpressiveSettingsGridTile(
                     motion = motion,
                     badgeColor = colors.badge,
                     iconTint = colors.iconTint,
-                    sizeDp = 48.dp,
-                    iconSizeDp = 23.dp,
+                    sizeDp = 52.dp,
+                    iconSizeDp = 24.dp,
                     reducedMotion = reducedMotion,
                     phaseOffsetMs = phaseOffsetMs
                 )
@@ -614,15 +614,15 @@ fun ExpressiveSettingsGridTile(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(18.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = title,
                     fontFamily = OutfitFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 16.5.sp,
-                    lineHeight = 20.sp,
+                    fontSize = 18.sp,
+                    lineHeight = 22.sp,
                     letterSpacing = (-0.2).sp,
                     color = colors.titleColor,
                     maxLines = 2,
@@ -633,8 +633,8 @@ fun ExpressiveSettingsGridTile(
                         text = valueSummary,
                         fontFamily = PlusJakartaSansFontFamily,
                         fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
                         color = colors.valueColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -704,11 +704,11 @@ fun ExpressiveSettingsWideTile(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 86.dp)
-                .padding(horizontal = 18.dp, vertical = 16.dp)
+                .heightIn(min = 98.dp)
+                .padding(horizontal = 20.dp, vertical = 18.dp)
         ) {
             ExpressiveAnimatedIconBadge(
                 icon = icon,
@@ -716,23 +716,23 @@ fun ExpressiveSettingsWideTile(
                 motion = motion,
                 badgeColor = colors.badge,
                 iconTint = colors.iconTint,
-                sizeDp = 54.dp,
-                iconSizeDp = 25.dp,
+                sizeDp = 58.dp,
+                iconSizeDp = 27.dp,
                 reducedMotion = reducedMotion,
                 phaseOffsetMs = phaseOffsetMs
             )
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
                     text = title,
                     fontFamily = OutfitFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 17.5.sp,
-                    lineHeight = 22.sp,
-                    letterSpacing = (-0.2).sp,
+                    fontSize = 20.sp,
+                    lineHeight = 24.sp,
+                    letterSpacing = (-0.3).sp,
                     color = colors.titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -742,10 +742,10 @@ fun ExpressiveSettingsWideTile(
                         text = valueSummary,
                         fontFamily = PlusJakartaSansFontFamily,
                         fontWeight = FontWeight.Normal,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
                         color = colors.valueColor,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -772,7 +772,7 @@ fun ExpressiveSettingsWideTile(
                 imageVector = VishIcons.ChevronRight,
                 contentDescription = null,
                 tint = colors.valueColor.copy(alpha = 0.85f),
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
     }

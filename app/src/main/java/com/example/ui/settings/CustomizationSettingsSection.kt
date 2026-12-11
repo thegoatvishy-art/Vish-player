@@ -1,24 +1,50 @@
 package com.example.ui.settings
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.CustomSeekBarStyle
 import com.example.data.model.NewVideoLabelPolicy
 import com.example.data.model.ThumbnailGenerationStrategy
 import com.example.data.model.ThumbnailGeneratorMode
+import com.example.ui.components.VishCustomSeekBar
+import com.example.ui.components.VishCustomSeekBarPreviewTrack
+import com.example.ui.components.VishSeekBarPreviewPalette
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryUiState
 import com.example.ui.library.LibraryViewModel
+import com.example.util.FormatUtils
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -29,19 +55,145 @@ fun CustomizationSettingsSection(
 ) {
     val prefs = uiState.preferences
     val reducedMotion = prefs.reducedMotion
+    var livePreviewFraction by remember { mutableFloatStateOf(0.56f) }
+    val previewDurationMs = 240_000L
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("customization_settings_section")
     ) {
-        // 1. App Icon
+        // 1. Custom Seekbar ↓ (4 Reference Styles + Live Interactive Preview)
+        ExpandableSettingsSection(
+            title = "Custom Seekbar",
+            subtitle = prefs.customSeekBarStyle.label,
+            icon = VishIcons.Tune,
+            initiallyExpanded = true,
+            reducedMotion = reducedMotion,
+            headerTestTag = "customization_seekbar_header",
+            contentTestTag = "customization_seekbar_content"
+        ) {
+            // Interactive Live Preview Panel (dark high-contrast showcase matching Reference Image 2)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = VishSeekBarPreviewPalette.PreviewSurface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("custom_seekbar_live_preview_card")
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Live Seekbar Preview",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White.copy(alpha = 0.92f)
+                        )
+                        Surface(
+                            color = VishSeekBarPreviewPalette.ActiveLavender.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = prefs.customSeekBarStyle.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = VishSeekBarPreviewPalette.ActiveLavender,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    VishCustomSeekBar(
+                        value = livePreviewFraction,
+                        onValueChange = { livePreviewFraction = it },
+                        style = prefs.customSeekBarStyle,
+                        bufferedFraction = (livePreviewFraction + 0.22f).coerceAtMost(0.95f),
+                        isPlaying = true,
+                        reducedMotion = reducedMotion,
+                        activeColor = VishSeekBarPreviewPalette.ActiveLavender,
+                        bufferedColor = VishSeekBarPreviewPalette.BufferedMuted,
+                        inactiveColor = VishSeekBarPreviewPalette.InactiveTrack,
+                        thumbColor = VishSeekBarPreviewPalette.RoundedThumbWhite,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_seekbar_live_interactive")
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp)
+                    ) {
+                        Text(
+                            text = FormatUtils.formatDuration((livePreviewFraction * previewDurationMs).toLong()),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f)
+                        )
+                        Text(
+                            text = "Drag to test • Video & Music Players",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.55f)
+                        )
+                        Text(
+                            text = FormatUtils.formatDuration(previewDurationMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f)
+                        )
+                    }
+                }
+            }
+
+            // All 4 Selectable Seekbar Style Visual Cards
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                CustomSeekBarStyle.entries.forEach { style ->
+                    val selected = prefs.customSeekBarStyle == style
+                    CustomSeekBarStyleOptionCard(
+                        style = style,
+                        selected = selected,
+                        onSelect = { viewModel.setCustomSeekBarStyle(style) }
+                    )
+                }
+            }
+        }
+
+        // 2. Corner Radius ↓ (6 Completely Independent Component Sliders)
+        ExpandableSettingsSection(
+            title = "Corner Radius",
+            subtitle = "Independent radii for Settings, Dock, Music, Mini & Video",
+            icon = VishIcons.DockView,
+            initiallyExpanded = false,
+            reducedMotion = reducedMotion,
+            headerTestTag = "customization_corner_radius_header",
+            contentTestTag = "customization_corner_radius_content"
+        ) {
+            IndependentCornerRadiusControlsContent(
+                preferences = prefs,
+                onSettingsCardsRadiusChange = { viewModel.setSettingsCardsCornerRadiusDp(it) },
+                onSettingsLayoutRadiusChange = { viewModel.setSettingsLayoutCornerRadiusDp(it) },
+                onDockRadiusChange = { viewModel.setDockCornerRadiusDp(it) },
+                onMusicPlayerRadiusChange = { viewModel.setMusicPlayerCornerRadiusDp(it) },
+                onMiniPlayerRadiusChange = { viewModel.setMiniPlayerCornerRadiusDp(it) },
+                onVideoPlayerControlsRadiusChange = { viewModel.setVideoPlayerControlsCornerRadiusDp(it) },
+                reducedMotion = reducedMotion
+            )
+        }
+
+        // 3. App Icon
         ExpandableSettingsSection(
             title = "App Icon",
             subtitle = prefs.launcherIcon.label,
             icon = VishIcons.Palette,
-            initiallyExpanded = true,
+            initiallyExpanded = false,
             reducedMotion = reducedMotion,
             headerTestTag = "customization_app_icon_header"
         ) {
@@ -52,7 +204,7 @@ fun CustomizationSettingsSection(
             )
         }
 
-        // 2. Thumbnails
+        // 4. Thumbnails
         ExpandableSettingsSection(
             title = "Video Thumbnails",
             subtitle = if (prefs.showVideoThumbnails) {
@@ -75,12 +227,12 @@ fun CustomizationSettingsSection(
             if (prefs.showVideoThumbnails) {
                 Text(
                     text = "Thumbnail Generator",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ThumbnailGeneratorMode.entries.forEach { mode ->
                         FilterChip(
@@ -93,12 +245,12 @@ fun CustomizationSettingsSection(
                 }
                 Text(
                     text = "Frame Extraction Strategy",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ThumbnailGenerationStrategy.entries.forEach { strat ->
                         FilterChip(
@@ -126,7 +278,7 @@ fun CustomizationSettingsSection(
             }
         }
 
-        // 3. New Video Labels
+        // 5. New Video Labels
         ExpandableSettingsSection(
             title = "New Video Labels",
             subtitle = if (prefs.showNewVideoLabel) "Last ${prefs.newVideoLabelDays} days" else "Off",
@@ -155,7 +307,7 @@ fun CustomizationSettingsSection(
             }
         }
 
-        // 4. Media Visuals, Haptics & Motion
+        // 6. Media Visuals, Haptics & Motion
         ExpandableSettingsSection(
             title = "Visuals, Haptics & Motion",
             subtitle = buildString {
@@ -196,6 +348,114 @@ fun CustomizationSettingsSection(
                 onCheckedChange = { viewModel.setReducedMotion(it) },
                 testTag = "customization_reduced_motion_switch"
             )
+        }
+    }
+}
+
+@Composable
+private fun CustomSeekBarStyleOptionCard(
+    style: CustomSeekBarStyle,
+    selected: Boolean,
+    onSelect: () -> Unit
+) {
+    val previewFraction = when (style) {
+        CustomSeekBarStyle.ROUNDED_THUMB_TRACK -> 0.78f
+        CustomSeekBarStyle.SEGMENTED_TRACK -> 0.56f
+        CustomSeekBarStyle.SMOOTH_PROGRESS_TRACK -> 0.42f
+        CustomSeekBarStyle.WAVY_SEEKBAR -> 0.57f
+    }
+    val previewBuffered = when (style) {
+        CustomSeekBarStyle.ROUNDED_THUMB_TRACK -> 0.90f
+        CustomSeekBarStyle.SEGMENTED_TRACK -> 0.80f
+        CustomSeekBarStyle.SMOOTH_PROGRESS_TRACK -> 0.66f
+        CustomSeekBarStyle.WAVY_SEEKBAR -> 0.79f
+    }
+
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        shape = shape,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = if (selected) {
+            BorderStroke(1.6.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onSelect)
+            .testTag("custom_seekbar_option_${style.name.lowercase()}")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = style.label,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = style.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (selected) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Selected",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            // Crisp dark preview strip matching Reference Image 2
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(VishSeekBarPreviewPalette.PreviewSurface)
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+            ) {
+                VishCustomSeekBarPreviewTrack(
+                    style = style,
+                    fraction = previewFraction,
+                    bufferedFraction = previewBuffered,
+                    height = 24.dp
+                )
+            }
         }
     }
 }

@@ -657,9 +657,12 @@ fun WavySeekBar(
     modifier: Modifier = Modifier,
     progressProvider: () -> Float = { fraction },
     returnPoint: ScrubReturnPoint? = null,
-    onScrubCancel: (() -> Unit)? = null
+    onScrubCancel: (() -> Unit)? = null,
+    seekBarStyle: com.example.data.model.CustomSeekBarStyle = com.example.data.model.CustomSeekBarStyle.WAVY_SEEKBAR,
+    bufferedFraction: Float = 0f
 ) {
-    val activeMotion = isPlaying && !reducedMotion
+    val activeMotion = isPlaying && !reducedMotion &&
+        seekBarStyle == com.example.data.model.CustomSeekBarStyle.WAVY_SEEKBAR
     var isInteracting by remember { androidx.compose.runtime.mutableStateOf(false) }
     val bloom by animateFloatAsState(
         targetValue = if (isInteracting && !reducedMotion) 1f else 0f,
@@ -790,37 +793,24 @@ fun WavySeekBar(
             val midY = size.height / 2f
             val clampedFraction = progressProvider().coerceIn(0f, 1f)
             val thumbX = pad + usableWidth * clampedFraction
-            val strokePx = 3.5.dp.toPx()
-
-            drawLine(
-                color = inactiveColor,
-                start = Offset(thumbX, midY),
-                end = Offset(pad + usableWidth, midY),
-                strokeWidth = strokePx,
-                cap = StrokeCap.Round
-            )
-
-            val activeLen = (thumbX - pad).coerceAtLeast(0f)
-            if (activeLen > 1f) {
-                wavePath.rewind()
-                val baseAmplitude = if (activeMotion) 3.2.dp.toPx() else 1.4.dp.toPx()
-                val amplitude = baseAmplitude * (1f - bloom)
-                val wavelengthPx = 22.dp.toPx()
-                val wavePhase = wavePhaseState.value
-                val steps = (activeLen / waveStepPx).toInt().coerceAtLeast(8)
-                for (i in 0..steps) {
-                    val t = i.toFloat() / steps.toFloat()
-                    val x = pad + activeLen * t
-                    val envelope = if (t < 0.08f) t / 0.08f else if (t > 0.92f) (1f - t) / 0.08f else 1f
-                    val y = midY + amplitude * envelope * sin((x / wavelengthPx) * 2.0 * PI + wavePhase).toFloat()
-                    if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
-                }
-                drawPath(
-                    path = wavePath,
-                    color = activeColor,
-                    style = activeWaveStroke
-                )
+            val effectiveThumbColor = if (seekBarStyle == com.example.data.model.CustomSeekBarStyle.ROUNDED_THUMB_TRACK) {
+                Color.White
+            } else {
+                thumbColor
             }
+
+            drawCustomSeekBarTrack(
+                style = seekBarStyle,
+                fraction = clampedFraction,
+                bufferedFraction = bufferedFraction,
+                activeColor = activeColor,
+                bufferedColor = activeColor.copy(alpha = 0.42f),
+                inactiveColor = inactiveColor,
+                thumbColor = effectiveThumbColor,
+                wavePhase = wavePhaseState.value,
+                dragProgress = bloom,
+                horizontalPaddingPx = pad
+            )
 
             // Liquid Glass localized optical halo tracking the active thumb while scrubbing
             if (isGlassMode && bloom > 0.02f) {
@@ -849,16 +839,6 @@ fun WavySeekBar(
                     trackColor = inactiveColor
                 )
             }
-
-            // Blooming vertical playhead pill
-            val thumbW = (3.8.dp + (6.2.dp - 3.8.dp) * bloom).toPx()
-            val thumbH = (12.dp + (21.dp - 12.dp) * bloom).toPx()
-            drawRoundRect(
-                color = thumbColor,
-                topLeft = Offset(thumbX - thumbW / 2f, midY - thumbH / 2f),
-                size = Size(thumbW, thumbH),
-                cornerRadius = CornerRadius(thumbW / 2f, thumbW / 2f)
-            )
         }
 
         // Magnifying Liquid Glass scrubber lens following the thumb during active drag in Glass mode

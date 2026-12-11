@@ -1028,6 +1028,8 @@ fun VideoPlayerScreen(
                             value = sliderFraction,
                             enabled = canSeek,
                             seekBarStyle = uiState.preferences.videoSeekBarStyle,
+                            customSeekBarStyle = uiState.preferences.customSeekBarStyle,
+                            isPlaying = uiState.isPlaying,
                             onValueChangeStarted = {
                                 isScrubbingGestureActive = true
                                 didDragDuringScrub = false

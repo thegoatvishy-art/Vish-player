@@ -146,7 +146,9 @@ class Phase2SettingsAndLauncherIconTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("settings_detail_customization").assertIsDisplayed()
-        composeRule.onNodeWithTag("appearance_app_icon_group").assertIsDisplayed()
+        composeRule.onNodeWithTag("customization_app_icon_header").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("appearance_app_icon_group").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("app_icon_minimal_material").assertIsDisplayed()
         composeRule.onNodeWithTag("app_icon_original_premium").assertIsDisplayed().assertIsSelected()
         composeRule.onNodeWithTag("app_icon_liquid_crystal").assertIsDisplayed()

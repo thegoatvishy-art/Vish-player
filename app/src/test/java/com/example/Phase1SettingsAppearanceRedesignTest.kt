@@ -418,6 +418,6 @@ class Phase1SettingsAppearanceRedesignTest {
         composeRule.onNodeWithTag("theme_mode_system").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("theme_mode_dark").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("theme_mode_amoled_black").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("appearance_overall_settings_header").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("appearance_corner_radius_header").performScrollTo().assertIsDisplayed()
     }
 }

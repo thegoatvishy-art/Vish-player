@@ -56,34 +56,28 @@ fun AppearanceSettingsSection(
     val glassConfig = prefs.liquidGlassConfig
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("appearance_settings_section")
     ) {
-        // 1. Liquid Glass / Surface Mode
+        // 1. Liquid Glass / Surface Mode (applies strictly to docks & player surfaces — NEVER Settings UI)
         CompactSettingsGroupCard {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Surface Style",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (isGlass) {
-                            "Liquid Glass active across docks and floating pills"
-                        } else {
-                            "Clean Material 3 Expressive tonal surfaces"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Surface Style",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (isGlass) {
+                        "Liquid Glass active for docks, mini player, and player controls (Settings stays clean Material 3)"
+                    } else {
+                        "Clean Material 3 Expressive tonal surfaces across the app"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             CompactSingleRowOptionSelector(
                 options = listOf(GlobalAppearanceMode.MATERIAL_3, GlobalAppearanceMode.GLASS),
@@ -177,7 +171,7 @@ fun AppearanceSettingsSection(
         CompactSettingsGroupCard {
             Text(
                 text = "App Theme",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface
             )
             CompactSingleRowOptionSelector(
@@ -205,7 +199,7 @@ fun AppearanceSettingsSection(
         CompactSettingsGroupCard {
             Text(
                 text = "Color & Accent",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -218,8 +212,8 @@ fun AppearanceSettingsSection(
                 )
             }
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 AccentPalettePreset.entries.forEach { preset ->
@@ -247,13 +241,13 @@ fun AppearanceSettingsSection(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(22.dp)
                                     .clip(CircleShape)
                                     .background(swatchColor)
                                     .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
@@ -263,13 +257,13 @@ fun AppearanceSettingsSection(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(13.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
                             Text(
                                 text = preset.label,
-                                style = MaterialTheme.typography.labelMedium.copy(
+                                style = MaterialTheme.typography.labelLarge.copy(
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                 ),
                                 color = if (selected) {
@@ -286,20 +280,24 @@ fun AppearanceSettingsSection(
             }
         }
 
-        // 4. Overall Settings ↓ (Synchronized globally with Layouts -> Overall Settings)
+        // 4. Independent Corner Radius Controls ↓
         ExpandableSettingsSection(
-            title = "Overall Settings",
-            subtitle = "Corner ${prefs.overallCornerRadiusDp}dp • Opacity ${(prefs.overallSurfaceOpacity * 100f).roundToInt()}%",
+            title = "Corner Radius",
+            subtitle = "Cards ${prefs.settingsCardsCornerRadiusDp}dp • Layout ${prefs.settingsLayoutCornerRadiusDp}dp • Dock ${prefs.mainDockAppearance.cornerRadiusDp}dp",
             icon = VishIcons.DockView,
             initiallyExpanded = false,
             reducedMotion = reducedMotion,
-            headerTestTag = "appearance_overall_settings_header",
-            contentTestTag = "appearance_overall_settings_content"
+            headerTestTag = "appearance_corner_radius_header",
+            contentTestTag = "appearance_corner_radius_content"
         ) {
-            OverallSurfaceSettingsContent(
+            IndependentCornerRadiusControlsContent(
                 preferences = prefs,
-                onCornerRadiusChange = { viewModel.setOverallCornerRadiusDp(it) },
-                onSurfaceOpacityChange = { viewModel.setOverallSurfaceOpacity(it) },
+                onSettingsCardsRadiusChange = { viewModel.setSettingsCardsCornerRadiusDp(it) },
+                onSettingsLayoutRadiusChange = { viewModel.setSettingsLayoutCornerRadiusDp(it) },
+                onDockRadiusChange = { viewModel.setDockCornerRadiusDp(it) },
+                onMusicPlayerRadiusChange = { viewModel.setMusicPlayerCornerRadiusDp(it) },
+                onMiniPlayerRadiusChange = { viewModel.setMiniPlayerCornerRadiusDp(it) },
+                onVideoPlayerControlsRadiusChange = { viewModel.setVideoPlayerControlsCornerRadiusDp(it) },
                 reducedMotion = reducedMotion
             )
         }

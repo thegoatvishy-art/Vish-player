@@ -47,12 +47,20 @@ object SettingsSearchIndex {
             target = SettingsSearchTarget.Category(SettingsCategory.APPEARANCE)
         ),
         SettingsSearchEntry(
-            id = "overall_settings",
-            title = "Overall Corner Radius & Opacity",
-            subtitle = "Global corner radius and surface transparency across UI elements",
-            categoryLabel = "Appearance",
-            keywords = listOf("overall", "corner", "radius", "opacity", "transparency", "global", "roundness"),
-            target = SettingsSearchTarget.Category(SettingsCategory.APPEARANCE)
+            id = "custom_seekbar",
+            title = "Custom Seekbar Styles",
+            subtitle = "Rounded Thumb Track, Segmented Track, Smooth Progress Track, and Wavy Seekbar",
+            categoryLabel = "Customization",
+            keywords = listOf("seekbar", "seek bar", "wavy", "segmented", "smooth", "rounded thumb", "scrubber", "progress"),
+            target = SettingsSearchTarget.Category(SettingsCategory.CUSTOMIZATION)
+        ),
+        SettingsSearchEntry(
+            id = "corner_radius",
+            title = "Independent Corner Radius Controls",
+            subtitle = "Settings Cards, Settings Layout, Dock, Music Player, Mini Player, and Video Controls",
+            categoryLabel = "Customization",
+            keywords = listOf("corner", "radius", "roundness", "settings cards", "settings layout", "dock radius", "mini player radius"),
+            target = SettingsSearchTarget.Category(SettingsCategory.CUSTOMIZATION)
         ),
 
         // 2. Customization

@@ -44,6 +44,7 @@ import com.example.data.model.ThumbnailGenerationStrategy
 import com.example.data.model.ThumbnailGeneratorMode
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoPlayerControlButtonsConfig
+import com.example.data.model.CustomSeekBarStyle
 import com.example.data.model.VideoSeekBarStyle
 import com.example.data.model.VideoTopRightControlId
 import com.example.update.UpdatePreferences
@@ -83,6 +84,9 @@ data class SettingsBackupData(
     val dynamicArtworkBackground: Boolean = true,
     val musicArtworkAnimation: Boolean = true,
     val hapticsEnabled: Boolean = true,
+    val settingsCardsCornerRadiusDp: Int = PlayerPreferences.DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP,
+    val settingsLayoutCornerRadiusDp: Int = PlayerPreferences.DEFAULT_SETTINGS_LAYOUT_CORNER_RADIUS_DP,
+    val customSeekBarStyle: String = CustomSeekBarStyle.WAVY_SEEKBAR.name,
     val overallCornerRadiusDp: Int = PlayerPreferences.DEFAULT_OVERALL_CORNER_RADIUS_DP,
     val overallSurfaceOpacity: Float = PlayerPreferences.DEFAULT_OVERALL_SURFACE_OPACITY,
     val showNewVideoLabel: Boolean = true,
@@ -367,6 +371,9 @@ object SettingsBackupManager {
         dynamicArtworkBackground = dynamicArtworkBackground,
         musicArtworkAnimation = musicArtworkAnimation,
         hapticsEnabled = hapticsEnabled,
+        settingsCardsCornerRadiusDp = settingsCardsCornerRadiusDp,
+        settingsLayoutCornerRadiusDp = settingsLayoutCornerRadiusDp,
+        customSeekBarStyle = customSeekBarStyle.name,
         overallCornerRadiusDp = overallCornerRadiusDp,
         overallSurfaceOpacity = overallSurfaceOpacity,
         showNewVideoLabel = showNewVideoLabel,
@@ -489,6 +496,16 @@ object SettingsBackupManager {
         dynamicArtworkBackground = dynamicArtworkBackground,
         musicArtworkAnimation = musicArtworkAnimation,
         hapticsEnabled = hapticsEnabled,
+        settingsCardsCornerRadiusDp = settingsCardsCornerRadiusDp.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
+            PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+        ),
+        settingsLayoutCornerRadiusDp = settingsLayoutCornerRadiusDp.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
+            PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+        ),
+        customSeekBarStyle = CustomSeekBarStyle.entries.find { it.name == customSeekBarStyle }
+            ?: base.customSeekBarStyle,
         overallCornerRadiusDp = overallCornerRadiusDp.coerceIn(
             PlayerPreferences.MIN_OVERALL_CORNER_RADIUS_DP,
             PlayerPreferences.MAX_OVERALL_CORNER_RADIUS_DP
