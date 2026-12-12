@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,9 +42,18 @@ import com.example.player.EmbeddedSubtitleExtractor
 import com.example.player.ExtractedEmbeddedTrack
 import com.example.player.PlayerViewModel
 import com.example.player.SubtitleFontScanner
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import com.example.data.local.PlayerPreferences
+import com.example.data.model.SubtitleEdgeStyle
+import com.example.ui.library.LibraryViewModel
 import com.example.ui.player.DualSubtitleOverlay
 import com.example.ui.player.PlayerGestureOverlay
 import com.example.ui.player.SubtitleGestureHitMath
+import com.example.ui.settings.SubtitlesSettingsSection
 import com.example.ui.theme.VishPlayerTheme
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -301,6 +311,28 @@ class SubtitleBugFixVerificationTest {
                     p.secondarySubtitleStyle.fontSizeSp == 15f &&
                     abs(p.primarySubtitleStyle.verticalPositionFraction - 0.25f) < 0.01f
             }
+
+            // ASS override toggle + outline edge style persist cleanly without DataStore snapback
+            vm.setOverrideAssSsaSubtitles(false)
+            assertFalse(vm.uiState.value.preferences.overrideAssSsaSubtitles)
+            vm.setOverrideAssSsaSubtitles(true)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(vm.uiState.value.preferences.overrideAssSsaSubtitles)
+            vm.updateSubtitleStyle(
+                SubtitleSlot.PRIMARY,
+                vm.uiState.value.primarySubtitleStyle.copy(
+                    edgeStyle = SubtitleEdgeStyle.OUTLINE,
+                    fontWeight = SubtitleFontWeight.BOLD,
+                    isItalic = true
+                )
+            )
+            waitUntil {
+                val p = repo.preferencesFlow.first()
+                p.overrideAssSsaSubtitles &&
+                    p.primarySubtitleStyle.edgeStyle == SubtitleEdgeStyle.OUTLINE &&
+                    p.primarySubtitleStyle.fontWeight == SubtitleFontWeight.BOLD &&
+                    p.primarySubtitleStyle.isItalic
+            }
         } finally {
             vm.stopBackgroundPlayback()
             store.clear()
@@ -536,6 +568,97 @@ class SubtitleTouchAndZoomIsolationComposeTest {
         assertTrue("Expected video uniformScale > 1.2f, was ${videoZoomState.uniformScale}", videoZoomState.uniformScale > 1.2f)
         assertEquals(lockedPriSize, primaryStyle.fontSizeSp, 0.01f)
         assertEquals(lockedSecSize, secondaryStyle.fontSizeSp, 0.01f)
+    }
+
+    @Test(timeout = 30_000)
+    fun settingsSubtitleChangesAndOverlayOutline_renderBothTracksAndSyncShadowAndEdgeModes() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val repo = PreferencesRepository.getInstance(app)
+        val store = ViewModelStore()
+        val libraryVm = ViewModelProvider(
+            store,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = LibraryViewModel(app) as T
+            }
+        )[LibraryViewModel::class.java]
+
+        runBlocking {
+            repo.setSubtitleStyle(
+                SubtitleSlot.PRIMARY,
+                SubtitleStyleConfig.DefaultPrimary.copy(
+                    edgeStyle = SubtitleEdgeStyle.OUTLINE,
+                    fontWeight = SubtitleFontWeight.BOLD,
+                    isItalic = true
+                )
+            )
+            repo.setSubtitleStyle(SubtitleSlot.SECONDARY, SubtitleStyleConfig.DefaultSecondary)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        try {
+            composeRule.setContent {
+                val libState by libraryVm.uiState.collectAsState()
+                val prefs = libState.preferences.copy(reducedMotion = true)
+                VishPlayerTheme(darkTheme = true, dynamicColor = false) {
+                    Column(
+                        modifier = Modifier.size(width = 480.dp, height = 840.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            SubtitlesSettingsSection(
+                                prefs = prefs,
+                                viewModel = libraryVm
+                            )
+                        }
+                        Box(modifier = Modifier.size(width = 480.dp, height = 240.dp)) {
+                            DualSubtitleOverlay(
+                                primaryEnabled = true,
+                                primaryText = "Outline Bold Italic Primary",
+                                primaryStyle = prefs.primarySubtitleStyle,
+                                secondaryEnabled = true,
+                                secondaryText = "Secondary Preview Line",
+                                secondaryStyle = prefs.secondarySubtitleStyle,
+                                isControlsLocked = false,
+                                onUpdateVerticalPosition = { _, _ -> }
+                            )
+                        }
+                    }
+                }
+            }
+
+            composeRule.onNodeWithTag("subtitles_settings_live_preview").assertIsDisplayed()
+            composeRule.onNodeWithTag("subtitle_primary_box").assertIsDisplayed()
+            composeRule.onNodeWithTag("subtitle_secondary_box").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("subtitles_section_primary").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("primary_subtitle_edge_none").performScrollTo().performClick()
+            composeRule.waitForIdle()
+
+            // Verify Main Settings → Repository → Preferences updated Primary edge style independently of Secondary
+            runBlocking {
+                withTimeout(10_000L) {
+                    while (true) {
+                        Shadows.shadowOf(Looper.getMainLooper()).idle()
+                        val p = repo.preferencesFlow.first()
+                        if (p.primarySubtitleStyle.edgeStyle == SubtitleEdgeStyle.NONE) {
+                            assertEquals(
+                                SubtitleStyleConfig.DefaultSecondary.edgeStyle,
+                                p.secondarySubtitleStyle.edgeStyle
+                            )
+                            break
+                        }
+                        delay(20L)
+                    }
+                }
+            }
+        } finally {
+            store.clear()
+        }
     }
 
     private fun androidx.compose.ui.test.SemanticsNodeInteraction.getBoundsInRootSafe(): Rect {

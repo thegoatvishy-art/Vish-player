@@ -385,6 +385,107 @@ class VideoControlsEditorAndVolumeBoostTest {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
         }
     }
+
+    @Test(timeout = 30_000)
+    fun playerViewModelVolumeBoost_warningAckAndRapidBoostSequence_neverRevertsControllerFromIntermediateDataStoreEmissions() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val repo = PreferencesRepository.getInstance(app)
+        runWithMainLooperIdle {
+            repo.setVideoVolumeBoostWarningAcknowledged(false)
+            repo.setVideoVolumeBoostPercent(100)
+        }
+
+        val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val initialSystemVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+
+        val fakeController = FakeVideoPlaybackController(app)
+        val (store, vm) = createManagedViewModel(app, fakeController)
+        try {
+            vm.onPlayerScreenEntered()
+            vm.initializeMedia("file:///tmp/test_boost_race.mp4", "Boost Race Test", isOnline = false)
+            waitUntil { fakeController.lastPreparedRequest != null }
+
+            fakeController.volumeBoostCalls.clear()
+            vm.acknowledgeVolumeBoostWarningAndApply(160)
+
+            // Pump Main Looper multiple times while DataStore IO runs to catch any intermediate snapback
+            repeat(5) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(160, fakeController.volumeBoostPercent)
+                assertEquals(160, vm.uiState.value.preferences.videoVolumeBoostPercent)
+                assertTrue(vm.uiState.value.preferences.videoVolumeBoostWarningAcknowledged)
+            }
+
+            waitUntil {
+                val p = repo.preferencesFlow.first()
+                p.videoVolumeBoostWarningAcknowledged && p.videoVolumeBoostPercent == 160
+            }
+            assertFalse(
+                "Controller gain must never revert to 100 after safety warning acknowledgment: ${fakeController.volumeBoostCalls}",
+                fakeController.volumeBoostCalls.any { it != 160 }
+            )
+
+            // Consecutive rapid slider updates settle cleanly at final clamped target (200) with zero stale rollback
+            fakeController.volumeBoostCalls.clear()
+            assertTrue(vm.setVolumeBoostPercent(175))
+            assertTrue(vm.setVolumeBoostPercent(135))
+            assertTrue(vm.setVolumeBoostPercent(195))
+            assertTrue(vm.setVolumeBoostPercent(240))
+            assertEquals(200, fakeController.volumeBoostPercent)
+
+            waitUntil {
+                val p = repo.preferencesFlow.first()
+                p.videoVolumeBoostWarningAcknowledged && p.videoVolumeBoostPercent == 200
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(200, fakeController.volumeBoostPercent)
+            assertEquals(200, vm.uiState.value.preferences.videoVolumeBoostPercent)
+            assertFalse(
+                "Final controller gain must not revert back below 200 after final slider commit: ${fakeController.volumeBoostCalls}",
+                fakeController.volumeBoostCalls.lastOrNull() != 200
+            )
+            assertEquals(initialSystemVolume, audioManager.getStreamVolume(AudioManager.STREAM_MUSIC))
+        } finally {
+            vm.stopBackgroundPlayback()
+            store.clear()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun playerViewModelVolumeBoost_unacknowledgedBoostAttemptAndCancel_leavesGainAt100AndAudioManagerUntouched() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val repo = PreferencesRepository.getInstance(app)
+        runWithMainLooperIdle {
+            repo.setVideoVolumeBoostWarningAcknowledged(false)
+            repo.setVideoVolumeBoostPercent(100)
+        }
+
+        val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val initialSystemVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+
+        val fakeController = FakeVideoPlaybackController(app)
+        val (store, vm) = createManagedViewModel(app, fakeController)
+        try {
+            vm.onPlayerScreenEntered()
+            vm.initializeMedia("file:///tmp/test_boost_cancel.mp4", "Boost Cancel Test", isOnline = false)
+            waitUntil { fakeController.lastPreparedRequest != null }
+
+            fakeController.volumeBoostCalls.clear()
+            assertFalse(vm.setVolumeBoostPercent(180))
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(100, fakeController.volumeBoostPercent)
+            assertTrue(fakeController.volumeBoostCalls.isEmpty())
+            assertFalse(vm.uiState.value.preferences.videoVolumeBoostWarningAcknowledged)
+            assertEquals(100, vm.uiState.value.preferences.videoVolumeBoostPercent)
+            assertEquals(initialSystemVolume, audioManager.getStreamVolume(AudioManager.STREAM_MUSIC))
+        } finally {
+            vm.stopBackgroundPlayback()
+            store.clear()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)

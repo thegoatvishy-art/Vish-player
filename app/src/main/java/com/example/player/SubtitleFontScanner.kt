@@ -203,12 +203,26 @@ object SubtitleFontScanner {
         val ext = if (key.lowercase(Locale.ROOT).contains(".otf")) ".otf" else ".ttf"
         val target = File(cacheDir, "font_${key.hashCode().toUInt()}$ext")
         if (target.exists() && target.length() > 0L) return target
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            target.outputStream().use { output ->
-                input.copyTo(output)
+        val temp = File(cacheDir, "${target.name}.tmp")
+        return try {
+            val copied = context.contentResolver.openInputStream(uri)?.use { input ->
+                temp.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+                true
+            } ?: false
+            if (copied && temp.exists() && temp.length() > 0L) {
+                if (target.exists()) target.delete()
+                if (temp.renameTo(target)) target else temp
+            } else {
+                temp.delete()
+                null
             }
-        } ?: return null
-        return target.takeIf { it.exists() && it.length() > 0L }
+        } catch (_: Exception) {
+            temp.delete()
+            target.delete()
+            null
+        }
     }
 
     fun clearCache() {

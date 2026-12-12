@@ -917,13 +917,33 @@ private fun SubtitleSettingsLivePreviewCard(
     secondaryEnabled: Boolean
 ) {
     val context = LocalContext.current
-    val primaryFontFamily = remember(primaryStyle.customFontUri, globalFontUri) {
+    val primaryFontFamily = remember(
+        primaryStyle.customFontUri,
+        globalFontUri,
+        primaryStyle.fontWeight,
+        primaryStyle.isItalic
+    ) {
         val uri = primaryStyle.customFontUri?.takeIf { it.isNotBlank() } ?: globalFontUri
-        SubtitleFontScanner.loadTypeface(context, uri)?.let { FontFamily(it) } ?: FontFamily.SansSerif
+        SubtitleFontScanner.loadStyledTypeface(
+            context = context,
+            fontUriString = uri,
+            fontWeight = primaryStyle.fontWeight,
+            isItalic = primaryStyle.isItalic
+        )?.let { FontFamily(it) } ?: FontFamily.SansSerif
     }
-    val secondaryFontFamily = remember(secondaryStyle.customFontUri, globalFontUri) {
+    val secondaryFontFamily = remember(
+        secondaryStyle.customFontUri,
+        globalFontUri,
+        secondaryStyle.fontWeight,
+        secondaryStyle.isItalic
+    ) {
         val uri = secondaryStyle.customFontUri?.takeIf { it.isNotBlank() } ?: globalFontUri
-        SubtitleFontScanner.loadTypeface(context, uri)?.let { FontFamily(it) } ?: FontFamily.SansSerif
+        SubtitleFontScanner.loadStyledTypeface(
+            context = context,
+            fontUriString = uri,
+            fontWeight = secondaryStyle.fontWeight,
+            isItalic = secondaryStyle.isItalic
+        )?.let { FontFamily(it) } ?: FontFamily.SansSerif
     }
 
     CompactSettingsGroupCard {
@@ -981,10 +1001,11 @@ private fun SubtitleSettingsPreviewLine(
         Color.Transparent
     }
     val shadowIntensity = style.shadowIntensity.coerceIn(0f, 1f)
-    val shadow = if (style.edgeStyle != SubtitleEdgeStyle.NONE && shadowIntensity > 0.02f) {
+    val shadowBaseColor = Color(style.shadowColorArgb)
+    val shadow = if (style.edgeStyle != SubtitleEdgeStyle.NONE && shadowIntensity > 0.01f && shadowBaseColor.alpha > 0.004f) {
         Shadow(
-            color = Color(style.shadowColorArgb).copy(
-                alpha = (Color(style.shadowColorArgb).alpha * shadowIntensity).coerceIn(0f, 1f)
+            color = shadowBaseColor.copy(
+                alpha = (shadowBaseColor.alpha * (0.28f + 0.72f * shadowIntensity)).coerceIn(0f, 1f)
             ),
             offset = Offset(1.5f + shadowIntensity * 2f, 1.5f + shadowIntensity * 2f),
             blurRadius = 2f + shadowIntensity * 6f
@@ -1003,6 +1024,14 @@ private fun SubtitleSettingsPreviewLine(
         SubtitleFontWeight.SEMI_BOLD -> FontWeight.SemiBold
         SubtitleFontWeight.BOLD -> FontWeight.Bold
     }
+    val textColor = Color(style.textColorArgb).let { if (dimmed) it.copy(alpha = 0.45f) else it }
+    val previewBaseStyle = TextStyle(
+        fontSize = (style.fontSizeSp * 0.68f).coerceIn(11f, 24f).sp,
+        fontFamily = fontFamily,
+        fontWeight = fontWeight,
+        fontStyle = if (style.isItalic) FontStyle.Italic else FontStyle.Normal,
+        textAlign = textAlign
+    )
 
     Box(
         modifier = Modifier
@@ -1011,19 +1040,39 @@ private fun SubtitleSettingsPreviewLine(
             .background(bgColor)
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
-        Text(
-            text = text,
-            color = Color(style.textColorArgb).let { if (dimmed) it.copy(alpha = 0.45f) else it },
-            fontSize = (style.fontSizeSp * 0.68f).coerceIn(11f, 24f).sp,
-            fontFamily = fontFamily,
-            fontWeight = fontWeight,
-            fontStyle = if (style.isItalic) FontStyle.Italic else FontStyle.Normal,
-            textAlign = textAlign,
-            style = TextStyle(shadow = shadow),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth()
-        )
+        if (style.edgeStyle == SubtitleEdgeStyle.OUTLINE) {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val strokePx = with(density) { (1.2f + 1.4f * shadowIntensity).dp.toPx() }
+            Text(
+                text = text,
+                style = previewBaseStyle.copy(
+                    color = shadowBaseColor.copy(alpha = (shadowBaseColor.alpha * textColor.alpha).coerceIn(0f, 1f)),
+                    drawStyle = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx),
+                    shadow = shadow
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                text = text,
+                style = previewBaseStyle.copy(color = textColor),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            Text(
+                text = text,
+                style = previewBaseStyle.copy(
+                    color = textColor,
+                    shadow = shadow
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }
 
@@ -1110,7 +1159,15 @@ private fun SubtitleSlotSettingsBody(
         valueLabel = "${(style.shadowIntensity * 100f).roundToInt()}%",
         value = style.shadowIntensity.coerceIn(0f, 1f),
         valueRange = 0f..1f,
-        onValueChange = { intensity -> onUpdateStyle(style.copy(shadowIntensity = intensity)) },
+        onValueChange = { intensity ->
+            val clamped = intensity.coerceIn(0f, 1f)
+            val nextEdge = if (style.edgeStyle == SubtitleEdgeStyle.NONE && clamped > 0.01f) {
+                SubtitleEdgeStyle.SHADOW
+            } else {
+                style.edgeStyle
+            }
+            onUpdateStyle(style.copy(shadowIntensity = clamped, edgeStyle = nextEdge))
+        },
         reducedMotion = reducedMotion,
         sliderTestTag = "${slotPrefix}_subtitle_shadow_intensity_slider"
     )
@@ -1195,9 +1252,9 @@ private fun SubtitleSlotSettingsBody(
     CompactSettingsSliderRow(
         title = "Vertical Position",
         valueLabel = "${(style.verticalPositionFraction * 100f).roundToInt()}%",
-        value = style.verticalPositionFraction.coerceIn(0.05f, 0.95f),
-        valueRange = 0.05f..0.95f,
-        onValueChange = { fraction -> onUpdateStyle(style.copy(verticalPositionFraction = fraction)) },
+        value = style.verticalPositionFraction.coerceIn(0.06f, 0.94f),
+        valueRange = 0.06f..0.94f,
+        onValueChange = { fraction -> onUpdateStyle(style.copy(verticalPositionFraction = fraction.coerceIn(0.06f, 0.94f))) },
         reducedMotion = reducedMotion,
         sliderTestTag = "${slotPrefix}_subtitle_position_slider"
     )
@@ -1416,9 +1473,19 @@ private fun SharedSubtitleColorPickerModal(
 ) {
     val context = LocalContext.current
     val slotTitle = if (slot == SubtitleSlot.PRIMARY) "Primary Subtitle Color" else "Secondary Subtitle Color"
-    val previewFontFamily = remember(style.customFontUri, globalFontUri) {
+    val previewFontFamily = remember(
+        style.customFontUri,
+        globalFontUri,
+        style.fontWeight,
+        style.isItalic
+    ) {
         val uri = style.customFontUri?.takeIf { it.isNotBlank() } ?: globalFontUri
-        SubtitleFontScanner.loadTypeface(context, uri)?.let { FontFamily(it) } ?: FontFamily.SansSerif
+        SubtitleFontScanner.loadStyledTypeface(
+            context = context,
+            fontUriString = uri,
+            fontWeight = style.fontWeight,
+            isItalic = style.isItalic
+        )?.let { FontFamily(it) } ?: FontFamily.SansSerif
     }
 
     Dialog(

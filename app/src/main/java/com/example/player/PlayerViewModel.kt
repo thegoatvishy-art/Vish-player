@@ -187,10 +187,18 @@ class PlayerViewModel @JvmOverloads constructor(
     private var secondaryEmbeddedExtractJob: Job? = null
     private var primaryStylePersistJob: Job? = null
     private var secondaryStylePersistJob: Job? = null
+    private var volumeBoostPersistJob: Job? = null
+    private var overrideAssPersistJob: Job? = null
     @Volatile
     private var pendingPrimaryStyle: SubtitleStyleConfig? = null
     @Volatile
     private var pendingSecondaryStyle: SubtitleStyleConfig? = null
+    @Volatile
+    private var pendingVolumeBoostPercent: Int? = null
+    @Volatile
+    private var pendingVolumeBoostWarningAck: Boolean? = null
+    @Volatile
+    private var pendingOverrideAssSsa: Boolean? = null
     private var lastScannedFontsFolderUri: String? = null
 
     private var playlist: List<PlaylistEntry> = emptyList()
@@ -268,22 +276,54 @@ class PlayerViewModel @JvmOverloads constructor(
                 } else {
                     prefs.secondarySubtitleStyle
                 }
+                val pendingAck = pendingVolumeBoostWarningAck
+                val resolvedAck = if (pendingAck != null) {
+                    if (prefs.videoVolumeBoostWarningAcknowledged == pendingAck) {
+                        pendingVolumeBoostWarningAck = null
+                    }
+                    pendingAck
+                } else {
+                    prefs.videoVolumeBoostWarningAcknowledged
+                }
+                val pendingBoost = pendingVolumeBoostPercent
+                val resolvedBoost = if (pendingBoost != null) {
+                    if (prefs.videoVolumeBoostPercent == pendingBoost) {
+                        pendingVolumeBoostPercent = null
+                    }
+                    pendingBoost
+                } else {
+                    prefs.videoVolumeBoostPercent
+                }
+                val pendingAssOverride = pendingOverrideAssSsa
+                val resolvedAssOverride = if (pendingAssOverride != null) {
+                    if (prefs.overrideAssSsaSubtitles == pendingAssOverride) {
+                        pendingOverrideAssSsa = null
+                    }
+                    pendingAssOverride
+                } else {
+                    prefs.overrideAssSsaSubtitles
+                }
+                val reconciledPrefs = prefs.copy(
+                    videoVolumeBoostWarningAcknowledged = resolvedAck,
+                    videoVolumeBoostPercent = resolvedBoost,
+                    overrideAssSsaSubtitles = resolvedAssOverride
+                )
                 _uiState.update {
                     it.copy(
-                        preferences = prefs,
+                        preferences = reconciledPrefs,
                         primarySubtitleStyle = nextPrimaryStyle,
                         secondarySubtitleStyle = nextSecondaryStyle
                     )
                 }
-                if (prefs.subtitleFontsFolderUri != lastScannedFontsFolderUri) {
-                    lastScannedFontsFolderUri = prefs.subtitleFontsFolderUri
-                    refreshDiscoveredFonts(prefs.subtitleFontsFolderUri)
+                if (reconciledPrefs.subtitleFontsFolderUri != lastScannedFontsFolderUri) {
+                    lastScannedFontsFolderUri = reconciledPrefs.subtitleFontsFolderUri
+                    refreshDiscoveredFonts(reconciledPrefs.subtitleFontsFolderUri)
                 }
-                if (prevPrefs.handleAudioFocus != prefs.handleAudioFocus) {
-                    _videoController?.setAudioFocusHandling(prefs.handleAudioFocus)
+                if (prevPrefs.handleAudioFocus != reconciledPrefs.handleAudioFocus) {
+                    _videoController?.setAudioFocusHandling(reconciledPrefs.handleAudioFocus)
                 }
-                val effectiveBoost = if (prefs.videoVolumeBoostWarningAcknowledged) {
-                    prefs.videoVolumeBoostPercent
+                val effectiveBoost = if (reconciledPrefs.videoVolumeBoostWarningAcknowledged) {
+                    reconciledPrefs.videoVolumeBoostPercent
                 } else {
                     PlayerPreferences.DEFAULT_VIDEO_VOLUME_BOOST_PERCENT
                 }
@@ -1624,21 +1664,19 @@ class PlayerViewModel @JvmOverloads constructor(
 
     private fun syncNativeSpuRouting() {
         val state = _uiState.value
-        val priNeedsNative = state.primarySubtitleEnabled &&
-            state.primarySubtitleSource is SubtitleSource.Embedded &&
-            primaryExternalCues.isEmpty()
-        val secNeedsNative = state.secondarySubtitleEnabled &&
-            state.secondarySubtitleSource is SubtitleSource.Embedded &&
-            secondaryExternalCues.isEmpty()
+        val priEmbedded = (state.primarySubtitleSource as? SubtitleSource.Embedded)
+            ?.takeIf { state.primarySubtitleEnabled && primaryExternalCues.isEmpty() }
+        val secEmbedded = (state.secondarySubtitleSource as? SubtitleSource.Embedded)
+            ?.takeIf { state.secondarySubtitleEnabled && secondaryExternalCues.isEmpty() }
+        val priNeedsNative = priEmbedded != null
+        val secNeedsNative = secEmbedded != null
 
         when {
-            priNeedsNative -> {
-                val pri = state.primarySubtitleSource as SubtitleSource.Embedded
-                applyNativeEmbeddedSubtitle(pri.trackIndex, state.primarySubtitleDelayMs)
+            priEmbedded != null -> {
+                applyNativeEmbeddedSubtitle(priEmbedded.trackIndex, state.primarySubtitleDelayMs)
             }
-            secNeedsNative -> {
-                val sec = state.secondarySubtitleSource as SubtitleSource.Embedded
-                applyNativeEmbeddedSubtitle(sec.trackIndex, state.secondarySubtitleDelayMs)
+            secEmbedded != null -> {
+                applyNativeEmbeddedSubtitle(secEmbedded.trackIndex, state.secondarySubtitleDelayMs)
             }
             else -> {
                 _videoController?.disableSubtitleTrack()
@@ -2284,10 +2322,12 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun setOverrideAssSsaSubtitles(enabled: Boolean) {
+        pendingOverrideAssSsa = enabled
         _uiState.update {
             it.copy(preferences = it.preferences.copy(overrideAssSsaSubtitles = enabled))
         }
-        viewModelScope.launch {
+        overrideAssPersistJob?.cancel()
+        overrideAssPersistJob = viewModelScope.launch {
             prefsRepository.setOverrideAssSsaSubtitles(enabled)
         }
         showStatusNotice(
@@ -2835,10 +2875,17 @@ class PlayerViewModel @JvmOverloads constructor(
         ) {
             return false
         }
+        val keepAckWrite = pendingVolumeBoostWarningAck == true
+        pendingVolumeBoostPercent = clamped
         _videoController?.setVolumeBoostPercent(clamped)
         _uiState.update { it.copy(preferences = it.preferences.copy(videoVolumeBoostPercent = clamped)) }
-        viewModelScope.launch {
-            prefsRepository.setVideoVolumeBoostPercent(clamped)
+        volumeBoostPersistJob?.cancel()
+        volumeBoostPersistJob = viewModelScope.launch {
+            if (keepAckWrite) {
+                prefsRepository.acknowledgeAndSetVideoVolumeBoost(clamped)
+            } else {
+                prefsRepository.setVideoVolumeBoostPercent(clamped)
+            }
         }
         return true
     }
@@ -2848,6 +2895,8 @@ class PlayerViewModel @JvmOverloads constructor(
             PlayerPreferences.MIN_VIDEO_VOLUME_BOOST_PERCENT,
             PlayerPreferences.MAX_VIDEO_VOLUME_BOOST_PERCENT
         )
+        pendingVolumeBoostWarningAck = true
+        pendingVolumeBoostPercent = clamped
         _videoController?.setVolumeBoostPercent(clamped)
         _uiState.update {
             it.copy(
@@ -2857,9 +2906,9 @@ class PlayerViewModel @JvmOverloads constructor(
                 )
             )
         }
-        viewModelScope.launch {
-            prefsRepository.setVideoVolumeBoostWarningAcknowledged(true)
-            prefsRepository.setVideoVolumeBoostPercent(clamped)
+        volumeBoostPersistJob?.cancel()
+        volumeBoostPersistJob = viewModelScope.launch {
+            prefsRepository.acknowledgeAndSetVideoVolumeBoost(clamped)
         }
     }
 

@@ -1923,6 +1923,17 @@ class PreferencesRepository(context: Context) {
         context.vishDataStore.edit { it[Keys.VIDEO_VOLUME_BOOST_WARNING_ACK] = acknowledged }
     }
 
+    suspend fun acknowledgeAndSetVideoVolumeBoost(percent: Int) {
+        val clamped = percent.coerceIn(
+            PlayerPreferences.MIN_VIDEO_VOLUME_BOOST_PERCENT,
+            PlayerPreferences.MAX_VIDEO_VOLUME_BOOST_PERCENT
+        )
+        context.vishDataStore.edit {
+            it[Keys.VIDEO_VOLUME_BOOST_WARNING_ACK] = true
+            it[Keys.VIDEO_VOLUME_BOOST_PERCENT] = clamped
+        }
+    }
+
     suspend fun setMusicDoubleTapCenterPlayPause(enabled: Boolean) {
         context.vishDataStore.edit { it[Keys.MUSIC_DOUBLE_TAP_CENTER] = enabled }
     }
