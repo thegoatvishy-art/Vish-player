@@ -131,111 +131,24 @@ fun VideoPlayerControlsEditorPanel(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Transparent tap-outside scrim that dismisses the panel without pausing video playback
-    if (visible) {
-        Box(
+    FloatingPlayerSidePanel(
+        visible = visible,
+        controlsAppearance = controlsAppearance,
+        controlsVisuals = controlsVisuals,
+        reducedMotion = reducedMotion,
+        onDismiss = onDismiss,
+        panelTestTag = "video_controls_editor_panel",
+        scrimTestTag = "video_controls_editor_scrim",
+        modifier = modifier
+    ) { isGlass, sectionCardBg ->
+        val primary = MaterialTheme.colorScheme.primary
+        var expandedSection by rememberSaveable { mutableStateOf<EditorSectionId?>(EditorSectionId.APPEARANCE) }
+
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                )
-                .testTag("video_controls_editor_scrim")
-        )
-    }
-
-    BoxWithConstraints(
-        modifier = modifier.fillMaxSize()
-    ) {
-        val isLandscape = maxWidth > maxHeight
-        val targetMaxWidth = if (isLandscape) {
-            (maxWidth * 0.44f).coerceIn(272.dp, 344.dp)
-        } else {
-            (maxWidth * 0.86f).coerceIn(272.dp, 356.dp)
-        }
-
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInHorizontally(
-                animationSpec = if (reducedMotion) snap() else VishMotion.snappySpring(),
-                initialOffsetX = { it }
-            ) + fadeIn(animationSpec = if (reducedMotion) snap() else tween(180)),
-            exit = slideOutHorizontally(
-                animationSpec = if (reducedMotion) snap() else tween(200),
-                targetOffsetX = { it }
-            ) + fadeOut(animationSpec = if (reducedMotion) snap() else tween(160)),
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .displayCutoutPadding()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(
-                    top = if (isLandscape) 10.dp else 14.dp,
-                    bottom = if (isLandscape) 10.dp else 14.dp,
-                    end = if (isLandscape) 14.dp else 12.dp,
-                    start = 12.dp
-                )
+                .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            val panelCornerDp = controlsAppearance.cornerRadiusDp.coerceIn(18, 28).dp
-            val panelShape = RoundedCornerShape(panelCornerDp)
-            val isGlass = controlsVisuals.isGlass
-            val m3PanelBg = Color(0xFF1D2025).copy(
-                alpha = (0.86f * controlsAppearance.opacity).coerceIn(0.68f, 0.92f)
-            )
-            val sectionCardBg = if (isGlass) {
-                Color.White.copy(alpha = 0.08f)
-            } else {
-                Color.White.copy(alpha = 0.06f)
-            }
-            val primary = MaterialTheme.colorScheme.primary
-
-            var expandedSection by rememberSaveable { mutableStateOf<EditorSectionId?>(EditorSectionId.APPEARANCE) }
-
-            Surface(
-                color = if (isGlass) Color.Transparent else m3PanelBg,
-                shape = panelShape,
-                border = null,
-                shadowElevation = 0.dp,
-                tonalElevation = 0.dp,
-                modifier = Modifier
-                    .widthIn(min = 264.dp, max = targetMaxWidth)
-                    .width(targetMaxWidth)
-                    .fillMaxHeight()
-                    .then(
-                        if (isGlass) {
-                            Modifier.liquidGlassAmbientShadow(
-                                visuals = controlsVisuals,
-                                shape = panelShape,
-                                strength = 0.92f
-                            )
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .clip(panelShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    )
-                    .testTag("video_controls_editor_panel")
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    if (isGlass) {
-                        DockGlassBackdropLayer(
-                            visuals = controlsVisuals,
-                            shape = panelShape,
-                            reducedMotion = reducedMotion,
-                            modifier = Modifier.matchParentSize()
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
                         // Compact Header Row
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -674,9 +587,6 @@ fun VideoPlayerControlsEditorPanel(
                             }
                         }
                     }
-                }
-            }
-        }
     }
 }
 

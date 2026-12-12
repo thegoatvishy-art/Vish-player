@@ -239,8 +239,21 @@ data class SubtitleStyleConfig(
     val backgroundColorArgb: Long = 0xFF000000L,
     val backgroundOpacity: Float = 0.62f,
     val edgeStyle: SubtitleEdgeStyle = SubtitleEdgeStyle.OUTLINE,
-    val verticalPositionFraction: Float = 0.86f
+    val verticalPositionFraction: Float = 0.86f,
+    val shadowColorArgb: Long = 0xE6000000L,
+    val shadowIntensity: Float = 0.60f
 ) {
+    /**
+     * Full 32-bit ARGB representation of the subtitle background combining
+     * [backgroundOpacity] into the alpha channel and RGB from [backgroundColorArgb].
+     */
+    val effectiveBackgroundArgb: Long
+        get() {
+            val alphaByte = (backgroundOpacity.coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
+            val rgb = backgroundColorArgb and 0x00FFFFFFL
+            return ((alphaByte.toLong() and 0xFFL) shl 24) or rgb
+        }
+
     companion object {
         val DefaultPrimary = SubtitleStyleConfig(
             textColorArgb = 0xFFFFFFFFL,
@@ -248,7 +261,9 @@ data class SubtitleStyleConfig(
             backgroundColorArgb = 0xFF000000L,
             backgroundOpacity = 0.62f,
             edgeStyle = SubtitleEdgeStyle.OUTLINE,
-            verticalPositionFraction = 0.86f
+            verticalPositionFraction = 0.86f,
+            shadowColorArgb = 0xE6000000L,
+            shadowIntensity = 0.60f
         )
 
         val DefaultSecondary = SubtitleStyleConfig(
@@ -257,7 +272,9 @@ data class SubtitleStyleConfig(
             backgroundColorArgb = 0xFF000000L,
             backgroundOpacity = 0.58f,
             edgeStyle = SubtitleEdgeStyle.OUTLINE,
-            verticalPositionFraction = 0.79f
+            verticalPositionFraction = 0.79f,
+            shadowColorArgb = 0xE6000000L,
+            shadowIntensity = 0.55f
         )
     }
 }

@@ -99,6 +99,9 @@ data class PlayerUiState(
     val secondarySubtitleText: String = "",
     val secondarySubtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig.DefaultSecondary,
 
+    // In-window Online Subtitle Search state
+    val onlineSubtitleSearch: OnlineSubtitleSearchState = OnlineSubtitleSearchState(),
+
     // Playlist navigation
     val playlistIndex: Int = 0,
     val playlistSize: Int = 1,
@@ -117,6 +120,17 @@ data class PlayerUiState(
         get() = (primarySubtitleEnabled && primarySubtitleSource !is SubtitleSource.None) ||
             (secondarySubtitleEnabled && secondarySubtitleSource !is SubtitleSource.None)
 }
+
+data class OnlineSubtitleSearchState(
+    val query: String = "",
+    val languageCode: String = "en",
+    val isSearching: Boolean = false,
+    val downloadingResultId: String? = null,
+    val results: List<OnlineSubtitleResult> = emptyList(),
+    val providerNotes: List<String> = emptyList(),
+    val errorMessage: String? = null,
+    val hasSearched: Boolean = false
+)
 
 @OptIn(UnstableApi::class)
 class PlayerViewModel @JvmOverloads constructor(
@@ -1621,47 +1635,192 @@ class PlayerViewModel @JvmOverloads constructor(
                 return@launch
             }
 
-            val source = SubtitleSource.External(
-                uri = uri.toString(),
+            applyParsedExternalSubtitle(
+                slot = slot,
+                sourceUri = uri.toString(),
                 label = fileName,
-                cueCount = cues.size
+                cues = cues
             )
-            if (slot == SubtitleSlot.PRIMARY) {
-                val sec = _uiState.value.secondarySubtitleSource
-                if (_uiState.value.secondarySubtitleEnabled && sec is SubtitleSource.Embedded) {
-                    applyNativeEmbeddedSubtitle(sec.trackIndex, _uiState.value.secondarySubtitleDelayMs)
-                } else {
-                    _videoController?.disableSubtitleTrack()
-                }
-                primaryExternalCues = cues
-                val nowText = SubtitleParser.getActiveTextAt(
-                    cues,
-                    _uiState.value.currentPositionMs,
-                    _uiState.value.primarySubtitleDelayMs
-                )
-                _uiState.update {
-                    it.copy(
-                        primarySubtitleEnabled = true,
-                        primarySubtitleSource = source,
-                        primarySubtitleText = nowText
-                    )
-                }
-                showStatusNotice("Primary Subtitle: $fileName (${cues.size} cues)")
+        }
+    }
+
+    /**
+     * Parses raw subtitle text (e.g., from an online download or test fixture) and applies it
+     * exclusively to [slot] without disturbing the opposite subtitle slot or playback state.
+     */
+    fun applyExternalSubtitleText(
+        slot: SubtitleSlot,
+        sourceId: String,
+        label: String,
+        rawText: String
+    ): Boolean {
+        val cues = SubtitleParser.parse(rawText, label)
+        if (cues.isEmpty()) {
+            showStatusNotice("Could not parse subtitle ($label)")
+            return false
+        }
+        applyParsedExternalSubtitle(slot, sourceId, label, cues)
+        return true
+    }
+
+    private fun applyParsedExternalSubtitle(
+        slot: SubtitleSlot,
+        sourceUri: String,
+        label: String,
+        cues: List<ParsedSubtitleCue>
+    ) {
+        val source = SubtitleSource.External(
+            uri = sourceUri,
+            label = label,
+            cueCount = cues.size
+        )
+        val pos = _videoController?.currentPositionMs?.coerceAtLeast(0L) ?: _uiState.value.currentPositionMs
+        if (slot == SubtitleSlot.PRIMARY) {
+            val sec = _uiState.value.secondarySubtitleSource
+            if (_uiState.value.secondarySubtitleEnabled && sec is SubtitleSource.Embedded) {
+                applyNativeEmbeddedSubtitle(sec.trackIndex, _uiState.value.secondarySubtitleDelayMs)
             } else {
-                secondaryExternalCues = cues
-                val nowText = SubtitleParser.getActiveTextAt(
-                    cues,
-                    _uiState.value.currentPositionMs,
-                    _uiState.value.secondarySubtitleDelayMs
+                _videoController?.disableSubtitleTrack()
+            }
+            primaryExternalCues = cues
+            val nowText = SubtitleParser.getActiveTextAt(
+                cues,
+                pos,
+                _uiState.value.primarySubtitleDelayMs
+            )
+            _uiState.update {
+                it.copy(
+                    primarySubtitleEnabled = true,
+                    primarySubtitleSource = source,
+                    primarySubtitleText = nowText
+                )
+            }
+            showStatusNotice("Primary Subtitle: $label (${cues.size} cues)")
+        } else {
+            secondaryExternalCues = cues
+            val nowText = SubtitleParser.getActiveTextAt(
+                cues,
+                pos,
+                _uiState.value.secondarySubtitleDelayMs
+            )
+            _uiState.update {
+                it.copy(
+                    secondarySubtitleEnabled = true,
+                    secondarySubtitleSource = source,
+                    secondarySubtitleText = nowText
+                )
+            }
+            showStatusNotice("Secondary Subtitle: $label (${cues.size} cues)")
+        }
+    }
+
+    private var onlineSubtitleSearchJob: Job? = null
+    private var onlineSubtitleDownloadJob: Job? = null
+
+    fun defaultOnlineSubtitleQuery(): String {
+        val state = _uiState.value
+        return SubtitleQueryCleaner.extractCleanQuery(state.title, state.uri)
+    }
+
+    fun updateOnlineSubtitleSearchQuery(query: String) {
+        _uiState.update {
+            it.copy(onlineSubtitleSearch = it.onlineSubtitleSearch.copy(query = query))
+        }
+    }
+
+    fun setOnlineSubtitleSearchLanguage(languageCode: String) {
+        val normalized = SubtitleLanguageCatalog.findByCode(languageCode).iso2
+        _uiState.update {
+            it.copy(
+                onlineSubtitleSearch = it.onlineSubtitleSearch.copy(languageCode = normalized),
+                preferences = it.preferences.copy(preferredSubtitleLanguage = normalized)
+            )
+        }
+        viewModelScope.launch {
+            prefsRepository.setPreferredSubtitleLanguage(normalized)
+        }
+    }
+
+    fun searchOnlineSubtitles(query: String, languageCode: String) {
+        val cleanQuery = query.trim()
+        val lang = SubtitleLanguageCatalog.findByCode(languageCode).iso2
+        onlineSubtitleSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                onlineSubtitleSearch = it.onlineSubtitleSearch.copy(
+                    query = cleanQuery,
+                    languageCode = lang,
+                    isSearching = true,
+                    errorMessage = null,
+                    providerNotes = emptyList(),
+                    hasSearched = true
+                )
+            )
+        }
+        onlineSubtitleSearchJob = viewModelScope.launch {
+            val enabledSources = _uiState.value.preferences.enabledSubtitleSources
+            val outcome = OnlineSubtitleClient.search(
+                query = cleanQuery,
+                languageCode = lang,
+                enabledProviders = enabledSources
+            )
+            _uiState.update {
+                it.copy(
+                    onlineSubtitleSearch = it.onlineSubtitleSearch.copy(
+                        isSearching = false,
+                        results = outcome.results,
+                        providerNotes = outcome.providerNotes,
+                        errorMessage = outcome.errorMessage,
+                        hasSearched = true
+                    )
+                )
+            }
+        }
+    }
+
+    fun downloadAndApplyOnlineSubtitle(
+        result: OnlineSubtitleResult,
+        targetSlot: SubtitleSlot,
+        onApplied: () -> Unit = {}
+    ) {
+        onlineSubtitleDownloadJob?.cancel()
+        _uiState.update {
+            it.copy(
+                onlineSubtitleSearch = it.onlineSubtitleSearch.copy(
+                    downloadingResultId = result.id,
+                    errorMessage = null
+                )
+            )
+        }
+        onlineSubtitleDownloadJob = viewModelScope.launch {
+            val downloadResult = OnlineSubtitleClient.downloadSubtitleText(result)
+            downloadResult.onSuccess { (fileName, rawText) ->
+                val applied = applyExternalSubtitleText(
+                    slot = targetSlot,
+                    sourceId = result.downloadUrl,
+                    label = fileName,
+                    rawText = rawText
                 )
                 _uiState.update {
                     it.copy(
-                        secondarySubtitleEnabled = true,
-                        secondarySubtitleSource = source,
-                        secondarySubtitleText = nowText
+                        onlineSubtitleSearch = it.onlineSubtitleSearch.copy(
+                            downloadingResultId = null,
+                            errorMessage = if (applied) null else "Downloaded subtitle could not be parsed."
+                        )
                     )
                 }
-                showStatusNotice("Secondary Subtitle: $fileName (${cues.size} cues)")
+                if (applied) onApplied()
+            }.onFailure { err ->
+                val reason = err.message ?: "Failed to download subtitle."
+                _uiState.update {
+                    it.copy(
+                        onlineSubtitleSearch = it.onlineSubtitleSearch.copy(
+                            downloadingResultId = null,
+                            errorMessage = "${result.provider.label}: $reason"
+                        )
+                    )
+                }
+                showStatusNotice("Subtitle download failed: $reason")
             }
         }
     }

@@ -501,6 +501,7 @@ fun VideoPlayerScreen(
                 (controlsVisuals.isGlass && (
                     showZoomPanel ||
                         activeSheet == PlayerSheetType.MORE ||
+                        activeSheet == PlayerSheetType.SUBTITLES ||
                         pendingVolumeBoostWarningTarget != null ||
                         isGestureHudVisible ||
                         uiState.isLongPressBoostActive ||
@@ -1643,6 +1644,87 @@ fun VideoPlayerScreen(
             }
         )
 
+        // 8.55. Redesigned Right-Side Floating Subtitle Window (shared shell with Three-Dot Editor)
+        VideoPlayerSubtitleWindow(
+            visible = !isInPipMode && activeSheet == PlayerSheetType.SUBTITLES,
+            controlsAppearance = controlsAppearance,
+            controlsVisuals = controlsVisuals,
+            reducedMotion = controlsReducedMotion,
+            embeddedTracks = uiState.embeddedSubtitleTracks,
+            primaryEnabled = uiState.primarySubtitleEnabled,
+            primarySource = uiState.primarySubtitleSource,
+            primaryDelayMs = uiState.primarySubtitleDelayMs,
+            primaryStyle = uiState.primarySubtitleStyle,
+            secondaryEnabled = uiState.secondarySubtitleEnabled,
+            secondarySource = uiState.secondarySubtitleSource,
+            secondaryDelayMs = uiState.secondarySubtitleDelayMs,
+            secondaryStyle = uiState.secondarySubtitleStyle,
+            customFontName = uiState.preferences.selectedSubtitleFontName,
+            defaultOnlineQuery = remember(uiState.title, uiState.uri) {
+                playerViewModel.defaultOnlineSubtitleQuery()
+            },
+            onlineSearchState = uiState.onlineSubtitleSearch.copy(
+                languageCode = uiState.onlineSubtitleSearch.languageCode.ifBlank {
+                    uiState.preferences.preferredSubtitleLanguage
+                }
+            ),
+            onToggleEnabled = { slot, enabled ->
+                playerViewModel.setSubtitleEnabled(slot, enabled)
+                bumpInteraction()
+            },
+            onSelectEmbedded = { slot, track ->
+                playerViewModel.selectEmbeddedSubtitle(slot, track)
+                bumpInteraction()
+            },
+            onLoadExternal = { slot ->
+                pendingSubtitleSlot = slot
+                externalSubtitleLauncher.launch(
+                    arrayOf("application/x-subrip", "text/vtt", "text/*", "application/octet-stream")
+                )
+                bumpInteraction()
+            },
+            onClearSlot = { slot ->
+                playerViewModel.clearSubtitleSlot(slot)
+                bumpInteraction()
+            },
+            onAdjustDelay = { slot, delta ->
+                playerViewModel.adjustSubtitleDelay(slot, delta)
+                bumpInteraction()
+            },
+            onResetDelay = { slot ->
+                playerViewModel.setSubtitleDelay(slot, 0L)
+                bumpInteraction()
+            },
+            onUpdateStyle = { slot, style ->
+                playerViewModel.updateSubtitleStyle(slot, style)
+                bumpInteraction()
+            },
+            onResetStyle = { slot ->
+                playerViewModel.resetSubtitleStyle(slot)
+                bumpInteraction()
+            },
+            onUpdateOnlineQuery = { query ->
+                playerViewModel.updateOnlineSubtitleSearchQuery(query)
+                bumpInteraction()
+            },
+            onSelectOnlineLanguage = { lang ->
+                playerViewModel.setOnlineSubtitleSearchLanguage(lang)
+                bumpInteraction()
+            },
+            onTriggerOnlineSearch = { query, lang ->
+                playerViewModel.searchOnlineSubtitles(query, lang)
+                bumpInteraction()
+            },
+            onSelectOnlineResult = { result, slot ->
+                playerViewModel.downloadAndApplyOnlineSubtitle(result, slot)
+                bumpInteraction()
+            },
+            onDismiss = {
+                activeSheet = PlayerSheetType.NONE
+                bumpInteraction()
+            }
+        )
+
         // 8.6. Hearing Safety Confirmation Overlay for Extended Volume Boost (>100%)
         pendingVolumeBoostWarningTarget?.let { targetPercent ->
             if (!isInPipMode) {
@@ -1741,31 +1823,7 @@ fun VideoPlayerScreen(
                 )
             }
             PlayerSheetType.SUBTITLES -> {
-                SubtitlesBottomSheet(
-                    embeddedTracks = uiState.embeddedSubtitleTracks,
-                    primaryEnabled = uiState.primarySubtitleEnabled,
-                    primarySource = uiState.primarySubtitleSource,
-                    primaryDelayMs = uiState.primarySubtitleDelayMs,
-                    primaryStyle = uiState.primarySubtitleStyle,
-                    secondaryEnabled = uiState.secondarySubtitleEnabled,
-                    secondarySource = uiState.secondarySubtitleSource,
-                    secondaryDelayMs = uiState.secondarySubtitleDelayMs,
-                    secondaryStyle = uiState.secondarySubtitleStyle,
-                    onToggleEnabled = { slot, enabled -> playerViewModel.setSubtitleEnabled(slot, enabled) },
-                    onSelectEmbedded = { slot, track -> playerViewModel.selectEmbeddedSubtitle(slot, track) },
-                    onLoadExternal = { slot ->
-                        pendingSubtitleSlot = slot
-                        externalSubtitleLauncher.launch(
-                            arrayOf("application/x-subrip", "text/vtt", "text/*", "application/octet-stream")
-                        )
-                    },
-                    onClearSlot = { slot -> playerViewModel.clearSubtitleSlot(slot) },
-                    onAdjustDelay = { slot, delta -> playerViewModel.adjustSubtitleDelay(slot, delta) },
-                    onResetDelay = { slot -> playerViewModel.setSubtitleDelay(slot, 0L) },
-                    onUpdateStyle = { slot, style -> playerViewModel.updateSubtitleStyle(slot, style) },
-                    onResetStyle = { slot -> playerViewModel.resetSubtitleStyle(slot) },
-                    onDismiss = { activeSheet = PlayerSheetType.NONE }
-                )
+                // Rendered live as floating right-side VideoPlayerSubtitleWindow over the video
             }
             PlayerSheetType.DECODER -> {
                 DecoderSelectionBottomSheet(

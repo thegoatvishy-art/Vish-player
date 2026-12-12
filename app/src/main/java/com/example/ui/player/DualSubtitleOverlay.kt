@@ -311,6 +311,9 @@ private fun DraggableSubtitleLine(
 
     val textColor = Color(style.textColorArgb.toInt())
     val bgColor = Color(style.backgroundColorArgb.toInt()).copy(alpha = style.backgroundOpacity.coerceIn(0f, 1f))
+    val shadowIntensity = style.shadowIntensity.coerceIn(0f, 1f)
+    val shadowBaseColor = Color(style.shadowColorArgb.toInt())
+    val hasVisibleShadow = shadowIntensity > 0.01f && shadowBaseColor.alpha > 0.004f
     val fontSize = style.fontSizeSp.coerceIn(12f, 36f).sp
     val lineHeight = (style.fontSizeSp.coerceIn(12f, 36f) * 1.22f).sp
 
@@ -364,15 +367,27 @@ private fun DraggableSubtitleLine(
                     textAlign = TextAlign.Center
                 )
                 val density = LocalDensity.current
+                val liveShadow = if (hasVisibleShadow) {
+                    val offsetPx = with(density) { (0.8f + 4.2f * shadowIntensity).dp.toPx() }
+                    val blurPx = with(density) { (1.5f + 12.5f * shadowIntensity).dp.toPx() }
+                    Shadow(
+                        color = shadowBaseColor,
+                        offset = Offset(offsetPx, offsetPx),
+                        blurRadius = blurPx
+                    )
+                } else {
+                    null
+                }
 
                 when (style.edgeStyle) {
                     SubtitleEdgeStyle.OUTLINE -> {
-                        val strokePx = with(density) { 2.8.dp.toPx() }
+                        val strokePx = with(density) { (1.6f + 1.8f * shadowIntensity).dp.toPx() }
                         Text(
                             text = text,
                             style = baseStyle.copy(
-                                color = Color.Black,
-                                drawStyle = Stroke(width = strokePx)
+                                color = shadowBaseColor,
+                                drawStyle = Stroke(width = strokePx),
+                                shadow = liveShadow
                             )
                         )
                         Text(
@@ -385,11 +400,7 @@ private fun DraggableSubtitleLine(
                             text = text,
                             style = baseStyle.copy(
                                 color = textColor,
-                                shadow = Shadow(
-                                    color = Color(0xE6000000),
-                                    offset = Offset(2f, 2f),
-                                    blurRadius = 6f
-                                )
+                                shadow = liveShadow
                             )
                         )
                     }

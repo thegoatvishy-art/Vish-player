@@ -1,0 +1,889 @@
+package com.example.ui.player
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.DockSurfaceAppearance
+import com.example.data.model.SubtitleSlot
+import com.example.data.model.SubtitleSource
+import com.example.data.model.SubtitleStyleConfig
+import com.example.data.model.SubtitleTrackInfo
+import com.example.player.OnlineSubtitleResult
+import com.example.player.OnlineSubtitleSearchState
+import com.example.ui.components.DockResolvedVisuals
+import com.example.ui.icons.VishIcons
+
+enum class SubtitleRootTab(val label: String) {
+    SUBTITLE("Subtitle"),
+    SECONDARY("Secondary Subtitle"),
+    SEARCH_ONLINE("Search Online")
+}
+
+private sealed interface SubtitleWindowPage {
+    data class Root(val tab: SubtitleRootTab) : SubtitleWindowPage
+    data class SearchOnline(
+        val targetSlot: SubtitleSlot,
+        val returnTab: SubtitleRootTab,
+        val allowTargetSwitch: Boolean
+    ) : SubtitleWindowPage
+    data class Editor(
+        val slot: SubtitleSlot,
+        val returnTab: SubtitleRootTab
+    ) : SubtitleWindowPage
+    data class ColorPicker(
+        val slot: SubtitleSlot,
+        val initialProperty: SubtitleColorProperty,
+        val returnTab: SubtitleRootTab
+    ) : SubtitleWindowPage
+}
+
+/**
+ * Redesigned Right-Side Floating Subtitle Window sharing the exact [FloatingPlayerSidePanel]
+ * architecture as the Video Player Three-Dot Controls Editor.
+ *
+ * Hosts Primary Subtitle Management, Secondary Subtitle Management, Online Subtitle Search,
+ * Live Subtitle Editor, and the Reference-Based Advanced Color Picker inside one unified
+ * floating window while the video continues playing uninterrupted behind it.
+ */
+@Composable
+fun VideoPlayerSubtitleWindow(
+    visible: Boolean,
+    controlsAppearance: DockSurfaceAppearance,
+    controlsVisuals: DockResolvedVisuals,
+    reducedMotion: Boolean,
+    embeddedTracks: List<SubtitleTrackInfo>,
+    primaryEnabled: Boolean,
+    primarySource: SubtitleSource,
+    primaryDelayMs: Long,
+    primaryStyle: SubtitleStyleConfig,
+    secondaryEnabled: Boolean,
+    secondarySource: SubtitleSource,
+    secondaryDelayMs: Long,
+    secondaryStyle: SubtitleStyleConfig,
+    customFontName: String?,
+    defaultOnlineQuery: String,
+    onlineSearchState: OnlineSubtitleSearchState,
+    onToggleEnabled: (SubtitleSlot, Boolean) -> Unit,
+    onSelectEmbedded: (SubtitleSlot, SubtitleTrackInfo) -> Unit,
+    onLoadExternal: (SubtitleSlot) -> Unit,
+    onClearSlot: (SubtitleSlot) -> Unit,
+    onAdjustDelay: (SubtitleSlot, Long) -> Unit,
+    onResetDelay: (SubtitleSlot) -> Unit,
+    onUpdateStyle: (SubtitleSlot, SubtitleStyleConfig) -> Unit,
+    onResetStyle: (SubtitleSlot) -> Unit,
+    onUpdateOnlineQuery: (String) -> Unit,
+    onSelectOnlineLanguage: (String) -> Unit,
+    onTriggerOnlineSearch: (query: String, languageCode: String) -> Unit,
+    onSelectOnlineResult: (OnlineSubtitleResult, SubtitleSlot) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var currentPage by remember { mutableStateOf<SubtitleWindowPage>(SubtitleWindowPage.Root(SubtitleRootTab.SUBTITLE)) }
+    var lastRootTab by remember { mutableStateOf(SubtitleRootTab.SUBTITLE) }
+    var lastSearchTarget by remember { mutableStateOf(SubtitleSlot.PRIMARY) }
+
+    // Reset to remembered root tab cleanly when reopened
+    LaunchedEffect(visible) {
+        if (!visible) {
+            currentPage = SubtitleWindowPage.Root(lastRootTab)
+        }
+    }
+
+    fun navigateBack() {
+        currentPage = when (val page = currentPage) {
+            is SubtitleWindowPage.ColorPicker -> SubtitleWindowPage.Editor(
+                slot = page.slot,
+                returnTab = page.returnTab
+            )
+            is SubtitleWindowPage.Editor -> SubtitleWindowPage.Root(page.returnTab)
+            is SubtitleWindowPage.SearchOnline -> SubtitleWindowPage.Root(page.returnTab)
+            is SubtitleWindowPage.Root -> {
+                onDismiss()
+                page
+            }
+        }
+    }
+
+    // Back gesture pops nested pages inside the subtitle window BEFORE dismissing the whole window
+    BackHandler(enabled = visible && currentPage !is SubtitleWindowPage.Root) {
+        navigateBack()
+    }
+
+    FloatingPlayerSidePanel(
+        visible = visible,
+        controlsAppearance = controlsAppearance,
+        controlsVisuals = controlsVisuals,
+        reducedMotion = reducedMotion,
+        onDismiss = onDismiss,
+        panelTestTag = "video_subtitle_floating_window",
+        scrimTestTag = "video_subtitle_window_scrim",
+        modifier = modifier
+    ) { _, sectionCardBg ->
+        val primary = MaterialTheme.colorScheme.primary
+        val onPrimary = MaterialTheme.colorScheme.onPrimary
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            // Dynamic Header Row (Root vs Nested Page)
+            SubtitleWindowHeader(
+                page = currentPage,
+                primary = primary,
+                onBack = { navigateBack() },
+                onOpenColorPicker = { slot, returnTab ->
+                    currentPage = SubtitleWindowPage.ColorPicker(
+                        slot = slot,
+                        initialProperty = SubtitleColorProperty.TEXT,
+                        returnTab = returnTab
+                    )
+                },
+                onClose = onDismiss
+            )
+
+            // Top 3-Pill Navigation Bar (shown on Root pages)
+            if (currentPage is SubtitleWindowPage.Root) {
+                val activeTab = (currentPage as SubtitleWindowPage.Root).tab
+                Spacer(Modifier.height(10.dp))
+                SubtitleThreePillNavigation(
+                    selectedTab = activeTab,
+                    sectionCardBg = sectionCardBg,
+                    primary = primary,
+                    onPrimary = onPrimary,
+                    onSelectTab = { tab ->
+                        if (tab == SubtitleRootTab.SEARCH_ONLINE) {
+                            val inferredTarget = if (lastRootTab == SubtitleRootTab.SECONDARY) {
+                                SubtitleSlot.SECONDARY
+                            } else {
+                                lastSearchTarget
+                            }
+                            lastSearchTarget = inferredTarget
+                            currentPage = SubtitleWindowPage.Root(SubtitleRootTab.SEARCH_ONLINE)
+                        } else {
+                            lastRootTab = tab
+                            lastSearchTarget = if (tab == SubtitleRootTab.SECONDARY) {
+                                SubtitleSlot.SECONDARY
+                            } else {
+                                SubtitleSlot.PRIMARY
+                            }
+                            currentPage = SubtitleWindowPage.Root(tab)
+                        }
+                    }
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Smooth In-Window Page Content
+            AnimatedContent(
+                targetState = currentPage,
+                transitionSpec = {
+                    val dur = if (reducedMotion) 0 else 170
+                    fadeIn(tween(dur)) togetherWith fadeOut(tween(dur))
+                },
+                label = "subtitle_window_page_transition",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) { page ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    when (page) {
+                        is SubtitleWindowPage.Root -> {
+                            when (page.tab) {
+                                SubtitleRootTab.SUBTITLE -> {
+                                    SubtitleTrackManagementPage(
+                                        slot = SubtitleSlot.PRIMARY,
+                                        enabled = primaryEnabled,
+                                        source = primarySource,
+                                        embeddedTracks = embeddedTracks,
+                                        sectionCardBg = sectionCardBg,
+                                        primary = primary,
+                                        onPrimary = onPrimary,
+                                        onDisable = { onToggleEnabled(SubtitleSlot.PRIMARY, false) },
+                                        onSelectEmbedded = { track ->
+                                            onSelectEmbedded(SubtitleSlot.PRIMARY, track)
+                                        },
+                                        onClearExternal = { onClearSlot(SubtitleSlot.PRIMARY) },
+                                        onAddExternal = { onLoadExternal(SubtitleSlot.PRIMARY) },
+                                        onOpenSearchOnline = {
+                                            lastRootTab = SubtitleRootTab.SUBTITLE
+                                            lastSearchTarget = SubtitleSlot.PRIMARY
+                                            currentPage = SubtitleWindowPage.SearchOnline(
+                                                targetSlot = SubtitleSlot.PRIMARY,
+                                                returnTab = SubtitleRootTab.SUBTITLE,
+                                                allowTargetSwitch = false
+                                            )
+                                        },
+                                        onOpenEditor = {
+                                            lastRootTab = SubtitleRootTab.SUBTITLE
+                                            currentPage = SubtitleWindowPage.Editor(
+                                                slot = SubtitleSlot.PRIMARY,
+                                                returnTab = SubtitleRootTab.SUBTITLE
+                                            )
+                                        }
+                                    )
+                                }
+
+                                SubtitleRootTab.SECONDARY -> {
+                                    SubtitleTrackManagementPage(
+                                        slot = SubtitleSlot.SECONDARY,
+                                        enabled = secondaryEnabled,
+                                        source = secondarySource,
+                                        embeddedTracks = embeddedTracks,
+                                        sectionCardBg = sectionCardBg,
+                                        primary = primary,
+                                        onPrimary = onPrimary,
+                                        onDisable = { onToggleEnabled(SubtitleSlot.SECONDARY, false) },
+                                        onSelectEmbedded = { track ->
+                                            onSelectEmbedded(SubtitleSlot.SECONDARY, track)
+                                        },
+                                        onClearExternal = { onClearSlot(SubtitleSlot.SECONDARY) },
+                                        onAddExternal = { onLoadExternal(SubtitleSlot.SECONDARY) },
+                                        onOpenSearchOnline = {
+                                            lastRootTab = SubtitleRootTab.SECONDARY
+                                            lastSearchTarget = SubtitleSlot.SECONDARY
+                                            currentPage = SubtitleWindowPage.SearchOnline(
+                                                targetSlot = SubtitleSlot.SECONDARY,
+                                                returnTab = SubtitleRootTab.SECONDARY,
+                                                allowTargetSwitch = false
+                                            )
+                                        },
+                                        onOpenEditor = {
+                                            lastRootTab = SubtitleRootTab.SECONDARY
+                                            currentPage = SubtitleWindowPage.Editor(
+                                                slot = SubtitleSlot.SECONDARY,
+                                                returnTab = SubtitleRootTab.SECONDARY
+                                            )
+                                        }
+                                    )
+                                }
+
+                                SubtitleRootTab.SEARCH_ONLINE -> {
+                                    SubtitleOnlineSearchView(
+                                        targetSlot = lastSearchTarget,
+                                        allowTargetSwitch = true,
+                                        searchState = onlineSearchState,
+                                        defaultQuery = defaultOnlineQuery,
+                                        sectionCardBg = sectionCardBg,
+                                        onChangeTargetSlot = { lastSearchTarget = it },
+                                        onQueryChange = onUpdateOnlineQuery,
+                                        onSelectLanguage = onSelectOnlineLanguage,
+                                        onTriggerSearch = onTriggerOnlineSearch,
+                                        onSelectResult = { result ->
+                                            onSelectOnlineResult(result, lastSearchTarget)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        is SubtitleWindowPage.SearchOnline -> {
+                            SubtitleOnlineSearchView(
+                                targetSlot = page.targetSlot,
+                                allowTargetSwitch = page.allowTargetSwitch,
+                                searchState = onlineSearchState,
+                                defaultQuery = defaultOnlineQuery,
+                                sectionCardBg = sectionCardBg,
+                                onChangeTargetSlot = { nextSlot ->
+                                    lastSearchTarget = nextSlot
+                                    currentPage = page.copy(targetSlot = nextSlot)
+                                },
+                                onQueryChange = onUpdateOnlineQuery,
+                                onSelectLanguage = onSelectOnlineLanguage,
+                                onTriggerSearch = onTriggerOnlineSearch,
+                                onSelectResult = { result ->
+                                    onSelectOnlineResult(result, page.targetSlot)
+                                }
+                            )
+                        }
+
+                        is SubtitleWindowPage.Editor -> {
+                            val activeStyle = if (page.slot == SubtitleSlot.PRIMARY) {
+                                primaryStyle
+                            } else {
+                                secondaryStyle
+                            }
+                            val activeDelay = if (page.slot == SubtitleSlot.PRIMARY) {
+                                primaryDelayMs
+                            } else {
+                                secondaryDelayMs
+                            }
+                            SubtitleEditorView(
+                                slot = page.slot,
+                                style = activeStyle,
+                                delayMs = activeDelay,
+                                customFontName = customFontName,
+                                sectionCardBg = sectionCardBg,
+                                onUpdateStyle = { updated -> onUpdateStyle(page.slot, updated) },
+                                onResetStyle = { onResetStyle(page.slot) },
+                                onAdjustDelay = { delta -> onAdjustDelay(page.slot, delta) },
+                                onResetDelay = { onResetDelay(page.slot) },
+                                onOpenColorPicker = { prop ->
+                                    currentPage = SubtitleWindowPage.ColorPicker(
+                                        slot = page.slot,
+                                        initialProperty = prop,
+                                        returnTab = page.returnTab
+                                    )
+                                }
+                            )
+                        }
+
+                        is SubtitleWindowPage.ColorPicker -> {
+                            val activeStyle = if (page.slot == SubtitleSlot.PRIMARY) {
+                                primaryStyle
+                            } else {
+                                secondaryStyle
+                            }
+                            SubtitleColorPickerView(
+                                slot = page.slot,
+                                style = activeStyle,
+                                initialProperty = page.initialProperty,
+                                sectionCardBg = sectionCardBg,
+                                onUpdateStyle = { updated -> onUpdateStyle(page.slot, updated) }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubtitleWindowHeader(
+    page: SubtitleWindowPage,
+    primary: Color,
+    onBack: () -> Unit,
+    onOpenColorPicker: (SubtitleSlot, SubtitleRootTab) -> Unit,
+    onClose: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        if (page !is SubtitleWindowPage.Root) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(34.dp)
+                    .testTag("subtitle_window_back")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = Color.White,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+        } else {
+            Icon(
+                imageVector = VishIcons.Subtitles,
+                contentDescription = null,
+                tint = primary,
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            val title = when (page) {
+                is SubtitleWindowPage.Root -> "Subtitles"
+                is SubtitleWindowPage.SearchOnline -> "Search Online"
+                is SubtitleWindowPage.Editor -> "${page.slot.label} Editor"
+                is SubtitleWindowPage.ColorPicker -> "${page.slot.label} Colors"
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp
+                ),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            when (page) {
+                is SubtitleWindowPage.SearchOnline -> {
+                    Text(
+                        text = "Target: ${page.targetSlot.label} Subtitle",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = primary,
+                        modifier = Modifier.testTag("online_search_target_badge")
+                    )
+                }
+                is SubtitleWindowPage.Editor -> {
+                    Text(
+                        text = "Editing ${page.slot.label} Subtitle live",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = primary,
+                        modifier = Modifier.testTag("subtitle_editor_target_badge")
+                    )
+                }
+                is SubtitleWindowPage.ColorPicker -> {
+                    Text(
+                        text = "${page.slot.label} Subtitle • Live preview",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = primary,
+                        modifier = Modifier.testTag("color_picker_target_badge")
+                    )
+                }
+                is SubtitleWindowPage.Root -> Unit
+            }
+        }
+
+        // Top-right Color Selection button on the Subtitle Editor page
+        if (page is SubtitleWindowPage.Editor) {
+            IconButton(
+                onClick = { onOpenColorPicker(page.slot, page.returnTab) },
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(primary.copy(alpha = 0.22f))
+                    .testTag("subtitle_editor_color_button")
+            ) {
+                Icon(
+                    imageVector = VishIcons.Palette,
+                    contentDescription = "Color Selection",
+                    tint = primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+        }
+
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier
+                .size(34.dp)
+                .testTag("subtitle_window_close")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Close Subtitles",
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(19.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SubtitleThreePillNavigation(
+    selectedTab: SubtitleRootTab,
+    sectionCardBg: Color,
+    primary: Color,
+    onPrimary: Color,
+    onSelectTab: (SubtitleRootTab) -> Unit
+) {
+    Surface(
+        color = sectionCardBg,
+        shape = RoundedCornerShape(50),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("subtitle_three_pill_nav")
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp)
+        ) {
+            SubtitleRootTab.entries.forEach { tab ->
+                val selected = tab == selectedTab
+                val compactLabel = when (tab) {
+                    SubtitleRootTab.SUBTITLE -> "Subtitle"
+                    SubtitleRootTab.SECONDARY -> "Secondary"
+                    SubtitleRootTab.SEARCH_ONLINE -> "Search Online"
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(
+                            when (tab) {
+                                SubtitleRootTab.SUBTITLE -> 0.88f
+                                SubtitleRootTab.SECONDARY -> 1.02f
+                                SubtitleRootTab.SEARCH_ONLINE -> 1.10f
+                            }
+                        )
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (selected) primary else Color.Transparent)
+                        .clickable(role = Role.Tab) { onSelectTab(tab) }
+                        .padding(horizontal = 6.dp)
+                        .testTag("subtitle_pill_${tab.name.lowercase()}")
+                ) {
+                    Text(
+                        text = compactLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = if (selected) onPrimary else Color.White.copy(alpha = 0.82f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubtitleTrackManagementPage(
+    slot: SubtitleSlot,
+    enabled: Boolean,
+    source: SubtitleSource,
+    embeddedTracks: List<SubtitleTrackInfo>,
+    sectionCardBg: Color,
+    primary: Color,
+    onPrimary: Color,
+    onDisable: () -> Unit,
+    onSelectEmbedded: (SubtitleTrackInfo) -> Unit,
+    onClearExternal: () -> Unit,
+    onAddExternal: () -> Unit,
+    onOpenSearchOnline: () -> Unit,
+    onOpenEditor: () -> Unit
+) {
+    val slotKey = slot.name.lowercase()
+    val isDisabled = !enabled || source is SubtitleSource.None
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("subtitle_manage_page_$slotKey")
+    ) {
+        // Track List Card
+        Surface(
+            color = sectionCardBg,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(8.dp)
+            ) {
+                // Disable / Off Track Row
+                SubtitleTrackOptionRow(
+                    title = "Off",
+                    subtitle = "Disable ${slot.label.lowercase()} subtitle",
+                    languageBadge = null,
+                    selected = isDisabled,
+                    primary = primary,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = VishIcons.SubtitlesOff,
+                            contentDescription = null,
+                            tint = if (isDisabled) primary else Color.White.copy(alpha = 0.64f),
+                            modifier = Modifier.size(17.dp)
+                        )
+                    },
+                    onClick = onDisable,
+                    testTag = "subtitle_${slotKey}_track_off"
+                )
+
+                // Active External / Online Subtitle Row (if loaded)
+                if (source is SubtitleSource.External) {
+                    val isExternalActive = enabled
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isExternalActive) primary.copy(alpha = 0.20f) else Color.Transparent)
+                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                            .testTag("subtitle_${slotKey}_external_active")
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = source.label,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (isExternalActive) primary else Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "External • ${source.cueCount} cues",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = Color.White.copy(alpha = 0.65f)
+                            )
+                        }
+                        if (isExternalActive) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        IconButton(
+                            onClick = onClearExternal,
+                            modifier = Modifier
+                                .size(30.dp)
+                                .testTag("subtitle_${slotKey}_clear_external")
+                        ) {
+                            Icon(
+                                imageVector = VishIcons.DeleteOutline,
+                                contentDescription = "Remove external subtitle",
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Embedded Video Subtitle Tracks
+                if (embeddedTracks.isEmpty() && source !is SubtitleSource.External) {
+                    Text(
+                        text = "No embedded subtitle tracks in this video. Add an external file or search online below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.62f),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                } else {
+                    embeddedTracks.forEach { track ->
+                        val isTrackSelected = enabled &&
+                            source is SubtitleSource.Embedded &&
+                            source.groupIndex == track.groupIndex &&
+                            source.trackIndex == track.trackIndex
+                        val langBadge = track.language
+                            .takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) }
+                            ?.uppercase()
+                        SubtitleTrackOptionRow(
+                            title = track.label.ifBlank { "Track ${track.trackIndex + 1}" },
+                            subtitle = if (track.isExternal) "External Track" else "Embedded Track",
+                            languageBadge = langBadge,
+                            selected = isTrackSelected,
+                            primary = primary,
+                            leadingIcon = null,
+                            onClick = { onSelectEmbedded(track) },
+                            testTag = "subtitle_${slotKey}_embedded_${track.trackIndex}"
+                        )
+                    }
+                }
+            }
+        }
+
+        // Action Toolbar Row: LEFT = (+) External Subtitle | RIGHT = Search Online + Edit Subtitle
+        Surface(
+            color = sectionCardBg,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("subtitle_${slotKey}_action_toolbar")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                // A. LEFT SIDE: External Subtitle (+)
+                Surface(
+                    color = primary.copy(alpha = 0.18f),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable(role = Role.Button, onClick = onAddExternal)
+                        .testTag("subtitle_${slotKey}_action_add_external")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Add External Subtitle",
+                            tint = primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "External",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = primary
+                        )
+                    }
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                // B. RIGHT SIDE: Search Online
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .clickable(role = Role.Button, onClick = onOpenSearchOnline)
+                        .testTag("subtitle_${slotKey}_action_search_online")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search Online Subtitles",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                // C. RIGHT SIDE: Edit Subtitle
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(primary)
+                        .clickable(role = Role.Button, onClick = onOpenEditor)
+                        .testTag("subtitle_${slotKey}_action_edit")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Edit ${slot.label} Subtitle",
+                        tint = onPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubtitleTrackOptionRow(
+    title: String,
+    subtitle: String,
+    languageBadge: String?,
+    selected: Boolean,
+    primary: Color,
+    leadingIcon: (@Composable () -> Unit)?,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) primary.copy(alpha = 0.20f) else Color.Transparent)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .testTag(testTag)
+    ) {
+        if (leadingIcon != null) {
+            leadingIcon()
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = if (selected) primary else Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (!languageBadge.isNullOrBlank()) {
+                    Surface(
+                        color = if (selected) primary.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = languageBadge,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = if (selected) primary else Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = Color.White.copy(alpha = 0.62f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Selected",
+                tint = primary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}

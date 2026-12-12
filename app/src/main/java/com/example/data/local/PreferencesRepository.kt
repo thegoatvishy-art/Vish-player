@@ -245,6 +245,8 @@ class PreferencesRepository(context: Context) {
         val SUB1_BG_OPACITY = floatPreferencesKey("sub1_bg_opacity")
         val SUB1_EDGE_STYLE = stringPreferencesKey("sub1_edge_style")
         val SUB1_POS_Y = floatPreferencesKey("sub1_pos_y")
+        val SUB1_SHADOW_COLOR = longPreferencesKey("sub1_shadow_color")
+        val SUB1_SHADOW_INTENSITY = floatPreferencesKey("sub1_shadow_intensity")
 
         // Secondary subtitle style
         val SUB2_TEXT_COLOR = longPreferencesKey("sub2_text_color")
@@ -253,6 +255,8 @@ class PreferencesRepository(context: Context) {
         val SUB2_BG_OPACITY = floatPreferencesKey("sub2_bg_opacity")
         val SUB2_EDGE_STYLE = stringPreferencesKey("sub2_edge_style")
         val SUB2_POS_Y = floatPreferencesKey("sub2_pos_y")
+        val SUB2_SHADOW_COLOR = longPreferencesKey("sub2_shadow_color")
+        val SUB2_SHADOW_INTENSITY = floatPreferencesKey("sub2_shadow_intensity")
 
         // Appearance & Motion
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -546,7 +550,9 @@ class PreferencesRepository(context: Context) {
                 edgeStyle = prefs[Keys.SUB1_EDGE_STYLE]?.let { n ->
                     SubtitleEdgeStyle.entries.find { it.name == n }
                 } ?: def1.edgeStyle,
-                verticalPositionFraction = (prefs[Keys.SUB1_POS_Y] ?: def1.verticalPositionFraction).coerceIn(0.06f, 0.94f)
+                verticalPositionFraction = (prefs[Keys.SUB1_POS_Y] ?: def1.verticalPositionFraction).coerceIn(0.06f, 0.94f),
+                shadowColorArgb = prefs[Keys.SUB1_SHADOW_COLOR] ?: def1.shadowColorArgb,
+                shadowIntensity = (prefs[Keys.SUB1_SHADOW_INTENSITY] ?: def1.shadowIntensity).coerceIn(0f, 1f)
             ),
             secondarySubtitleStyle = SubtitleStyleConfig(
                 textColorArgb = prefs[Keys.SUB2_TEXT_COLOR] ?: def2.textColorArgb,
@@ -556,7 +562,9 @@ class PreferencesRepository(context: Context) {
                 edgeStyle = prefs[Keys.SUB2_EDGE_STYLE]?.let { n ->
                     SubtitleEdgeStyle.entries.find { it.name == n }
                 } ?: def2.edgeStyle,
-                verticalPositionFraction = (prefs[Keys.SUB2_POS_Y] ?: def2.verticalPositionFraction).coerceIn(0.06f, 0.94f)
+                verticalPositionFraction = (prefs[Keys.SUB2_POS_Y] ?: def2.verticalPositionFraction).coerceIn(0.06f, 0.94f),
+                shadowColorArgb = prefs[Keys.SUB2_SHADOW_COLOR] ?: def2.shadowColorArgb,
+                shadowIntensity = (prefs[Keys.SUB2_SHADOW_INTENSITY] ?: def2.shadowIntensity).coerceIn(0f, 1f)
             ),
             themeMode = prefs[Keys.THEME_MODE]?.let { n -> ThemeMode.entries.find { it.name == n } } ?: fallbackThemeMode,
             globalAppearanceMode = prefs[Keys.GLOBAL_APPEARANCE_MODE]?.let { n ->
@@ -913,6 +921,8 @@ class PreferencesRepository(context: Context) {
                 it[Keys.SUB1_BG_OPACITY] = style.backgroundOpacity.coerceIn(0f, 1f)
                 it[Keys.SUB1_EDGE_STYLE] = style.edgeStyle.name
                 it[Keys.SUB1_POS_Y] = style.verticalPositionFraction.coerceIn(0.06f, 0.94f)
+                it[Keys.SUB1_SHADOW_COLOR] = style.shadowColorArgb
+                it[Keys.SUB1_SHADOW_INTENSITY] = style.shadowIntensity.coerceIn(0f, 1f)
             } else {
                 it[Keys.SUB2_TEXT_COLOR] = style.textColorArgb
                 it[Keys.SUB2_FONT_SIZE] = style.fontSizeSp.coerceIn(12f, 36f)
@@ -920,6 +930,8 @@ class PreferencesRepository(context: Context) {
                 it[Keys.SUB2_BG_OPACITY] = style.backgroundOpacity.coerceIn(0f, 1f)
                 it[Keys.SUB2_EDGE_STYLE] = style.edgeStyle.name
                 it[Keys.SUB2_POS_Y] = style.verticalPositionFraction.coerceIn(0.06f, 0.94f)
+                it[Keys.SUB2_SHADOW_COLOR] = style.shadowColorArgb
+                it[Keys.SUB2_SHADOW_INTENSITY] = style.shadowIntensity.coerceIn(0f, 1f)
             }
         }
     }
@@ -1907,12 +1919,16 @@ class PreferencesRepository(context: Context) {
             prefs[Keys.SUB1_BG_OPACITY] = snapshot.primarySubtitleStyle.backgroundOpacity.coerceIn(0f, 1f)
             prefs[Keys.SUB1_EDGE_STYLE] = snapshot.primarySubtitleStyle.edgeStyle.name
             prefs[Keys.SUB1_POS_Y] = snapshot.primarySubtitleStyle.verticalPositionFraction.coerceIn(0.06f, 0.94f)
+            prefs[Keys.SUB1_SHADOW_COLOR] = snapshot.primarySubtitleStyle.shadowColorArgb
+            prefs[Keys.SUB1_SHADOW_INTENSITY] = snapshot.primarySubtitleStyle.shadowIntensity.coerceIn(0f, 1f)
             prefs[Keys.SUB2_TEXT_COLOR] = snapshot.secondarySubtitleStyle.textColorArgb
             prefs[Keys.SUB2_FONT_SIZE] = snapshot.secondarySubtitleStyle.fontSizeSp.coerceIn(12f, 36f)
             prefs[Keys.SUB2_BG_COLOR] = snapshot.secondarySubtitleStyle.backgroundColorArgb
             prefs[Keys.SUB2_BG_OPACITY] = snapshot.secondarySubtitleStyle.backgroundOpacity.coerceIn(0f, 1f)
             prefs[Keys.SUB2_EDGE_STYLE] = snapshot.secondarySubtitleStyle.edgeStyle.name
             prefs[Keys.SUB2_POS_Y] = snapshot.secondarySubtitleStyle.verticalPositionFraction.coerceIn(0.06f, 0.94f)
+            prefs[Keys.SUB2_SHADOW_COLOR] = snapshot.secondarySubtitleStyle.shadowColorArgb
+            prefs[Keys.SUB2_SHADOW_INTENSITY] = snapshot.secondarySubtitleStyle.shadowIntensity.coerceIn(0f, 1f)
             prefs[Keys.THEME_MODE] = snapshot.themeMode.name
             prefs[Keys.GLOBAL_APPEARANCE_MODE] = snapshot.globalAppearanceMode.name
             prefs[Keys.APP_LAUNCHER_ICON] = snapshot.launcherIcon.name

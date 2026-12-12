@@ -3,9 +3,10 @@ package com.example
 import android.app.Application
 import android.content.Context
 import android.media.AudioManager
+import android.os.Looper
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +22,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.PlayerPreferences
 import com.example.data.local.PreferencesRepository
@@ -46,37 +50,81 @@ import com.example.ui.player.VolumeBoostSafetyDialog
 import com.example.ui.theme.VishPlayerTheme
 import com.example.util.BackupValidationResult
 import com.example.util.SettingsBackupManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class VideoControlsEditorAndVolumeBoostTest {
 
-    private fun waitUntil(timeoutMs: Long = 3_000L, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            ShadowLooper.idleMainLooper()
-            if (condition()) return
-            Thread.sleep(20)
-        }
-        ShadowLooper.idleMainLooper()
+    @Before
+    fun setUp() {
+        PreferencesRepository.resetInstanceForTest()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
 
-    @Test
+    @After
+    fun tearDown() {
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        PreferencesRepository.resetInstanceForTest()
+    }
+
+    private fun <T> runWithMainLooperIdle(timeoutMs: Long = 8_000L, block: suspend () -> T): T = runBlocking {
+        val deferred = CoroutineScope(Dispatchers.IO).async { block() }
+        withTimeout(timeoutMs) {
+            while (!deferred.isCompleted) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                delay(15L)
+            }
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        deferred.await()
+    }
+
+    private fun waitUntil(timeoutMs: Long = 8_000L, predicate: suspend () -> Boolean) {
+        runWithMainLooperIdle(timeoutMs) {
+            while (!predicate()) {
+                delay(20L)
+            }
+        }
+    }
+
+    private fun createManagedViewModel(
+        app: Application,
+        fakeController: FakeVideoPlaybackController
+    ): Pair<ViewModelStore, PlayerViewModel> {
+        val store = ViewModelStore()
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return PlayerViewModel(app) { fakeController } as T
+            }
+        }
+        val vm = ViewModelProvider(store, factory)[PlayerViewModel::class.java]
+        return store to vm
+    }
+
+    @Test(timeout = 30_000)
     fun glassToggleInVideoControlsEditor_affectsOnlyVideoPlayerControls_notDocksOrGlobal() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val repo = PreferencesRepository.getInstance(app)
-        runBlocking {
+        runWithMainLooperIdle {
             repo.setGlobalAppearanceMode(GlobalAppearanceMode.MATERIAL_3)
             repo.updateMainDockAppearance(DockSurfaceAppearance.DefaultMainDock)
             repo.updateMiniPlayerPillAppearance(DockSurfaceAppearance.DefaultMiniPlayerPill)
@@ -85,7 +133,7 @@ class VideoControlsEditorAndVolumeBoostTest {
         }
 
         val fakeController = FakeVideoPlaybackController(app)
-        val vm = PlayerViewModel(app) { fakeController }
+        val (store, vm) = createManagedViewModel(app, fakeController)
         try {
             waitUntil { vm.uiState.value.preferences.globalAppearanceMode == GlobalAppearanceMode.MATERIAL_3 }
 
@@ -95,12 +143,12 @@ class VideoControlsEditorAndVolumeBoostTest {
             assertFalse(vm.uiState.value.preferences.playerControlsAppearance.followsGlobalAppearance)
 
             waitUntil {
-                val p = runBlocking { repo.preferencesFlow.first() }
+                val p = repo.preferencesFlow.first()
                 p.effectivePlayerControlsAppearance.style == DockVisualStyle.GLASS &&
                     !p.playerControlsAppearance.followsGlobalAppearance
             }
 
-            val persistedGlass = runBlocking { repo.preferencesFlow.first() }
+            val persistedGlass = runWithMainLooperIdle { repo.preferencesFlow.first() }
             assertEquals(DockVisualStyle.GLASS, persistedGlass.effectivePlayerControlsAppearance.style)
             assertFalse(persistedGlass.playerControlsAppearance.followsGlobalAppearance)
 
@@ -113,29 +161,33 @@ class VideoControlsEditorAndVolumeBoostTest {
             // Toggle Glass UI OFF -> switches back to Material 3 only for video player controls
             vm.setVideoControlsGlassEnabled(false)
             waitUntil {
-                val p = runBlocking { repo.preferencesFlow.first() }
+                val p = repo.preferencesFlow.first()
                 p.effectivePlayerControlsAppearance.style == DockVisualStyle.MATERIAL_3
             }
-            val persistedM3 = runBlocking { repo.preferencesFlow.first() }
+            val persistedM3 = runWithMainLooperIdle { repo.preferencesFlow.first() }
             assertEquals(DockVisualStyle.MATERIAL_3, persistedM3.effectivePlayerControlsAppearance.style)
             assertFalse(persistedM3.playerControlsAppearance.followsGlobalAppearance)
         } finally {
             vm.stopBackgroundPlayback()
+            store.clear()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
         }
     }
 
-    @Test
-    fun independentControlSizes_andVolumeBoost_persistAndBackupRoundTrip() = runBlocking {
+    @Test(timeout = 30_000)
+    fun independentControlSizes_andVolumeBoost_persistAndBackupRoundTrip() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val repo = PreferencesRepository.getInstance(app)
 
-        repo.setVideoTopLeftControlScale(1.22f)
-        repo.setVideoTopRightControlScale(0.84f)
-        repo.setVideoBottomControlScale(1.30f)
-        repo.setVideoVolumeBoostWarningAcknowledged(true)
-        repo.setVideoVolumeBoostPercent(165)
+        runWithMainLooperIdle {
+            repo.setVideoTopLeftControlScale(1.22f)
+            repo.setVideoTopRightControlScale(0.84f)
+            repo.setVideoBottomControlScale(1.30f)
+            repo.setVideoVolumeBoostWarningAcknowledged(true)
+            repo.setVideoVolumeBoostPercent(165)
+        }
 
-        val persisted = repo.preferencesFlow.first()
+        val persisted = runWithMainLooperIdle { repo.preferencesFlow.first() }
         assertEquals(1.22f, persisted.videoTopLeftControlScale, 0.001f)
         assertEquals(0.84f, persisted.videoTopRightControlScale, 0.001f)
         assertEquals(1.30f, persisted.videoBottomControlScale, 0.001f)
@@ -143,9 +195,11 @@ class VideoControlsEditorAndVolumeBoostTest {
         assertEquals(165, persisted.videoVolumeBoostPercent)
 
         // Clamping guards
-        repo.setVideoTopLeftControlScale(9.9f)
-        repo.setVideoVolumeBoostPercent(999)
-        val clamped = repo.preferencesFlow.first()
+        runWithMainLooperIdle {
+            repo.setVideoTopLeftControlScale(9.9f)
+            repo.setVideoVolumeBoostPercent(999)
+        }
+        val clamped = runWithMainLooperIdle { repo.preferencesFlow.first() }
         assertEquals(PlayerPreferences.MAX_VIDEO_CONTROL_SCALE, clamped.videoTopLeftControlScale, 0.001f)
         assertEquals(PlayerPreferences.MAX_VIDEO_VOLUME_BOOST_PERCENT, clamped.videoVolumeBoostPercent)
 
@@ -161,20 +215,21 @@ class VideoControlsEditorAndVolumeBoostTest {
         assertEquals(165, restored.videoVolumeBoostPercent)
 
         // Reset sizes back to 100%
-        repo.resetVideoControlSizes()
-        val reset = repo.preferencesFlow.first()
+        runWithMainLooperIdle { repo.resetVideoControlSizes() }
+        val reset = runWithMainLooperIdle { repo.preferencesFlow.first() }
         assertEquals(1.0f, reset.videoTopLeftControlScale, 0.001f)
         assertEquals(1.0f, reset.videoTopRightControlScale, 0.001f)
         assertEquals(1.0f, reset.videoBottomControlScale, 0.001f)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun topRightAndBottomControls_liveAddRemoveReorder_deduplicatedAndMoreProtected() {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        val repo = PreferencesRepository.getInstance(app)
         val fakeController = FakeVideoPlaybackController(app)
-        val vm = PlayerViewModel(app) { fakeController }
+        val (store, vm) = createManagedViewModel(app, fakeController)
         try {
-            ShadowLooper.idleMainLooper()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
 
             // Top right: reorder + duplicate input + attempt to omit MORE -> deduplicated & MORE stays present
             vm.setVideoTopRightControls(
@@ -216,12 +271,17 @@ class VideoControlsEditorAndVolumeBoostTest {
             assertEquals(CustomSeekBarStyle.SMOOTH_PROGRESS_TRACK, vm.uiState.value.preferences.customSeekBarStyle)
             vm.setVideoSeekBarStyle(VideoSeekBarStyle.LIQUID_IOS)
             assertEquals(VideoSeekBarStyle.LIQUID_IOS, vm.uiState.value.preferences.videoSeekBarStyle)
+
+            // Drain queued DataStore writes cleanly before teardown
+            waitUntil { repo.preferencesFlow.first().videoSeekBarStyle == VideoSeekBarStyle.LIQUID_IOS }
         } finally {
             vm.stopBackgroundPlayback()
+            store.clear()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
         }
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun extendedVolumeGestureMath_neverAutoBoostsFromNormalSwipe_requiresIntentionalSwipeAt100AndSafetyWarning() {
         // 1. Normal swipe from 50% up to 100% (even overshooting) MUST NOT auto-activate boost
         val normalSwipeToMax = ExtendedVolumeGestureMath.computeStep(
@@ -281,11 +341,11 @@ class VideoControlsEditorAndVolumeBoostTest {
         assertTrue(crossBackToNormal.normalVolumeFraction < 0.90f)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun playerViewModelVolumeBoost_enforcesSafetyWarning_appliesRealControllerGain_neverChangesSystemAudioManager() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val repo = PreferencesRepository.getInstance(app)
-        runBlocking {
+        runWithMainLooperIdle {
             repo.setVideoVolumeBoostWarningAcknowledged(false)
             repo.setVideoVolumeBoostPercent(100)
         }
@@ -294,7 +354,7 @@ class VideoControlsEditorAndVolumeBoostTest {
         val initialSystemVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
 
         val fakeController = FakeVideoPlaybackController(app)
-        val vm = PlayerViewModel(app) { fakeController }
+        val (store, vm) = createManagedViewModel(app, fakeController)
         try {
             vm.onPlayerScreenEntered()
             vm.initializeMedia("file:///tmp/test_boost.mp4", "Boost Test", isOnline = false)
@@ -307,7 +367,7 @@ class VideoControlsEditorAndVolumeBoostTest {
 
             // Acknowledge hearing safety warning & apply 160% real boost
             vm.acknowledgeVolumeBoostWarningAndApply(160)
-            ShadowLooper.idleMainLooper()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             assertEquals(160, fakeController.volumeBoostPercent)
             assertEquals(160, vm.uiState.value.preferences.videoVolumeBoostPercent)
             assertTrue(vm.uiState.value.preferences.videoVolumeBoostWarningAcknowledged)
@@ -318,8 +378,11 @@ class VideoControlsEditorAndVolumeBoostTest {
 
             // Android system AudioManager stream volume MUST remain untouched
             assertEquals(initialSystemVolume, audioManager.getStreamVolume(AudioManager.STREAM_MUSIC))
+            waitUntil { repo.preferencesFlow.first().videoVolumeBoostPercent == 200 }
         } finally {
             vm.stopBackgroundPlayback()
+            store.clear()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
         }
     }
 }
@@ -331,7 +394,7 @@ class VideoControlsEditorComposeUiTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    @Test
+    @Test(timeout = 30_000)
     fun transportControls_defaultSizeIsAtLeast30PercentLargerThanSecondaryActionButtons() {
         composeRule.setContent {
             VishPlayerTheme(
@@ -390,7 +453,7 @@ class VideoControlsEditorComposeUiTest {
         composeRule.onNodeWithTag("test_transport_next").assertWidthIsEqualTo(52.dp)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun rightSideEditorPanel_liveInteractionsAndSafetyDialog_workInMaterialAndLiquidModes() {
         var prefs by mutableStateOf(PlayerPreferences())
         var glassToggleCalls = 0
@@ -415,7 +478,7 @@ class VideoControlsEditorComposeUiTest {
                     glassTintColor = MaterialTheme.colorScheme.primary,
                     isOnDarkMediaBackdrop = true
                 )
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.size(width = 840.dp, height = 600.dp)) {
                     VideoPlayerControlsEditorPanel(
                         visible = true,
                         preferences = prefs,
@@ -504,7 +567,7 @@ class VideoControlsEditorComposeUiTest {
         // Expand Volume Boost section & verify slider + live % badge
         composeRule.onNodeWithTag("editor_section_volume_boost").performScrollTo().performClick()
         composeRule.onNodeWithTag("editor_volume_boost_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("editor_volume_boost_value").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("editor_volume_boost_value", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
 
         // Trigger safety warning dialog and confirm
         composeRule.runOnIdle { warningTarget = 145 }

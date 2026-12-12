@@ -71,7 +71,9 @@ data class SubtitleStyleBackupDto(
     val backgroundColorArgb: Long = SubtitleStyleConfig.DefaultPrimary.backgroundColorArgb,
     val backgroundOpacity: Float = SubtitleStyleConfig.DefaultPrimary.backgroundOpacity,
     val edgeStyle: String = SubtitleStyleConfig.DefaultPrimary.edgeStyle.name,
-    val verticalPositionFraction: Float = SubtitleStyleConfig.DefaultPrimary.verticalPositionFraction
+    val verticalPositionFraction: Float = SubtitleStyleConfig.DefaultPrimary.verticalPositionFraction,
+    val shadowColorArgb: Long = SubtitleStyleConfig.DefaultPrimary.shadowColorArgb,
+    val shadowIntensity: Float = SubtitleStyleConfig.DefaultPrimary.shadowIntensity
 )
 
 @Serializable
@@ -206,7 +208,9 @@ data class SettingsBackupData(
         backgroundColorArgb = SubtitleStyleConfig.DefaultSecondary.backgroundColorArgb,
         backgroundOpacity = SubtitleStyleConfig.DefaultSecondary.backgroundOpacity,
         edgeStyle = SubtitleStyleConfig.DefaultSecondary.edgeStyle.name,
-        verticalPositionFraction = SubtitleStyleConfig.DefaultSecondary.verticalPositionFraction
+        verticalPositionFraction = SubtitleStyleConfig.DefaultSecondary.verticalPositionFraction,
+        shadowColorArgb = SubtitleStyleConfig.DefaultSecondary.shadowColorArgb,
+        shadowIntensity = SubtitleStyleConfig.DefaultSecondary.shadowIntensity
     ),
     val sortOption: String = SortOption.DATE.name,
     val sortOrder: String = SortOrder.DESCENDING.name,
@@ -361,7 +365,9 @@ object SettingsBackupManager {
         backgroundColorArgb = backgroundColorArgb,
         backgroundOpacity = backgroundOpacity,
         edgeStyle = edgeStyle.name,
-        verticalPositionFraction = verticalPositionFraction
+        verticalPositionFraction = verticalPositionFraction,
+        shadowColorArgb = shadowColorArgb,
+        shadowIntensity = shadowIntensity
     )
 
     private fun SubtitleStyleBackupDto.toModel(fallback: SubtitleStyleConfig) = SubtitleStyleConfig(
@@ -370,7 +376,9 @@ object SettingsBackupManager {
         backgroundColorArgb = backgroundColorArgb,
         backgroundOpacity = backgroundOpacity.coerceIn(0f, 1f),
         edgeStyle = SubtitleEdgeStyle.entries.find { it.name == edgeStyle } ?: fallback.edgeStyle,
-        verticalPositionFraction = verticalPositionFraction.coerceIn(0.06f, 0.94f)
+        verticalPositionFraction = verticalPositionFraction.coerceIn(0.06f, 0.94f),
+        shadowColorArgb = shadowColorArgb,
+        shadowIntensity = shadowIntensity.coerceIn(0f, 1f)
     )
 
     private fun PlayerPreferences.toBackupData(): SettingsBackupData = SettingsBackupData(
