@@ -731,7 +731,7 @@ fun VideoPlayerScreen(
             onUpdateFontSizeSp = { slot, fontSizeSp ->
                 playerViewModel.updateSubtitleFontSize(slot, fontSizeSp)
             },
-            handleTouchGesturesDirectly = isInPipMode,
+            handleTouchGesturesDirectly = false,
             onSubtitleBoundsChanged = { liveSubtitleBounds = it },
             externalDraggingSlot = externalSubDraggingSlot,
             externalDragFraction = externalSubDragFraction,

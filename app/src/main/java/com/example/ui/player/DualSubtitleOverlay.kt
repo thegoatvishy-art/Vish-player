@@ -42,6 +42,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -192,6 +193,22 @@ object DualSubtitleLayoutMath {
 }
 
 /**
+ * Window-space gesture hit regions for a single rendered subtitle track (Primary or Secondary),
+ * modeled after mpvRx's track-aware subtitle gesture geometry:
+ * - [textBounds]: exact rendered subtitle pill rect in window coordinates.
+ * - [dragBounds]: ergonomic padded rect for single-finger long-press vertical dragging.
+ * - [pinchBand]: wide horizontal band around the subtitle's vertical zone so two fingers
+ *   straddling even a short word ("No.", "Hi!") reliably acquire subtitle pinch-to-zoom without
+ *   hijacking full-screen video pinch gestures outside the subtitle band.
+ */
+data class SubtitleGestureRegion(
+    val slot: SubtitleSlot,
+    val textBounds: Rect,
+    val dragBounds: Rect,
+    val pinchBand: Rect
+)
+
+/**
  * Pure hit-testing & conflict-resolution math shared between standalone [DualSubtitleOverlay]
  * and unified [PlayerGestureOverlay] so single-finger long-press drags and two-finger pinches
  * on/around Primary or Secondary subtitle boxes target the exact subtitle independently without
@@ -218,6 +235,118 @@ object SubtitleGestureHitMath {
             pos.x <= (right + hPadPx) &&
             pos.y >= (top - vPadPx) &&
             pos.y <= (bottom + vPadPx)
+    }
+
+    /**
+     * Converts window-space [bounds] of visible subtitle slots into structured
+     * [SubtitleGestureRegion]s with ergonomic drag padding and landscape-safe horizontal pinch bands.
+     */
+    fun buildGestureRegions(
+        bounds: Map<SubtitleSlot, Rect>,
+        containerWindowRect: Rect,
+        dragHPadPx: Float,
+        dragVPadPx: Float,
+        pinchVPadPx: Float = dragVPadPx * 1.45f
+    ): List<SubtitleGestureRegion> {
+        if (bounds.isEmpty()) return emptyList()
+        val containerW = containerWindowRect.width.coerceAtLeast(1f)
+        val minBandWidth = containerW * 0.72f
+        val regions = ArrayList<SubtitleGestureRegion>(bounds.size)
+        // Deterministic ordering: PRIMARY then SECONDARY
+        for (slot in listOf(SubtitleSlot.PRIMARY, SubtitleSlot.SECONDARY)) {
+            val rect = bounds[slot] ?: continue
+            if (rect.width <= 0f || rect.height <= 0f) continue
+            val dragBounds = Rect(
+                left = (rect.left - dragHPadPx).coerceAtLeast(containerWindowRect.left),
+                top = (rect.top - dragVPadPx).coerceAtLeast(containerWindowRect.top),
+                right = (rect.right + dragHPadPx).coerceAtMost(containerWindowRect.right),
+                bottom = (rect.bottom + dragVPadPx).coerceAtMost(containerWindowRect.bottom)
+            )
+            val desiredBandW = maxOf(rect.width + dragHPadPx * 5.0f, minBandWidth)
+            val halfBandW = desiredBandW * 0.5f
+            val centerX = rect.center.x
+            val pinchBand = Rect(
+                left = (centerX - halfBandW).coerceAtLeast(containerWindowRect.left),
+                top = (rect.top - pinchVPadPx).coerceAtLeast(containerWindowRect.top),
+                right = (centerX + halfBandW).coerceAtMost(containerWindowRect.right),
+                bottom = (rect.bottom + pinchVPadPx).coerceAtMost(containerWindowRect.bottom)
+            )
+            regions.add(
+                SubtitleGestureRegion(
+                    slot = slot,
+                    textBounds = rect,
+                    dragBounds = dragBounds,
+                    pinchBand = pinchBand
+                )
+            )
+        }
+        return regions
+    }
+
+    /**
+     * Deterministic single-finger target lookup (mpvRx `findSubtitleGestureTarget` pattern).
+     * Prefers exact rendered text-box containment, then ergonomic padded [SubtitleGestureRegion.dragBounds]
+     * resolving ties by closest vertical center so Primary & Secondary never conflict.
+     */
+    fun findSubtitleGestureTarget(
+        regions: List<SubtitleGestureRegion>,
+        position: Offset
+    ): SubtitleSlot? {
+        if (regions.isEmpty()) return null
+        // 1. Exact text-box containment first
+        regions.firstOrNull { it.textBounds.contains(position) }?.let { return it.slot }
+        // 2. Ergonomic padded drag zone; resolve overlap by closest vertical center
+        val candidates = regions.filter { it.dragBounds.contains(position) }
+        return candidates.minByOrNull { abs(position.y - it.textBounds.center.y) }?.slot
+    }
+
+    /**
+     * Deterministic two-finger subtitle pinch target resolver.
+     * Supports wide horizontal pinches across short subtitle words in both portrait and landscape,
+     * while rejecting diagonal full-screen video pinches so video zoom continues working cleanly.
+     */
+    fun findSubtitlePinchTarget(
+        regions: List<SubtitleGestureRegion>,
+        firstDownSlot: SubtitleSlot?,
+        p1: Offset,
+        p2: Offset,
+        maxSpanPx: Float,
+        maxVerticalSpreadPx: Float
+    ): SubtitleSlot? {
+        if (regions.isEmpty()) return null
+        val centroid = Offset((p1.x + p2.x) * 0.5f, (p1.y + p2.y) * 0.5f)
+        val span = (p1 - p2).getDistance()
+        val verticalSpread = abs(p1.y - p2.y)
+
+        // 1. If finger 1 landed directly on a subtitle slot, prefer keeping that track if the pinch
+        //    stays centered on or spans horizontally across that slot's pinch band.
+        if (firstDownSlot != null) {
+            val firstRegion = regions.firstOrNull { it.slot == firstDownSlot }
+            if (firstRegion != null &&
+                verticalSpread <= maxVerticalSpreadPx &&
+                (firstRegion.pinchBand.contains(centroid) || firstRegion.pinchBand.contains(p2))
+            ) {
+                return firstDownSlot
+            }
+        }
+
+        // 2. Both fingers inside a track's generous horizontal pinch band (disambiguate by vertical center)
+        val bothInside = regions.filter { region ->
+            region.pinchBand.contains(p1) && region.pinchBand.contains(p2)
+        }
+        if (bothInside.isNotEmpty()) {
+            return bothInside.minByOrNull { abs(centroid.y - it.textBounds.center.y) }?.slot
+        }
+
+        // 3. Bounded pinch whose midpoint lands directly inside a track's pinch band without excessive
+        //    vertical spread (prevents full-screen diagonal video pinches from being hijacked)
+        if (span <= maxSpanPx && verticalSpread <= maxVerticalSpreadPx) {
+            val centroidMatches = regions.filter { it.pinchBand.contains(centroid) }
+            if (centroidMatches.isNotEmpty()) {
+                return centroidMatches.minByOrNull { abs(centroid.y - it.textBounds.center.y) }?.slot
+            }
+        }
+        return null
     }
 
     fun hitTestSingleFinger(
@@ -269,9 +398,11 @@ object SubtitleGestureHitMath {
 
         // Otherwise, detect if BOTH fingers sit within the generous vicinity of a slot
         // OR centroid lands directly inside/near a subtitle box with bounded finger spread.
-        val bothInSlot = bounds.entries.firstOrNull { (_, rect) ->
+        val bothInSlot = bounds.entries.filter { (_, rect) ->
             rect.containsPointPadded(p1, hPadPx * 2.0f, vPadPx * 2.0f) &&
                 rect.containsPointPadded(p2, hPadPx * 2.0f, vPadPx * 2.0f)
+        }.minByOrNull { (_, rect) ->
+            abs(centroid.y - rect.center.y)
         }?.key
         if (bothInSlot != null) return bothInSlot
 
@@ -343,13 +474,41 @@ fun DualSubtitleOverlay(
 ) {
     val cleanPrimary = remember(primaryText, overrideAssSsa) { sanitizeSubtitleText(primaryText, overrideAssSsa) }
     val cleanSecondary = remember(secondaryText, overrideAssSsa) { sanitizeSubtitleText(secondaryText, overrideAssSsa) }
-    val showPrimary = primaryEnabled && cleanPrimary.isNotBlank()
-    val showSecondary = secondaryEnabled && cleanSecondary.isNotBlank()
 
     var internalDraggingSlot by remember { mutableStateOf<SubtitleSlot?>(null) }
     var internalDragPreviewFraction by remember { mutableFloatStateOf(0.5f) }
     var internalPinchingSlot by remember { mutableStateOf<SubtitleSlot?>(null) }
     var internalPinchFontSizeSp by remember { mutableFloatStateOf(22f) }
+
+    // Retain the last visible cue text while the user is actively dragging or pinching a slot
+    // so an inter-cue silence gap never cancels or vanishes an in-progress gesture mid-flight.
+    var lastVisiblePrimaryText by remember { mutableStateOf("") }
+    var lastVisibleSecondaryText by remember { mutableStateOf("") }
+    if (cleanPrimary.isNotBlank()) lastVisiblePrimaryText = cleanPrimary
+    if (cleanSecondary.isNotBlank()) lastVisibleSecondaryText = cleanSecondary
+
+    val activeDraggingSlot = externalDraggingSlot ?: internalDraggingSlot
+    val activePinchingSlot = externalPinchingSlot ?: internalPinchingSlot
+    val interactingPrimary = activeDraggingSlot == SubtitleSlot.PRIMARY || activePinchingSlot == SubtitleSlot.PRIMARY
+    val interactingSecondary = activeDraggingSlot == SubtitleSlot.SECONDARY || activePinchingSlot == SubtitleSlot.SECONDARY
+
+    val displayPrimaryText = if (cleanPrimary.isNotBlank()) {
+        cleanPrimary
+    } else if (interactingPrimary && primaryEnabled) {
+        lastVisiblePrimaryText.ifBlank { "Primary Subtitle" }
+    } else {
+        ""
+    }
+    val displaySecondaryText = if (cleanSecondary.isNotBlank()) {
+        cleanSecondary
+    } else if (interactingSecondary && secondaryEnabled) {
+        lastVisibleSecondaryText.ifBlank { "Secondary Subtitle" }
+    } else {
+        ""
+    }
+
+    val showPrimary = primaryEnabled && displayPrimaryText.isNotBlank()
+    val showSecondary = secondaryEnabled && displaySecondaryText.isNotBlank()
 
     val slotBounds = remember { mutableStateMapOf<SubtitleSlot, Rect>() }
     val latestOnBoundsChanged by rememberUpdatedState(onSubtitleBoundsChanged)
@@ -372,13 +531,11 @@ fun DualSubtitleOverlay(
 
     if (!showPrimary && !showSecondary) return
 
-    val activeDraggingSlot = externalDraggingSlot ?: internalDraggingSlot
     val activeDragFraction = if (externalDraggingSlot != null) {
         SubtitleGestureHitMath.clampVerticalFraction(externalDragFraction)
     } else {
         internalDragPreviewFraction
     }
-    val activePinchingSlot = externalPinchingSlot ?: internalPinchingSlot
     val activePinchFontSizeSp = if (externalPinchingSlot != null) {
         SubtitleGestureHitMath.clampFontSizeSp(externalPinchFontSizeSp)
     } else {
@@ -628,9 +785,18 @@ fun DualSubtitleOverlay(
         )
 
         fun updateSlotBounds(slot: SubtitleSlot, childCoords: LayoutCoordinates) {
-            val root = containerLayoutCoords
-            if (root == null || !root.isAttached || !childCoords.isAttached) return
-            val rect = runCatching { root.localBoundingBoxOf(childCoords, clipBounds = false) }.getOrNull() ?: return
+            if (!childCoords.isAttached) return
+            // Report in global window coordinates so PlayerGestureOverlay's localToWindow()
+            // hit-testing stays pixel-exact across status bars, display cutouts, split-screen, and PiP.
+            val windowRect = runCatching { childCoords.boundsInWindow() }.getOrNull()
+                ?.takeIf { it.width > 0f && it.height > 0f }
+            val fallbackRect = if (windowRect == null) {
+                val root = containerLayoutCoords
+                if (root != null && root.isAttached) {
+                    runCatching { root.localBoundingBoxOf(childCoords, clipBounds = false) }.getOrNull()
+                } else null
+            } else null
+            val rect = windowRect ?: fallbackRect ?: return
             val prev = slotBounds[slot]
             if (prev == null ||
                 abs(prev.left - rect.left) > 1f ||
@@ -645,12 +811,12 @@ fun DualSubtitleOverlay(
 
         if (showSecondary) {
             StyledSubtitleLine(
-                text = cleanSecondary,
+                text = displaySecondaryText,
                 spec = secondarySpec,
                 customFontFamily = secondaryFontFamily,
                 topOffsetPx = secondaryTopPx,
                 maxWidthDp = containerWidthDp * 0.92f,
-                isInteracting = activeDraggingSlot == SubtitleSlot.SECONDARY || activePinchingSlot == SubtitleSlot.SECONDARY,
+                isInteracting = interactingSecondary,
                 onMeasuredHeight = { secondaryBoxHeightPx = it },
                 onBoxPositioned = { coords -> updateSlotBounds(SubtitleSlot.SECONDARY, coords) },
                 testTag = "subtitle_secondary_box"
@@ -659,12 +825,12 @@ fun DualSubtitleOverlay(
 
         if (showPrimary) {
             StyledSubtitleLine(
-                text = cleanPrimary,
+                text = displayPrimaryText,
                 spec = primarySpec,
                 customFontFamily = primaryFontFamily,
                 topOffsetPx = primaryTopPx,
                 maxWidthDp = containerWidthDp * 0.92f,
-                isInteracting = activeDraggingSlot == SubtitleSlot.PRIMARY || activePinchingSlot == SubtitleSlot.PRIMARY,
+                isInteracting = interactingPrimary,
                 onMeasuredHeight = { primaryBoxHeightPx = it },
                 onBoxPositioned = { coords -> updateSlotBounds(SubtitleSlot.PRIMARY, coords) },
                 testTag = "subtitle_primary_box"

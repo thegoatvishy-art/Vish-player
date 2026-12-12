@@ -57,6 +57,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -250,8 +253,11 @@ fun PlayerGestureOverlay(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
-    val subHitHPadPx = with(density) { 28.dp.toPx() }
-    val subHitVPadPx = with(density) { 32.dp.toPx() }
+    val subHitHPadPx = with(density) { 44.dp.toPx() }
+    val subHitVPadPx = with(density) { 38.dp.toPx() }
+    val subPinchVPadPx = with(density) { 52.dp.toPx() }
+    val subMinVerticalSpreadPx = with(density) { 130.dp.toPx() }
+    var overlayLayoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     val latestIsLocked by rememberUpdatedState(isLocked)
     val latestIsPlaying by rememberUpdatedState(isPlaying)
@@ -382,6 +388,9 @@ fun PlayerGestureOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                overlayLayoutCoords = coords
+            }
             .pointerInput(Unit) {
                 val touchSlop = viewConfiguration.touchSlop
                 val doubleTapWindowMs = maxOf(viewConfiguration.doubleTapTimeoutMillis, 320L)
@@ -391,6 +400,22 @@ fun PlayerGestureOverlay(
                     val downPos = down.position
                     val width = size.width.toFloat().coerceAtLeast(1f)
                     val height = size.height.toFloat().coerceAtLeast(1f)
+                    fun toWindowPos(local: Offset): Offset {
+                        val coords = overlayLayoutCoords
+                        return if (coords != null && coords.isAttached) {
+                            runCatching { coords.localToWindow(local) }.getOrDefault(local)
+                        } else {
+                            local
+                        }
+                    }
+                    fun currentOverlayWindowRect(): Rect {
+                        val coords = overlayLayoutCoords
+                        if (coords != null && coords.isAttached) {
+                            val win = runCatching { coords.boundsInWindow() }.getOrNull()
+                            if (win != null && win.width > 0f && win.height > 0f) return win
+                        }
+                        return Rect(0f, 0f, width, height)
+                    }
 
                     if (latestIsLocked) {
                         var moved = false
@@ -418,11 +443,18 @@ fun PlayerGestureOverlay(
                     }
 
                     val startBoundsSnapshot = latestSubtitleBounds.toMap()
-                    val downHitSubtitleSlot = SubtitleGestureHitMath.hitTestSingleFinger(
+                    val overlayWinRect = currentOverlayWindowRect()
+                    val startSubtitleRegions = SubtitleGestureHitMath.buildGestureRegions(
                         bounds = startBoundsSnapshot,
-                        position = downPos,
-                        hPadPx = subHitHPadPx,
-                        vPadPx = subHitVPadPx
+                        containerWindowRect = overlayWinRect,
+                        dragHPadPx = subHitHPadPx,
+                        dragVPadPx = subHitVPadPx,
+                        pinchVPadPx = subPinchVPadPx
+                    )
+                    val downWindowPos = toWindowPos(downPos)
+                    val downHitSubtitleSlot = SubtitleGestureHitMath.findSubtitleGestureTarget(
+                        regions = startSubtitleRegions,
+                        position = downWindowPos
                     )
 
                     var mode = ActiveGestureMode.NONE
@@ -438,10 +470,13 @@ fun PlayerGestureOverlay(
                     var longPressAnchorX = downPos.x
                     var longPressBaseSpeed = latestLongPressSpeed
                     var lastReportedBoostSpeed = latestLongPressSpeed
-                    var activeSubtitleSlot: SubtitleSlot? = downHitSubtitleSlot
+                    // Strict track-locked owner: once SUBTITLE_DRAG or SUBTITLE_PINCH acquires a slot,
+                    // lockedSubtitleSlot NEVER switches between Primary & Secondary until all pointers lift.
+                    var lockedSubtitleSlot: SubtitleSlot? = null
                     var subDragFraction = 0.5f
                     var prevSubPointerY = downPos.y
                     var subPinchFontSizeSp = 22f
+                    var prevSubPinchSpanPx = 0f
 
                     val longPressJob = scope.launch {
                         if (downHitSubtitleSlot != null) {
@@ -457,7 +492,7 @@ fun PlayerGestureOverlay(
                                     latestSecondarySubtitleStyle.verticalPositionFraction
                                 }.let(SubtitleGestureHitMath::clampVerticalFraction)
                                 mode = ActiveGestureMode.SUBTITLE_DRAG
-                                activeSubtitleSlot = downHitSubtitleSlot
+                                lockedSubtitleSlot = downHitSubtitleSlot
                                 subDragFraction = startFrac
                                 pendingSingleTapJob?.cancel()
                                 runCatching { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
@@ -499,7 +534,7 @@ fun PlayerGestureOverlay(
                                     subDragFraction = SubtitleGestureHitMath.clampVerticalFraction(
                                         subDragFraction + dy / height
                                     )
-                                    activeSubtitleSlot?.let { latestOnSubtitleDragUpdate(it, subDragFraction, false) }
+                                    lockedSubtitleSlot?.let { latestOnSubtitleDragUpdate(it, subDragFraction, false) }
                                     event.changes.forEach { if (it.positionChanged()) it.consume() }
                                     continue
                                 }
@@ -513,18 +548,33 @@ fun PlayerGestureOverlay(
                                 }
 
                                 if (mode != ActiveGestureMode.PINCH_ZOOM && mode != ActiveGestureMode.SUBTITLE_PINCH) {
-                                    val pinchSubSlot = SubtitleGestureHitMath.matchPinchSlot(
-                                        bounds = startBoundsSnapshot.ifEmpty { latestSubtitleBounds },
+                                    val activeRegions = startSubtitleRegions.ifEmpty {
+                                        SubtitleGestureHitMath.buildGestureRegions(
+                                            bounds = latestSubtitleBounds,
+                                            containerWindowRect = currentOverlayWindowRect(),
+                                            dragHPadPx = subHitHPadPx,
+                                            dragVPadPx = subHitVPadPx,
+                                            pinchVPadPx = subPinchVPadPx
+                                        )
+                                    }
+                                    val p1Win = toWindowPos(pressedChanges[0].position)
+                                    val p2Win = toWindowPos(pressedChanges[1].position)
+                                    val maxSubPinchSpanPx = maxOf(width * 0.78f, height * 0.65f, 360f)
+                                    val maxSubVerticalSpreadPx = maxOf(subMinVerticalSpreadPx, height * 0.28f)
+                                    val pinchSubSlot = SubtitleGestureHitMath.findSubtitlePinchTarget(
+                                        regions = activeRegions,
                                         firstDownSlot = downHitSubtitleSlot,
-                                        p1 = pressedChanges[0].position,
-                                        p2 = pressedChanges[1].position,
-                                        maxSpanPx = (height * 0.55f).coerceAtLeast(320f),
-                                        hPadPx = subHitHPadPx,
-                                        vPadPx = subHitVPadPx
+                                        p1 = p1Win,
+                                        p2 = p2Win,
+                                        maxSpanPx = maxSubPinchSpanPx,
+                                        maxVerticalSpreadPx = maxSubVerticalSpreadPx
                                     )
                                     if (pinchSubSlot != null) {
                                         mode = ActiveGestureMode.SUBTITLE_PINCH
-                                        activeSubtitleSlot = pinchSubSlot
+                                        lockedSubtitleSlot = pinchSubSlot
+                                        prevSubPinchSpanPx = (pressedChanges[0].position - pressedChanges[1].position)
+                                            .getDistance()
+                                            .coerceAtLeast(1f)
                                         subPinchFontSizeSp = if (pinchSubSlot == SubtitleSlot.PRIMARY) {
                                             latestPrimarySubtitleStyle.fontSizeSp
                                         } else {
@@ -533,6 +583,7 @@ fun PlayerGestureOverlay(
                                         showSeekIndicator = false
                                         showBrightnessIndicator = false
                                         showVolumeIndicator = false
+                                        showExtendedVolumeBoostHud = false
                                         showPinchIndicator = false
                                         latestOnSubtitlePinchUpdate(pinchSubSlot, subPinchFontSizeSp, false)
                                     } else if (latestGestureConfig.zoomGesturesEnabled) {
@@ -540,16 +591,30 @@ fun PlayerGestureOverlay(
                                         showSeekIndicator = false
                                         showBrightnessIndicator = false
                                         showVolumeIndicator = false
+                                        showExtendedVolumeBoostHud = false
                                         showPinchIndicator = true
                                     }
                                 } else if (mode == ActiveGestureMode.SUBTITLE_PINCH) {
-                                    val zoomFactor = event.calculateZoom()
+                                    val currentSpan = (pressedChanges[0].position - pressedChanges[1].position).getDistance()
+                                    val spanRatio = if (prevSubPinchSpanPx > 4f && currentSpan > 4f) {
+                                        currentSpan / prevSubPinchSpanPx
+                                    } else {
+                                        event.calculateZoom()
+                                    }
+                                    if (currentSpan > 4f) {
+                                        prevSubPinchSpanPx = currentSpan
+                                    }
+                                    val zoomFactor = if (spanRatio.isFinite() && spanRatio > 0f) {
+                                        spanRatio
+                                    } else {
+                                        event.calculateZoom()
+                                    }
                                     if (zoomFactor.isFinite() && abs(zoomFactor - 1f) > 0.002f) {
                                         subPinchFontSizeSp = SubtitleGestureHitMath.scaleFontSize(
                                             currentSp = subPinchFontSizeSp,
                                             zoomFactor = zoomFactor
                                         )
-                                        activeSubtitleSlot?.let {
+                                        lockedSubtitleSlot?.let {
                                             latestOnSubtitlePinchUpdate(it, subPinchFontSizeSp, false)
                                         }
                                     }
@@ -584,7 +649,7 @@ fun PlayerGestureOverlay(
                                 subDragFraction = SubtitleGestureHitMath.clampVerticalFraction(
                                     subDragFraction + dy / height
                                 )
-                                activeSubtitleSlot?.let { latestOnSubtitleDragUpdate(it, subDragFraction, false) }
+                                lockedSubtitleSlot?.let { latestOnSubtitleDragUpdate(it, subDragFraction, false) }
                                 change.consume()
                                 continue
                             }
@@ -624,7 +689,7 @@ fun PlayerGestureOverlay(
                                         latestSecondarySubtitleStyle.verticalPositionFraction
                                     }.let(SubtitleGestureHitMath::clampVerticalFraction)
                                     mode = ActiveGestureMode.SUBTITLE_DRAG
-                                    activeSubtitleSlot = downHitSubtitleSlot
+                                    lockedSubtitleSlot = downHitSubtitleSlot
                                     val dy = change.position.y - prevSubPointerY
                                     prevSubPointerY = change.position.y
                                     subDragFraction = SubtitleGestureHitMath.clampVerticalFraction(
@@ -636,7 +701,7 @@ fun PlayerGestureOverlay(
                                     change.consume()
                                     continue
                                 }
-                                val effectiveSlop = if (downHitSubtitleSlot != null) touchSlop * 1.4f else touchSlop
+                                val effectiveSlop = if (downHitSubtitleSlot != null) touchSlop * 1.6f else touchSlop
                                 if (totalDelta.getDistance() > effectiveSlop) {
                                     hasMoved = true
                                     longPressJob.cancel()
@@ -730,11 +795,11 @@ fun PlayerGestureOverlay(
                         when (mode) {
                             ActiveGestureMode.SUBTITLE_DRAG -> {
                                 val finalFrac = SubtitleGestureHitMath.clampVerticalFraction(subDragFraction)
-                                activeSubtitleSlot?.let { latestOnSubtitleDragUpdate(it, finalFrac, true) }
+                                lockedSubtitleSlot?.let { latestOnSubtitleDragUpdate(it, finalFrac, true) }
                             }
                             ActiveGestureMode.SUBTITLE_PINCH -> {
                                 val finalSp = SubtitleGestureHitMath.clampFontSizeSp(subPinchFontSizeSp)
-                                activeSubtitleSlot?.let { latestOnSubtitlePinchUpdate(it, finalSp, true) }
+                                lockedSubtitleSlot?.let { latestOnSubtitlePinchUpdate(it, finalSp, true) }
                             }
                             ActiveGestureMode.LONG_PRESS_SPEED -> latestOnEndBoost()
                             ActiveGestureMode.HORIZONTAL_SEEK -> {

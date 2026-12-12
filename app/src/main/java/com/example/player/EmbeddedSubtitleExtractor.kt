@@ -20,6 +20,7 @@ import androidx.media3.extractor.ExtractorOutput
 import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.text.CueDecoder
 import com.example.data.model.ParsedSubtitleCue
 import com.example.data.model.SubtitleCueStyleMeta
 import com.example.data.model.SubtitleTrackInfo
@@ -207,8 +208,7 @@ object EmbeddedSubtitleExtractor {
         val length = runCatching { dataSource.open(dataSpec) }.getOrElse { return@withContext emptyList() }
 
         try {
-            val extractors = DefaultExtractorsFactory()
-                .setConstantBitrateSeekingEnabled(false)
+            val extractors = createExtractorsFactory()
                 .createExtractors(resolvedUri, emptyMap())
 
             var matchedExtractor: Extractor? = null
@@ -392,7 +392,26 @@ object EmbeddedSubtitleExtractor {
         return parsed
     }
 
-    private fun isSupportedTextMime(mime: String?): Boolean {
+    @Suppress("DEPRECATION")
+    internal fun createExtractorsFactory(): DefaultExtractorsFactory {
+        // CRITICAL (Media3 1.11.1+): DefaultExtractorsFactory defaults to
+        // textTrackTranscodingEnabled = true, wrapping every text track in
+        // SubtitleTranscodingTrackOutput (sampleMimeType = "application/x-media3-cues").
+        // Disabling transcoding emits raw S_TEXT/UTF8, S_TEXT/ASS, S_TEXT/WEBVTT, and TX3G
+        // packets so ASS Style tables and inline override tags are preserved verbatim, while
+        // TextTrackSink ALSO supports APPLICATION_MEDIA3_CUES via CueDecoder as a resilient fallback.
+        return DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(false)
+            .setTextTrackTranscodingEnabled(false)
+    }
+
+    internal fun createExtractorOutputForTest(): ExtractorOutput = SubtitleExtractorOutput()
+
+    internal fun buildTracksFromOutputForTest(output: ExtractorOutput): List<ExtractedEmbeddedTrack> {
+        return (output as? SubtitleExtractorOutput)?.buildTracks().orEmpty()
+    }
+
+    internal fun isSupportedTextMime(mime: String?): Boolean {
         val m = mime?.lowercase(Locale.ROOT) ?: return false
         return m == MimeTypes.APPLICATION_SUBRIP ||
             m == MimeTypes.TEXT_SSA ||
@@ -400,7 +419,83 @@ object EmbeddedSubtitleExtractor {
             m == MimeTypes.APPLICATION_TX3G ||
             m == MimeTypes.APPLICATION_TTML ||
             m == MimeTypes.APPLICATION_MP4VTT ||
+            m == MimeTypes.APPLICATION_MEDIA3_CUES ||
             m.startsWith("text/")
+    }
+
+    private val SRT_OR_VTT_TIMECODE_LINE = Regex(
+        """^\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}|\d{2}:\d{2}[,.]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}|\d{2}:\d{2}[,.]\d{1,3}).*$"""
+    )
+
+    internal data class ParsedRawTextPacket(
+        val cleanedText: String,
+        val rawText: String,
+        val explicitEndMs: Long?
+    )
+
+    /**
+     * Strips Media3 MatroskaExtractor's prepended SUBRIP_PREFIX ("1\n00:00:00,000 --> 00:00:05,000\n")
+     * or VTT_PREFIX ("WEBVTT\n\n00:00:00.000 --> 00:00:05.000\n") while recovering the exact
+     * cue end time derived from Matroska BlockDuration.
+     */
+    internal fun parseRawSubRipOrVttPacket(packet: String, sampleTimeMs: Long): ParsedRawTextPacket? {
+        val normalized = packet.replace("\r\n", "\n").replace('\r', '\n')
+        val lines = normalized.split('\n')
+        var timecodeIdx = -1
+        var explicitEndMs: Long? = null
+
+        val maxScan = minOf(lines.size, 4)
+        for (i in 0 until maxScan) {
+            val match = SRT_OR_VTT_TIMECODE_LINE.matchEntire(lines[i])
+            if (match != null) {
+                timecodeIdx = i
+                val startFieldMs = parseSrtOrVttTimestampMs(match.groupValues[1])
+                val endFieldMs = parseSrtOrVttTimestampMs(match.groupValues[2])
+                if (startFieldMs != null && endFieldMs != null && endFieldMs > startFieldMs) {
+                    explicitEndMs = sampleTimeMs + (endFieldMs - startFieldMs)
+                }
+                break
+            }
+        }
+
+        val body = if (timecodeIdx >= 0) {
+            lines.drop(timecodeIdx + 1).joinToString("\n").trim()
+        } else {
+            normalized.trim()
+        }
+        if (body.isBlank()) return null
+        val cleaned = SubtitleParser.sanitizeCueText(body)
+        if (cleaned.isBlank()) return null
+        return ParsedRawTextPacket(
+            cleanedText = cleaned,
+            rawText = body,
+            explicitEndMs = explicitEndMs
+        )
+    }
+
+    private fun parseSrtOrVttTimestampMs(raw: String): Long? {
+        val cleaned = raw.trim().replace(',', '.')
+        val parts = cleaned.split(':')
+        return when (parts.size) {
+            3 -> {
+                val h = parts[0].toLongOrNull() ?: return null
+                val m = parts[1].toLongOrNull() ?: return null
+                val secParts = parts[2].split('.')
+                val s = secParts.getOrNull(0)?.toLongOrNull() ?: return null
+                val msStr = secParts.getOrNull(1)?.padEnd(3, '0')?.take(3) ?: "000"
+                val ms = msStr.toLongOrNull() ?: 0L
+                ((h * 3600L) + (m * 60L) + s) * 1000L + ms
+            }
+            2 -> {
+                val m = parts[0].toLongOrNull() ?: return null
+                val secParts = parts[1].split('.')
+                val s = secParts.getOrNull(0)?.toLongOrNull() ?: return null
+                val msStr = secParts.getOrNull(1)?.padEnd(3, '0')?.take(3) ?: "000"
+                val ms = msStr.toLongOrNull() ?: 0L
+                ((m * 60L) + s) * 1000L + ms
+            }
+            else -> null
+        }
     }
 
     private class SubtitleExtractorOutput : ExtractorOutput {
@@ -482,7 +577,9 @@ object EmbeddedSubtitleExtractor {
         private var trackFormat: Format? = null
         private var stylesTable: Map<String, SubtitleCueStyleMeta> = emptyMap()
         private var isAssSsa: Boolean = false
+        private var isMedia3Cues: Boolean = false
         private var isTextSupported: Boolean = false
+        private val cueDecoder = CueDecoder()
         private val sampleBuffer = ByteArrayOutputStream()
         private val rawSamples = mutableListOf<RawTextSample>()
         private val readBuf = ByteArray(4096)
@@ -501,7 +598,7 @@ object EmbeddedSubtitleExtractor {
 
         private data class RawTextSample(
             val timeMs: Long,
-            val explicitEndMs: Long?,
+            var explicitEndMs: Long?,
             val text: String,
             val rawText: String,
             val assStyle: SubtitleCueStyleMeta?
@@ -510,10 +607,15 @@ object EmbeddedSubtitleExtractor {
         override fun format(format: Format) {
             trackFormat = format
             val mime = format.sampleMimeType
+            val codecHint = format.codecs
             isTextSupported = isSupportedTextMime(mime)
+            isMedia3Cues = mime.equals(MimeTypes.APPLICATION_MEDIA3_CUES, ignoreCase = true)
             isAssSsa = mime.equals(MimeTypes.TEXT_SSA, ignoreCase = true) ||
                 mime.orEmpty().contains("ass", ignoreCase = true) ||
-                mime.orEmpty().contains("ssa", ignoreCase = true)
+                mime.orEmpty().contains("ssa", ignoreCase = true) ||
+                codecHint.equals(MimeTypes.TEXT_SSA, ignoreCase = true) ||
+                codecHint.orEmpty().contains("ass", ignoreCase = true) ||
+                codecHint.orEmpty().contains("ssa", ignoreCase = true)
             if (isAssSsa && format.initializationData.isNotEmpty()) {
                 val combinedHeader = format.initializationData.joinToString("\n") { bytes ->
                     bytes.toString(Charsets.UTF_8)
@@ -562,13 +664,28 @@ object EmbeddedSubtitleExtractor {
             sampleBuffer.reset()
             if (!isTextSupported || payloadBytes.isEmpty() || rawSamples.size >= MAX_CUES_PER_TRACK) return
 
-            val mime = trackFormat?.sampleMimeType.orEmpty()
-            val decoded = decodeSamplePayload(payloadBytes, mime)
-            if (decoded.isBlank()) return
-
             val timeMs = (timeUs / 1000L).coerceAtLeast(0L)
             if (inBackfillPhase && timeMs > latestBackfillTimeMs) {
                 latestBackfillTimeMs = timeMs
+            }
+
+            if (isMedia3Cues) {
+                decodeMedia3CuesPacket(timeUs, payloadBytes, timeMs)
+                return
+            }
+
+            val mime = trackFormat?.sampleMimeType.orEmpty()
+            val decoded = decodeSamplePayload(payloadBytes, mime)
+            if (decoded.isBlank()) {
+                // MP4 TX3G uses an empty 2-byte (0x00 0x00) sample to terminate the active cue cleanly.
+                if (mime.equals(MimeTypes.APPLICATION_TX3G, ignoreCase = true)) {
+                    rawSamples.lastOrNull()?.let { prev ->
+                        if (prev.explicitEndMs == null && timeMs > prev.timeMs) {
+                            prev.explicitEndMs = timeMs
+                        }
+                    }
+                }
+                return
             }
 
             if (isAssSsa) {
@@ -585,10 +702,64 @@ object EmbeddedSubtitleExtractor {
                     )
                 }
             } else {
-                val cleaned = SubtitleParser.sanitizeCueText(decoded)
-                if (cleaned.isNotBlank()) {
-                    rawSamples.add(RawTextSample(timeMs, null, cleaned, decoded, null))
+                val parsed = parseRawSubRipOrVttPacket(decoded, timeMs)
+                if (parsed != null) {
+                    rawSamples.add(
+                        RawTextSample(
+                            timeMs = timeMs,
+                            explicitEndMs = parsed.explicitEndMs,
+                            text = parsed.cleanedText,
+                            rawText = parsed.rawText,
+                            assStyle = null
+                        )
+                    )
                 }
+            }
+        }
+
+        private fun decodeMedia3CuesPacket(timeUs: Long, payloadBytes: ByteArray, fallbackTimeMs: Long) {
+            val decoded = runCatching {
+                cueDecoder.decode(timeUs, payloadBytes, 0, payloadBytes.size)
+            }.getOrNull() ?: return
+
+            val startMs = if (decoded.startTimeUs != C.TIME_UNSET && decoded.startTimeUs >= 0L) {
+                decoded.startTimeUs / 1000L
+            } else {
+                fallbackTimeMs
+            }
+            val explicitEndMs = when {
+                decoded.endTimeUs != C.TIME_UNSET && decoded.endTimeUs > decoded.startTimeUs -> {
+                    decoded.endTimeUs / 1000L
+                }
+                decoded.durationUs != C.TIME_UNSET && decoded.durationUs > 0L -> {
+                    startMs + (decoded.durationUs / 1000L)
+                }
+                else -> null
+            }
+
+            val joined = decoded.cues
+                .mapNotNull { cue -> cue.text?.toString()?.trim()?.takeIf { it.isNotEmpty() } }
+                .joinToString("\n")
+            if (joined.isBlank()) {
+                // Empty cue bundle clears previous open cue (e.g. TX3G / WebVTT clear event)
+                rawSamples.lastOrNull()?.let { prev ->
+                    if (prev.explicitEndMs == null && startMs > prev.timeMs) {
+                        prev.explicitEndMs = startMs
+                    }
+                }
+                return
+            }
+            val cleaned = SubtitleParser.sanitizeCueText(joined)
+            if (cleaned.isNotBlank()) {
+                rawSamples.add(
+                    RawTextSample(
+                        timeMs = startMs,
+                        explicitEndMs = explicitEndMs,
+                        text = cleaned,
+                        rawText = joined,
+                        assStyle = if (isAssSsa) SubtitleCueStyleMeta(isAssSsa = true) else null
+                    )
+                )
             }
         }
 
@@ -613,6 +784,16 @@ object EmbeddedSubtitleExtractor {
         /**
          * Decodes a Matroska/Media3 embedded ASS/SSA dialogue packet into
          * cleaned text, raw text, resolved ASS style metadata, and optional explicit cue end time.
+         *
+         * Handles BOTH:
+         * 1. Media3 MatroskaExtractor SSA_PREFIX layout (11 fields):
+         *    `Dialogue: Start,End,ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text`
+         *    where Start/End use `H:MM:SS:CC` (colon centiseconds).
+         * 2. Standard ASS/SSA file layout (10 fields):
+         *    `Dialogue: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text`
+         *    where Start/End use `H:MM:SS.CC` (dot centiseconds).
+         * 3. Raw Matroska S_TEXT/ASS block layout (9 fields):
+         *    `ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text`
          */
         private fun parseEmbeddedAssPacket(
             packet: String,
@@ -627,15 +808,29 @@ object EmbeddedSubtitleExtractor {
             var explicitEndMs: Long? = null
 
             if (trimmed.startsWith("Dialogue:", ignoreCase = true)) {
-                val parts = trimmed.substringAfter(':').trimStart().split(',', limit = 10)
-                if (parts.size < 10) return null
-                val startFieldMs = parseAssTimestampMs(parts.getOrNull(1))
-                val endFieldMs = parseAssTimestampMs(parts.getOrNull(2))
-                if (startFieldMs != null && endFieldMs != null && endFieldMs > startFieldMs) {
-                    explicitEndMs = sampleTimeMs + (endFieldMs - startFieldMs)
+                val afterColon = trimmed.substringAfter(':').trimStart()
+                val probe = afterColon.split(',', limit = 11)
+                val firstAsTs = parseAssTimestampMs(probe.getOrNull(0))
+                val secondAsTs = parseAssTimestampMs(probe.getOrNull(1))
+                val thirdAsTs = parseAssTimestampMs(probe.getOrNull(2))
+
+                if (firstAsTs != null && secondAsTs != null && probe.size >= 11) {
+                    // Media3 MatroskaExtractor SSA_DIALOGUE_FORMAT:
+                    // Start(0), End(1), ReadOrder(2), Layer(3), Style(4), Name(5), MarginL(6), MarginR(7), MarginV(8), Effect(9), Text(10)
+                    if (secondAsTs > firstAsTs) {
+                        explicitEndMs = sampleTimeMs + (secondAsTs - firstAsTs)
+                    }
+                    styleName = probe.getOrNull(4)?.trim()
+                    rawDialogueText = probe[10]
+                } else {
+                    val stdParts = afterColon.split(',', limit = 10)
+                    if (stdParts.size < 10) return null
+                    if (secondAsTs != null && thirdAsTs != null && thirdAsTs > secondAsTs) {
+                        explicitEndMs = sampleTimeMs + (thirdAsTs - secondAsTs)
+                    }
+                    styleName = stdParts.getOrNull(3)?.trim()
+                    rawDialogueText = stdParts[9]
                 }
-                styleName = parts.getOrNull(3)?.trim()
-                rawDialogueText = parts[9]
             } else {
                 // Matroska CodecID S_TEXT/ASS packet layout:
                 // ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text (9 comma-separated fields)
@@ -663,14 +858,27 @@ object EmbeddedSubtitleExtractor {
             val trimmed = raw?.trim().orEmpty()
             if (trimmed.isBlank()) return null
             val parts = trimmed.split(':')
-            if (parts.size != 3) return null
-            val h = parts[0].toLongOrNull() ?: return null
-            val m = parts[1].toLongOrNull() ?: return null
-            val secParts = parts[2].split('.')
-            val s = secParts.getOrNull(0)?.toLongOrNull() ?: return null
-            val csStr = secParts.getOrNull(1)?.padEnd(2, '0')?.take(2) ?: "00"
-            val cs = csStr.toLongOrNull() ?: 0L
-            return ((h * 3600L) + (m * 60L) + s) * 1000L + (cs * 10L)
+            return when (parts.size) {
+                // Media3 MatroskaExtractor SSA format: H:MM:SS:CC
+                4 -> {
+                    val h = parts[0].toLongOrNull() ?: return null
+                    val m = parts[1].toLongOrNull() ?: return null
+                    val s = parts[2].toLongOrNull() ?: return null
+                    val cs = parts[3].padEnd(2, '0').take(2).toLongOrNull() ?: 0L
+                    ((h * 3600L) + (m * 60L) + s) * 1000L + (cs * 10L)
+                }
+                // Standard ASS/SSA format: H:MM:SS.CC
+                3 -> {
+                    val h = parts[0].toLongOrNull() ?: return null
+                    val m = parts[1].toLongOrNull() ?: return null
+                    val secParts = parts[2].split('.')
+                    val s = secParts.getOrNull(0)?.toLongOrNull() ?: return null
+                    val csStr = secParts.getOrNull(1)?.padEnd(2, '0')?.take(2) ?: "00"
+                    val cs = csStr.toLongOrNull() ?: 0L
+                    ((h * 3600L) + (m * 60L) + s) * 1000L + (cs * 10L)
+                }
+                else -> null
+            }
         }
 
         fun toExtractedTrack(): ExtractedEmbeddedTrack? {

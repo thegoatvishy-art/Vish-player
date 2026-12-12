@@ -229,6 +229,9 @@ object LibVlcOptionsBuilder {
             "--no-sub-autodetect-file",
             "--aout=android_audiotrack",
             "--audio-time-stretch",
+            "--scaletempo-stride=30",
+            "--scaletempo-overlap=0.30",
+            "--scaletempo-search=14",
             "--audio-resampler=soxr",
             "--soxr-resampler-quality=$soxrQuality",
             "--no-spdif",
@@ -281,6 +284,11 @@ object LibVlcOptionsBuilder {
         }
         opts.add(":file-caching=$fileCachingMs")
         opts.add(":network-caching=$netCachingMs")
+        // Enforce pitch-preserving WSOLA time-stretching and linear PCM per-media
+        // (matching mpvRx's per-file audio-pitch-correction reset/enforcement) so
+        // playlist transitions or Dolby Atmos sinks never fall back to pitch-shifting resampling.
+        opts.add(":audio-time-stretch")
+        opts.add(":no-spdif")
 
         val useSwVideo = request.softwareOnlyFallback || request.videoDecoderMode == VideoDecoderMode.SW
         when {
@@ -929,6 +937,12 @@ class RealLibVlcVideoController(
             val mp = MediaPlayer(vlc).apply {
                 setEventListener(vlcEventListener)
                 setVideoTitleDisplay(MediaPlayer.Position.Disable, 0)
+                // Explicitly disable digital/encoded passthrough and lock linear PCM on
+                // Android AudioTrack so Dolby Atmos / eARC / Bluetooth devices never enter
+                // audiotrack StartPassthrough() where LibVLC bypasses the scaletempo rate_filter.
+                runCatching { setAudioOutput("android_audiotrack") }
+                runCatching { setAudioDigitalOutputEnabled(false) }
+                runCatching { setAudioOutputDevice("pcm") }
                 aspectRatio = null
                 scale = 0f
             }
@@ -1875,6 +1889,9 @@ class RealLibVlcVideoController(
             MediaPlayer.Event.ESAdded,
             MediaPlayer.Event.ESDeleted,
             MediaPlayer.Event.ESSelected -> {
+                if (type == MediaPlayer.Event.ESSelected) {
+                    reconcilePlaybackRateOnWorker()
+                }
                 publishTracksSnapshot()
             }
             MediaPlayer.Event.Vout -> {
