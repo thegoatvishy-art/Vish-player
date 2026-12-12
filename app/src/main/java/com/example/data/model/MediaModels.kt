@@ -1628,6 +1628,24 @@ enum class VolumeBrightnessSliderStyle(val label: String) {
 }
 
 /**
+ * Customizable double-tap / player interaction feedback effect used across Video Player,
+ * Music Player, and the Settings → Customization live preview card.
+ */
+enum class PlayerInteractionEffect(
+    val label: String,
+    val subtitle: String
+) {
+    RIPPLE("Ripple", "Crisp expanding accent ripple ring"),
+    SMOOTH_RIPPLE("Smooth Ripple", "Silky dual-layered gradient wave"),
+    GLOW("Glow", "Soft luminous radial bloom pulse"),
+    JELLY("Jelly", "Elastic overshoot liquid blob"),
+    WATER("Water", "Concentric droplet surface ripples"),
+    LIQUID_WAVE("Liquid Wave", "Flowing chromatic wave crest"),
+    MINIMAL("Minimal", "Subtle micro accent flash"),
+    NONE("None", "No visual tap effect")
+}
+
+/**
  * Independent Material UI & Liquid Glass tuning parameters for Video Player controls.
  * Switching between Material UI and Liquid Glass preserves each mode's values independently.
  */

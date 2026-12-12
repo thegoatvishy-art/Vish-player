@@ -25,7 +25,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,12 +47,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.VolumeBrightnessSliderStyle
 import com.example.ui.icons.VishIcons
+import com.example.ui.theme.LocalHapticsEnabled
 import kotlin.math.roundToInt
 
 /**
@@ -251,8 +263,8 @@ private fun SegmentedVolumeBrightnessPill(
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         modifier = modifier
-            .width(74.dp)
-            .height(294.dp)
+            .width(48.dp)
+            .height(184.dp)
             .then(
                 if (visuals.isGlass) {
                     Modifier.liquidGlassAmbientShadow(
@@ -297,19 +309,20 @@ private fun SegmentedVolumeBrightnessPill(
                 verticalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = 20.dp, bottom = 18.dp, start = 10.dp, end = 10.dp)
+                    .padding(top = 11.dp, bottom = 10.dp, start = 5.dp, end = 5.dp)
             ) {
                 Text(
                     text = "$displayPercent%",
                     color = percentageColor,
-                    fontSize = 18.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.3).sp,
+                    letterSpacing = (-0.2).sp,
                     maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.testTag("gesture_hud_percent_text")
                 )
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
 
                 // 13 stacked horizontal pill segments (index 0 at bottom .. 12 at top)
                 val continuousActive = animatedFraction * VolumeBrightnessSegmentMath.SEGMENT_COUNT
@@ -317,17 +330,17 @@ private fun SegmentedVolumeBrightnessPill(
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.5.dp),
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp)
+                        .padding(vertical = 2.dp)
                         .testTag("segmented_slider_bars")
                 ) {
                     for (visualRow in (VolumeBrightnessSegmentMath.SEGMENT_COUNT - 1) downTo 0) {
                         val segmentFill = (continuousActive - visualRow).coerceIn(0f, 1f)
                         val isActive = visualRow < discreteActive
-                        val targetWidth = if (isActive || segmentFill > 0.35f) 38.dp else 24.dp
+                        val targetWidth = if (isActive || segmentFill > 0.35f) 25.dp else 15.dp
                         val animatedWidth by animateDpAsState(
                             targetValue = targetWidth,
                             animationSpec = if (reducedMotion) snap() else tween(110),
@@ -361,14 +374,14 @@ private fun SegmentedVolumeBrightnessPill(
                     }
                 }
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
 
                 Icon(
                     imageVector = icon,
                     contentDescription = contentDesc,
                     tint = animatedAccent,
                     modifier = Modifier
-                        .size(26.dp)
+                        .size(18.dp)
                         .testTag("gesture_hud_icon")
                 )
             }
@@ -693,4 +706,301 @@ private fun CurrentExtendedVolumePill(
             }
         }
     }
+}
+
+/**
+ * Compact horizontal top-center Volume HUD tailored for Music Player Now Playing.
+ *
+ * - Supports both [VolumeBrightnessSliderStyle.SEGMENTED] and [VolumeBrightnessSliderStyle.CURRENT]
+ * - Adapts seamlessly to Material 3 Expressive and Oily Liquid Glass ([visuals])
+ * - Supports interactive horizontal touch/drag scrubbing alongside swipe-up gesture sync
+ */
+@Composable
+fun VishHorizontalVolumeHud(
+    levelFraction: Float,
+    sliderStyle: VolumeBrightnessSliderStyle,
+    visuals: DockResolvedVisuals,
+    modifier: Modifier = Modifier,
+    effectivePercent: Int = (levelFraction.coerceIn(0f, 1f) * 100f).roundToInt(),
+    reducedMotion: Boolean = false,
+    materialSurfaceAlpha: Float? = null,
+    liquidEffectStrength: Float = 0.80f,
+    onInteractiveVolumeChange: ((Float) -> Unit)? = null,
+    onInteractiveScrubStart: () -> Unit = {},
+    onInteractiveScrubEnd: () -> Unit = {}
+) {
+    val safeFraction = levelFraction.coerceIn(0f, 1f)
+    val safePercent = effectivePercent.coerceIn(0, 100)
+    val icon: ImageVector = if (safePercent <= 0) VishIcons.VolumeOff else VishIcons.VolumeUp
+    val contentDesc = "Volume $safePercent percent"
+
+    val pillShape = CircleShape
+    val scheme = MaterialTheme.colorScheme
+    val accentColor = scheme.primary
+    val animatedFraction by animateFloatAsState(
+        targetValue = safeFraction,
+        animationSpec = if (reducedMotion) snap() else VishMotion.snappySpring(),
+        label = "horizontal_volume_hud_fill"
+    )
+    val m3Alpha = (materialSurfaceAlpha ?: visuals.rawOpacity.coerceIn(0.45f, 0.92f))
+        .let { raw -> if (raw < 0.08f) 0.44f else raw.coerceIn(0.32f, 0.96f) }
+    val m3ContainerBase = if (scheme.surfaceContainerHigh.luminance() > 0.5f && !visuals.isLightGlassSurface) {
+        lerp(Color(0xFF1A1920), scheme.surfaceContainerHigh, 0.24f)
+    } else {
+        lerp(scheme.surfaceContainerHigh, scheme.surfaceContainerLowest, 0.28f)
+    }
+    val containerColor = if (visuals.isGlass) Color.Transparent else m3ContainerBase.copy(alpha = m3Alpha)
+    val textColor = if (visuals.isLightGlassSurface) scheme.onSurface else Color.White.copy(alpha = 0.96f)
+    val inactiveColor = if (visuals.isLightGlassSurface) {
+        scheme.onSurface.copy(alpha = 0.20f)
+    } else {
+        Color.White.copy(alpha = if (visuals.isGlass) 0.24f else 0.18f)
+    }
+    val liquidStrength = liquidEffectStrength.coerceIn(0f, 1f)
+
+    val haptics = LocalHapticFeedback.current
+    val hapticsEnabled = LocalHapticsEnabled.current
+    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+    val latestSliderStyle by rememberUpdatedState(sliderStyle)
+    val latestOnVolumeChange by rememberUpdatedState(onInteractiveVolumeChange)
+    val latestOnScrubStart by rememberUpdatedState(onInteractiveScrubStart)
+    val latestOnScrubEnd by rememberUpdatedState(onInteractiveScrubEnd)
+    var lastInteractiveStep by remember { mutableIntStateOf(-1) }
+
+    val interactiveModifier = if (onInteractiveVolumeChange != null) {
+        Modifier
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val width = size.width.toFloat().coerceAtLeast(1f)
+                    val targetFrac = ((offset.x - width * 0.14f) / (width * 0.68f)).coerceIn(0f, 1f)
+                    latestOnScrubStart()
+                    latestOnVolumeChange?.invoke(targetFrac)
+                    if (latestHapticsEnabled) {
+                        runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                    }
+                    latestOnScrubEnd()
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        latestOnScrubStart()
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        val targetFrac = ((offset.x - width * 0.14f) / (width * 0.68f)).coerceIn(0f, 1f)
+                        lastInteractiveStep = VolumeBrightnessSegmentMath.hapticStepIndex(targetFrac, latestSliderStyle)
+                        latestOnVolumeChange?.invoke(targetFrac)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        val targetFrac = ((change.position.x - width * 0.14f) / (width * 0.68f)).coerceIn(0f, 1f)
+                        latestOnVolumeChange?.invoke(targetFrac)
+                        val step = VolumeBrightnessSegmentMath.hapticStepIndex(targetFrac, latestSliderStyle)
+                        if (VolumeBrightnessSegmentMath.shouldTriggerStepHaptic(
+                                previousStep = lastInteractiveStep,
+                                currentStep = step,
+                                hapticsEnabled = latestHapticsEnabled
+                            )
+                        ) {
+                            runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                        }
+                        lastInteractiveStep = step
+                    },
+                    onDragEnd = {
+                        lastInteractiveStep = -1
+                        latestOnScrubEnd()
+                    },
+                    onDragCancel = {
+                        lastInteractiveStep = -1
+                        latestOnScrubEnd()
+                    }
+                )
+            }
+    } else {
+        Modifier
+    }
+
+    val styleTag = if (sliderStyle == VolumeBrightnessSliderStyle.SEGMENTED) {
+        "slider_style_segmented_hud"
+    } else {
+        "slider_style_current_hud"
+    }
+
+    Surface(
+        color = containerColor,
+        shape = pillShape,
+        border = null,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+        modifier = modifier
+            .widthIn(min = 200.dp, max = 236.dp)
+            .width(216.dp)
+            .height(40.dp)
+            .then(
+                if (visuals.isGlass) {
+                    Modifier.liquidGlassAmbientShadow(
+                        visuals = visuals,
+                        shape = pillShape,
+                        strength = (0.65f + 0.35f * liquidStrength).coerceIn(0.3f, 1f)
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .clip(pillShape)
+            .then(interactiveModifier)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag(styleTag)
+                .then(
+                    if (visuals.isGlass) {
+                        Modifier.drawOilyLiquidHorizontalSheen(
+                            accentColor = accentColor,
+                            isLightSurface = visuals.isLightGlassSurface,
+                            liquidity = liquidStrength
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            if (visuals.isGlass) {
+                DockGlassBackdropLayer(
+                    visuals = visuals,
+                    shape = pillShape,
+                    reducedMotion = reducedMotion,
+                    interaction = GlassInteractionState(isSelected = true),
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDesc,
+                    tint = accentColor,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .testTag("gesture_hud_icon")
+                )
+
+                if (sliderStyle == VolumeBrightnessSliderStyle.SEGMENTED) {
+                    val continuousActive = animatedFraction * VolumeBrightnessSegmentMath.SEGMENT_COUNT
+                    val discreteActive = VolumeBrightnessSegmentMath.activeSegmentCount(safeFraction)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(20.dp)
+                            .testTag("segmented_slider_bars")
+                    ) {
+                        for (col in 0 until VolumeBrightnessSegmentMath.SEGMENT_COUNT) {
+                            val segmentFill = (continuousActive - col).coerceIn(0f, 1f)
+                            val isActive = col < discreteActive
+                            val targetHeight = if (isActive || segmentFill > 0.35f) 18.dp else 11.dp
+                            val animatedHeight by animateDpAsState(
+                                targetValue = targetHeight,
+                                animationSpec = if (reducedMotion) snap() else tween(110),
+                                label = "horiz_seg_h_$col"
+                            )
+                            val segColor = if (segmentFill > 0.02f) {
+                                val lit = lerp(accentColor, Color.White, if (visuals.isGlass) 0.14f else 0.06f)
+                                lerp(inactiveColor, lit, segmentFill)
+                            } else {
+                                inactiveColor
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(animatedHeight)
+                                    .clip(CircleShape)
+                                    .background(segColor)
+                            )
+                        }
+                    }
+                } else {
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(6.dp)
+                            .clip(CircleShape)
+                            .background(inactiveColor)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(animatedFraction.coerceIn(0.02f, 1f))
+                                .clip(CircleShape)
+                                .background(accentColor)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "$safePercent%",
+                    color = textColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.2).sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.testTag("gesture_hud_percent_text")
+                )
+            }
+        }
+    }
+}
+
+private fun Modifier.drawOilyLiquidHorizontalSheen(
+    accentColor: Color,
+    isLightSurface: Boolean,
+    liquidity: Float
+): Modifier = drawWithContent {
+    drawContent()
+    val liq = liquidity.coerceIn(0f, 1f)
+    if (liq <= 0.01f) return@drawWithContent
+    val w = size.width
+    val h = size.height
+    val radius = h / 2f
+
+    val topAlpha = (if (isLightSurface) 0.44f else 0.32f) * (0.35f + 0.65f * liq)
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = topAlpha),
+                Color.Transparent
+            ),
+            startY = 0f,
+            endY = h * 0.48f
+        ),
+        cornerRadius = CornerRadius(radius, radius)
+    )
+
+    val rimAlpha = (if (isLightSurface) 0.68f else 0.54f) * (0.35f + 0.65f * liq)
+    val strokePx = (1.0f + 0.45f * liq) * density
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = rimAlpha),
+                0.4f to accentColor.copy(alpha = rimAlpha * 0.30f),
+                1.0f to Color.White.copy(alpha = rimAlpha * 0.85f)
+            ),
+            start = Offset(0f, 0f),
+            end = Offset(w, h)
+        ),
+        topLeft = Offset(strokePx / 2f, strokePx / 2f),
+        size = Size((w - strokePx).coerceAtLeast(1f), (h - strokePx).coerceAtLeast(1f)),
+        cornerRadius = CornerRadius((radius - strokePx / 2f).coerceAtLeast(1f)),
+        style = Stroke(width = strokePx)
+    )
 }

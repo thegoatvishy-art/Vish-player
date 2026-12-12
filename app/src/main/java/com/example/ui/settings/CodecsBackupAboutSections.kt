@@ -471,6 +471,152 @@ fun AboutSettingsSection(
         SettingsCreditSection()
     }
 
+    // Opt-in Local Diagnostic Logging (OFF by default, redacted, local-only manual export)
+    val diagnosticFolderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.setDiagnosticLogsFolderUri(uri)
+        }
+    }
+    var logsClearTick by remember { mutableStateOf(0) }
+    val folderStatus = remember(prefs.diagnosticLogsFolderUri, prefs.diagnosticLoggingEnabled, logsClearTick) {
+        com.example.util.VishDiagnosticsLogger.refreshFolderStatus(
+            context = context,
+            folderUriString = prefs.diagnosticLogsFolderUri
+        )
+    }
+
+    CompactSettingsGroupCard {
+        CompactSettingsSwitchRow(
+            title = "Diagnostic Logging",
+            subtitle = "OFF by default. Saves redacted playback, decoder, audio, and subtitle events locally when enabled — never uploaded automatically.",
+            checked = prefs.diagnosticLoggingEnabled,
+            onCheckedChange = { viewModel.setDiagnosticLoggingEnabled(it) },
+            testTag = "about_diagnostic_logging_switch"
+        )
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+        // SAF Log Folder Selector + explicit permission warning if revoked/missing
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Log Folder",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                    )
+                    Text(
+                        text = when (folderStatus) {
+                            com.example.util.DiagnosticFolderStatus.Unset ->
+                                "Using local app storage (export .txt / .zip anytime)"
+                            is com.example.util.DiagnosticFolderStatus.Ready ->
+                                "Folder ready: ${folderStatus.displayName}"
+                            is com.example.util.DiagnosticFolderStatus.PermissionRevokedOrMissing ->
+                                folderStatus.reason
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (folderStatus is com.example.util.DiagnosticFolderStatus.PermissionRevokedOrMissing) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = { diagnosticFolderPicker.launch(null) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("about_diagnostic_folder_button")
+                ) {
+                    Text(
+                        text = when (folderStatus) {
+                            is com.example.util.DiagnosticFolderStatus.PermissionRevokedOrMissing -> "Re-select"
+                            is com.example.util.DiagnosticFolderStatus.Ready -> "Change"
+                            com.example.util.DiagnosticFolderStatus.Unset -> "Choose Folder"
+                        },
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+
+            if (folderStatus is com.example.util.DiagnosticFolderStatus.PermissionRevokedOrMissing) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("about_diagnostic_folder_warning")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = folderStatus.reason,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { viewModel.setDiagnosticLogsFolderUri(null) }) {
+                            Text("Reset")
+                        }
+                    }
+                }
+            }
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedButton(
+                onClick = { com.example.util.VishDiagnosticsLogger.openTxtLog(context) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("about_diagnostic_open_txt")
+            ) {
+                Text("Open .txt", style = MaterialTheme.typography.labelMedium)
+            }
+            OutlinedButton(
+                onClick = { com.example.util.VishDiagnosticsLogger.shareTxtLog(context) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("about_diagnostic_share_txt")
+            ) {
+                Text("Share .txt", style = MaterialTheme.typography.labelMedium)
+            }
+            OutlinedButton(
+                onClick = { com.example.util.VishDiagnosticsLogger.shareZipLog(context) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("about_diagnostic_share_zip")
+            ) {
+                Text("Share .zip", style = MaterialTheme.typography.labelMedium)
+            }
+            TextButton(
+                onClick = {
+                    viewModel.clearDiagnosticLogs()
+                    logsClearTick++
+                },
+                modifier = Modifier.testTag("about_diagnostic_clear_logs")
+            ) {
+                Text("Clear Logs", color = MaterialTheme.colorScheme.error)
+            }
+        }
+
+        Text(
+            text = "Logs remain strictly on your device and redact URL tokens, cookies, passwords, and emails. Files are exported only when you tap Open or Share.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
     // Opt-in Diagnostics + Feedback & Report Actions
     CompactSettingsGroupCard {
         CompactSettingsSwitchRow(

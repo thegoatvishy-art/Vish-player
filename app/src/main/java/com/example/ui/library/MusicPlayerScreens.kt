@@ -24,6 +24,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
@@ -96,11 +97,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -964,7 +967,8 @@ fun MusicNowPlayingSheet(
     onEndLongPressBoost: () -> Unit = {},
     isFullPlayerActive: Boolean = true,
     customSeekBarStyle: com.example.data.model.CustomSeekBarStyle = com.example.data.model.CustomSeekBarStyle.WAVY_SEEKBAR,
-    volumeBrightnessSliderStyle: com.example.data.model.VolumeBrightnessSliderStyle = com.example.data.model.VolumeBrightnessSliderStyle.CURRENT
+    volumeBrightnessSliderStyle: com.example.data.model.VolumeBrightnessSliderStyle = com.example.data.model.VolumeBrightnessSliderStyle.CURRENT,
+    interactionEffect: com.example.data.model.PlayerInteractionEffect = com.example.data.model.PlayerInteractionEffect.RIPPLE
 ) {
     val track = musicState.currentTrack ?: return
     val context = LocalContext.current
@@ -1031,6 +1035,7 @@ fun MusicNowPlayingSheet(
 
     val sheetScope = rememberCoroutineScope()
     val haptics = rememberVishPlayerHaptics(reducedMotion = reducedMotion)
+    val rawHaptic = LocalHapticFeedback.current
     val hapticsEnabled = com.example.ui.theme.LocalHapticsEnabled.current
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
     val latestVolumeSliderStyle by rememberUpdatedState(volumeBrightnessSliderStyle)
@@ -1234,6 +1239,9 @@ fun MusicNowPlayingSheet(
                                             fraction = volumeStartFraction,
                                             style = latestVolumeSliderStyle
                                         )
+                                        if (latestHapticsEnabled) {
+                                            runCatching { rawHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                        }
                                         showMusicVolumeHud = true
                                     }
                                     dragTotalY > lockSlopPx && popupConfig.swipeDownCollapse -> {
@@ -1271,7 +1279,7 @@ fun MusicNowPlayingSheet(
                                             hapticsEnabled = latestHapticsEnabled
                                         )
                                     ) {
-                                        haptics.tick()
+                                        runCatching { rawHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                                     }
                                     lastVolumeStep = nextStep
                                 }
@@ -1284,6 +1292,9 @@ fun MusicNowPlayingSheet(
                             dragTotalY = 0f
                             dragMode = 0
                             if (activeMode == 2) {
+                                if (latestHapticsEnabled) {
+                                    runCatching { rawHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                }
                                 musicVolumeHideJob?.cancel()
                                 musicVolumeHideJob = sheetScope.launch {
                                     kotlinx.coroutines.delay(900L)
@@ -1615,6 +1626,9 @@ fun MusicNowPlayingSheet(
                                                 anchorX = downPos.x
                                                 baseSpeed = latestLongPressBaseSpeed
                                                 lastSpeed = baseSpeed
+                                                if (latestHapticsEnabled) {
+                                                    runCatching { rawHaptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                                }
                                                 latestOnStartLongPressBoost(baseSpeed)
                                             }
                                         }
@@ -1635,6 +1649,9 @@ fun MusicNowPlayingSheet(
                                                     )
                                                     if (abs(nextSpeed - lastSpeed) > 0.01f) {
                                                         lastSpeed = nextSpeed
+                                                        if (latestHapticsEnabled) {
+                                                            runCatching { rawHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                                        }
                                                         latestOnUpdateLongPressBoostSpeed(nextSpeed)
                                                     }
                                                     active.consume()
@@ -1646,12 +1663,15 @@ fun MusicNowPlayingSheet(
                                         } finally {
                                             holdJob.cancel()
                                             if (isBoosting) {
+                                                if (latestHapticsEnabled) {
+                                                    runCatching { rawHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                                }
                                                 latestOnEndLongPressBoost()
                                             }
                                         }
                                     }
                                 }
-                                .coverSeekOnly(activeCoverSeek)
+                                .coverSeekOnly(activeCoverSeek, effectStyle = interactionEffect)
                                 .swipeToSkip(
                                     swipeToSkip,
                                     enabled = !musicState.isLyricsExpanded && !musicState.isLongPressBoostActive
@@ -1897,21 +1917,36 @@ fun MusicNowPlayingSheet(
                 )
                 AnimatedVisibility(
                     visible = showMusicVolumeHud && !musicState.isLyricsExpanded,
-                    enter = fadeIn(tween(if (reducedMotion) 0 else 150)),
+                    enter = fadeIn(tween(if (reducedMotion) 0 else 150)) + slideInVertically(
+                        animationSpec = tween(if (reducedMotion) 0 else 160),
+                        initialOffsetY = { -it / 2 }
+                    ),
                     exit = fadeOut(tween(if (reducedMotion) 0 else 180)),
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 22.dp)
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 64.dp, start = 16.dp, end = 16.dp)
                         .testTag("music_player_volume_hud")
                 ) {
-                    com.example.ui.components.VishVolumeBrightnessHud(
-                        isVolume = true,
+                    com.example.ui.components.VishHorizontalVolumeHud(
                         levelFraction = musicVolumeFraction,
                         sliderStyle = volumeBrightnessSliderStyle,
                         visuals = musicVolumeVisuals,
                         effectivePercent = kotlin.math.round(musicVolumeFraction * 100f).toInt().coerceIn(0, 100),
-                        isBoostActive = false,
-                        reducedMotion = reducedMotion
+                        reducedMotion = reducedMotion,
+                        onInteractiveScrubStart = {
+                            musicVolumeHideJob?.cancel()
+                        },
+                        onInteractiveVolumeChange = { newFraction ->
+                            applyMusicVolume(newFraction)
+                        },
+                        onInteractiveScrubEnd = {
+                            musicVolumeHideJob?.cancel()
+                            musicVolumeHideJob = sheetScope.launch {
+                                kotlinx.coroutines.delay(950L)
+                                showMusicVolumeHud = false
+                            }
+                        }
                     )
                 }
             }

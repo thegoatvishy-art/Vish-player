@@ -69,6 +69,7 @@ import com.example.data.model.VideoSeekBarStyle
 import com.example.data.model.VideoTopRightControlId
 import com.example.data.model.VideoControlsAppearanceTuning
 import com.example.data.model.VolumeBrightnessSliderStyle
+import com.example.data.model.PlayerInteractionEffect
 import com.example.data.repository.MediaLibraryRepository
 import com.example.player.CodecCatalogInspector
 import com.example.player.DeviceDecoderInspector
@@ -238,6 +239,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     init {
+        com.example.util.VishDiagnosticsLogger.configure(
+            context = appContext,
+            enabled = initialPreferences.diagnosticLoggingEnabled,
+            folderUriString = initialPreferences.diagnosticLogsFolderUri
+        )
         viewModelScope.launch {
             val (caps, catalog) = withContext(Dispatchers.Default) {
                 DeviceDecoderInspector.inspect() to CodecCatalogInspector.inspectAll()
@@ -385,6 +391,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     aux
                 )
             }.collect { (videoTriple, audioTriple, aux) ->
+                com.example.util.VishDiagnosticsLogger.configure(
+                    context = appContext,
+                    enabled = aux.preferences.diagnosticLoggingEnabled,
+                    folderUriString = aux.preferences.diagnosticLogsFolderUri
+                )
                 val (sortedFolders, flatVideos, discoveredAndValid) = videoTriple
                 val (allDiscovered, validFolderIds) = discoveredAndValid
                 val (enrichedAudio, audioFolders, validUrisPair) = audioTriple
@@ -1646,6 +1657,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepository.setVolumeBrightnessSliderStyle(style) }
     }
 
+    fun setPlayerInteractionEffect(effect: PlayerInteractionEffect) {
+        viewModelScope.launch { prefsRepository.setPlayerInteractionEffect(effect) }
+    }
+
     fun setVideoControlsMaterialOpacity(opacity: Float) {
         viewModelScope.launch { prefsRepository.setVideoControlsMaterialOpacity(opacity) }
     }
@@ -1837,6 +1852,56 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepository.setIncludeDiagnosticsInFeedback(enabled) }
     }
 
+    fun setDiagnosticLoggingEnabled(enabled: Boolean) {
+        com.example.util.VishDiagnosticsLogger.configure(
+            context = appContext,
+            enabled = enabled,
+            folderUriString = _uiState.value.preferences.diagnosticLogsFolderUri
+        )
+        viewModelScope.launch { prefsRepository.setDiagnosticLoggingEnabled(enabled) }
+    }
+
+    fun setDiagnosticLogsFolderUri(uri: Uri?) {
+        if (uri != null) {
+            runCatching {
+                appContext.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+        }
+        val uriString = uri?.toString()
+        val status = com.example.util.VishDiagnosticsLogger.inspectFolderStatus(appContext, uriString)
+        com.example.util.VishDiagnosticsLogger.configure(
+            context = appContext,
+            enabled = _uiState.value.preferences.diagnosticLoggingEnabled,
+            folderUriString = uriString
+        )
+        viewModelScope.launch {
+            prefsRepository.setDiagnosticLogsFolderUri(uriString)
+            _uiState.update {
+                it.copy(
+                    statusMessage = when (status) {
+                        com.example.util.DiagnosticFolderStatus.Unset ->
+                            "Diagnostic logs reset to local app storage."
+                        is com.example.util.DiagnosticFolderStatus.Ready ->
+                            "Diagnostic log folder set to ${status.displayName}."
+                        is com.example.util.DiagnosticFolderStatus.PermissionRevokedOrMissing ->
+                            status.reason
+                    }
+                )
+            }
+        }
+    }
+
+    fun clearDiagnosticLogs() {
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.util.VishDiagnosticsLogger.clearLogs(appContext)
+            _uiState.update { it.copy(statusMessage = "Diagnostic logs cleared.") }
+        }
+    }
+
     fun exportSettingsBackupToUri(uri: Uri, appVersion: String) {
         viewModelScope.launch {
             val json = SettingsBackupManager.exportToJson(
@@ -1846,6 +1911,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             val result = withContext(Dispatchers.IO) {
                 SettingsBackupManager.writeBackupToUri(appContext, uri, json)
             }
+            com.example.util.VishDiagnosticsLogger.log(
+                com.example.util.DiagnosticCategory.SETTINGS,
+                if (result.isSuccess) "Settings backup exported" else "Settings backup export failed",
+                level = if (result.isSuccess) com.example.util.DiagnosticLevel.INFO else com.example.util.DiagnosticLevel.ERROR,
+                throwable = result.exceptionOrNull()
+            )
             _uiState.update {
                 it.copy(
                     statusMessage = if (result.isSuccess) {
@@ -1883,6 +1954,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun applyRestoredBackup(restored: PlayerPreferences) {
         viewModelScope.launch {
             prefsRepository.restoreAllPreferences(restored)
+            com.example.util.VishDiagnosticsLogger.configure(
+                context = appContext,
+                enabled = restored.diagnosticLoggingEnabled,
+                folderUriString = restored.diagnosticLogsFolderUri
+            )
+            com.example.util.VishDiagnosticsLogger.log(
+                com.example.util.DiagnosticCategory.SETTINGS,
+                "Settings backup restored"
+            )
             withContext(Dispatchers.Default) {
                 LauncherIconManager.applyLauncherIcon(appContext, restored.launcherIcon)
             }

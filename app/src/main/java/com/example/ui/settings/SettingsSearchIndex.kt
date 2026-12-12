@@ -55,6 +55,14 @@ object SettingsSearchIndex {
             target = SettingsSearchTarget.Category(SettingsCategory.CUSTOMIZATION)
         ),
         SettingsSearchEntry(
+            id = "player_interaction_effects",
+            title = "Player Interaction Effects",
+            subtitle = "Ripple, Smooth Ripple, Glow, Jelly, Water, Liquid Wave, Minimal, or None",
+            categoryLabel = "Customization",
+            keywords = listOf("interaction", "effect", "ripple", "glow", "jelly", "water", "liquid wave", "double tap", "animation"),
+            target = SettingsSearchTarget.Category(SettingsCategory.CUSTOMIZATION)
+        ),
+        SettingsSearchEntry(
             id = "corner_radius",
             title = "Independent Corner Radius Controls",
             subtitle = "Settings Cards, Settings Layout, Dock, Music Player, Mini Player, and Video Controls",
@@ -256,10 +264,10 @@ object SettingsSearchIndex {
         // 13. About
         SettingsSearchEntry(
             id = "about_diagnostics",
-            title = "About, Diagnostics, Feedback & Report",
-            subtitle = "App info, opt-in diagnostics toggle, send feedback, or report a bug",
+            title = "About, Diagnostic Logging, Feedback & Report",
+            subtitle = "App info, optional diagnostic logs (.txt / .zip), log folder, feedback & bug report",
             categoryLabel = "About",
-            keywords = listOf("about", "diagnostics", "logs", "feedback", "report", "bug", "version", "credits"),
+            keywords = listOf("about", "diagnostics", "diagnostic logging", "logs", "log folder", "txt", "zip", "feedback", "report", "bug", "version", "credits"),
             target = SettingsSearchTarget.Category(SettingsCategory.ABOUT)
         )
     )

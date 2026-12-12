@@ -754,6 +754,9 @@ fun VishFloatingBottomDock(
                                                 isSettlingFromDrag = true
 
                                                 if (previewTarget != initialSelection) {
+                                                    if (hapticsEnabled) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
                                                     latestOnSelect(previewTarget)
                                                 } else {
                                                     reselectDestination = previewTarget
@@ -1128,7 +1131,7 @@ private fun SeparateCircularPlayResumeButton(
                                     // Long-press threshold reached while holding steady on the Play button
                                     longPressPopupActive = true
                                     scope.launch { interactionSource.emit(PressInteraction.Cancel(press)) }
-                                    if (!reducedMotion && latestHapticsEnabled) {
+                                    if (latestHapticsEnabled) {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     }
                                     isLongPressPopupVisible = true
@@ -1159,7 +1162,7 @@ private fun SeparateCircularPlayResumeButton(
                                     if (totalDy < -touchSlop && abs(totalDy) >= abs(totalDx) * 0.9f) {
                                         swipingUp = true
                                         scope.launch { interactionSource.emit(PressInteraction.Cancel(press)) }
-                                        if (!reducedMotion && latestHapticsEnabled) {
+                                        if (latestHapticsEnabled) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
                                         change.consume()
@@ -1205,7 +1208,7 @@ private fun SeparateCircularPlayResumeButton(
                                 if (nowHighlighted != isPopupHighlighted) {
                                     isPopupHighlighted = nowHighlighted
                                     isPopupTargetHighlighted = nowHighlighted
-                                    if (nowHighlighted && !reducedMotion && latestHapticsEnabled) {
+                                    if (nowHighlighted && latestHapticsEnabled) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                 }
@@ -1261,7 +1264,7 @@ private fun SeparateCircularPlayResumeButton(
                                     isLongPressPopupVisible = false
                                     isPopupTargetHighlighted = false
                                     if (!cancelled && pointerReleased && isPopupHighlighted) {
-                                        if (!reducedMotion && latestHapticsEnabled) {
+                                        if (latestHapticsEnabled) {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         }
                                         latestOnStopMusicAndCloseMiniPlayer?.invoke()
@@ -1273,7 +1276,7 @@ private fun SeparateCircularPlayResumeButton(
                                 }
                                 !cancelled && pointerReleased && !movedPastSlop -> {
                                     scope.launch { interactionSource.emit(PressInteraction.Release(press)) }
-                                    if (!reducedMotion && latestHapticsEnabled) {
+                                    if (latestHapticsEnabled) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                     latestOnClick()
@@ -1748,6 +1751,9 @@ private fun DockDestinationItem(
     val baseIconSize = if (isCompactWidth) 19f else 22f
     val label = destinationLabel(destination)
 
+    val dockItemHaptic = LocalHapticFeedback.current
+    val dockItemHapticsEnabled = LocalHapticsEnabled.current
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -1759,6 +1765,9 @@ private fun DockDestinationItem(
                 indication = LocalIndication.current,
                 role = Role.Tab,
                 onClick = {
+                    if (dockItemHapticsEnabled) {
+                        dockItemHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
                     if (isSelected) {
                         tapCount++
                     }

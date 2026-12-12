@@ -63,6 +63,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import com.example.data.model.PlayerInteractionEffect
+import com.example.ui.components.drawPlayerInteractionEffectPulse
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -313,9 +315,11 @@ internal fun rememberCoverSeek(
     }
 }
 
-fun Modifier.coverSeekFeedback(seek: CoverSeek?): Modifier = if (seek == null) this else composed {
+fun Modifier.coverSeekFeedback(
+    seek: CoverSeek?,
+    effectStyle: PlayerInteractionEffect = PlayerInteractionEffect.RIPPLE
+): Modifier = if (seek == null) this else composed {
     val measurer = rememberTextMeasurer()
-    val scrim = MaterialTheme.colorScheme.scrim
     val accent = MaterialTheme.colorScheme.primary
     val pill = MaterialTheme.colorScheme.primaryContainer
     val ink = MaterialTheme.colorScheme.onPrimaryContainer
@@ -329,18 +333,8 @@ fun Modifier.coverSeekFeedback(seek: CoverSeek?): Modifier = if (seek == null) t
         val half = size.width / 2f
         val left = if (seek.side < 0) 0f else half
 
-        // Soft directional scrim
-        if (alpha > 0f) {
-            drawRect(
-                color = scrim.copy(alpha = 0.28f * alpha),
-                topLeft = Offset(left, 0f),
-                size = Size(half, size.height)
-            )
-        }
-
-        // Smooth expanding & fading accent ripple originating from the tapped point
-        if (rippleP < 0.999f) {
-            val fade = (1f - rippleP).let { r -> r * r }
+        // Smooth tap-centered interaction effect (no full-height dark rectangle scrim)
+        if (rippleP < 0.999f && effectStyle != PlayerInteractionEffect.NONE) {
             val savedOrigin = seek.lastTapOrigin
             val originX = (savedOrigin?.x ?: (left + half * 0.5f)).coerceIn(0f, size.width)
             val originY = if (savedOrigin != null && savedOrigin.y >= 0f) {
@@ -350,7 +344,6 @@ fun Modifier.coverSeekFeedback(seek: CoverSeek?): Modifier = if (seek == null) t
             }
             val origin = Offset(originX, originY)
             val maxR = kotlin.math.hypot(half, size.height * 0.72f).coerceAtLeast(80f)
-            val radius = (18.dp.toPx() + maxR * rippleP).coerceAtLeast(1f)
             val clipRight = if (seek.side < 0) half else size.width
 
             clipRect(
@@ -359,32 +352,13 @@ fun Modifier.coverSeekFeedback(seek: CoverSeek?): Modifier = if (seek == null) t
                 right = clipRight,
                 bottom = size.height
             ) {
-                val fillAlpha = (if (isGlass) 0.34f else 0.28f) * fade
-                drawCircle(
-                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to accent.copy(alpha = fillAlpha * 0.55f),
-                            0.66f to accent.copy(alpha = fillAlpha),
-                            1.0f to Color.Transparent
-                        ),
-                        center = origin,
-                        radius = radius
-                    ),
-                    radius = radius,
-                    center = origin
-                )
-                val ringColor = if (isGlass) {
-                    androidx.compose.ui.graphics.lerp(accent, Color.White, 0.35f)
-                } else {
-                    accent
-                }
-                drawCircle(
-                    color = ringColor.copy(alpha = (if (isGlass) 0.65f else 0.48f) * fade),
-                    radius = radius * 0.84f,
-                    center = origin,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(
-                        width = (2.2f - 1.0f * rippleP).coerceAtLeast(0.8f).dp.toPx()
-                    )
+                drawPlayerInteractionEffectPulse(
+                    effectStyle = effectStyle,
+                    progress = rippleP,
+                    origin = origin,
+                    accentColor = accent,
+                    isLiquidGlass = isGlass,
+                    maxSpanRadius = maxR
                 )
             }
         }
@@ -414,8 +388,11 @@ fun Modifier.coverSeekFeedback(seek: CoverSeek?): Modifier = if (seek == null) t
     }
 }
 
-fun Modifier.coverSeekOnly(seek: CoverSeek?): Modifier = if (seek == null) this else this
-    .coverSeekFeedback(seek)
+fun Modifier.coverSeekOnly(
+    seek: CoverSeek?,
+    effectStyle: PlayerInteractionEffect = PlayerInteractionEffect.RIPPLE
+): Modifier = if (seek == null) this else this
+    .coverSeekFeedback(seek, effectStyle = effectStyle)
     .pointerInput(seek) {
         detectTapGestures(onDoubleTap = { offset -> seek.onDoubleTap(offset, size.width) })
     }

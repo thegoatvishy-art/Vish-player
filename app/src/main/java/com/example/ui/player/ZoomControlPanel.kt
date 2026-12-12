@@ -46,6 +46,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -57,10 +59,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AspectRatioMode
+import com.example.data.model.VideoControlsAppearanceTuning
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomMode
 import com.example.data.model.ZoomState
+import com.example.ui.components.LocalVideoControlsAppearanceTuning
 import com.example.ui.components.liquidGlassAmbientShadow
+import com.example.ui.components.rememberVideoPlayerControlsVisuals
+import com.example.ui.components.vishAdaptiveSliderColors
 import com.example.util.FormatUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -91,20 +97,34 @@ fun AdvancedZoomPanel(
     onDismiss: () -> Unit,
     controlsAppearance: com.example.data.model.DockSurfaceAppearance = com.example.data.model.DockSurfaceAppearance.DefaultPlayerControls,
     reducedMotion: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tuning: VideoControlsAppearanceTuning = LocalVideoControlsAppearanceTuning.current
 ) {
     val normAppearance = controlsAppearance.normalized()
     val panelCornerDp = (normAppearance.cornerRadiusDp * 0.78f).coerceIn(14f, 28f).dp
     val panelShape = RoundedCornerShape(panelCornerDp)
-    val panelVisuals = com.example.ui.components.rememberDockResolvedVisuals(
+    val panelVisuals = rememberVideoPlayerControlsVisuals(
         appearance = normAppearance,
-        m3BaseColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        m3BorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
-        m3ShadowElevation = 8.dp,
-        m3TonalElevation = 0.dp,
-        glassTintColor = MaterialTheme.colorScheme.primary,
-        isOnDarkMediaBackdrop = true
+        tuning = tuning,
+        glassTintColor = MaterialTheme.colorScheme.primary
     )
+    val m3Alpha = panelVisuals.rawOpacity.coerceIn(0f, 1f)
+    val innerChipBg = if (panelVisuals.isGlass) {
+        Color.White.copy(alpha = 0.09f)
+    } else if (m3Alpha < 0.35f) {
+        lerp(
+            Color.White.copy(alpha = 0.07f),
+            Color(0xFF121418).copy(alpha = 0.36f),
+            1f - (m3Alpha / 0.35f)
+        )
+    } else {
+        Color.White.copy(alpha = 0.07f)
+    }
+    val contentBgScrim = if (!panelVisuals.isGlass && m3Alpha < 0.25f) {
+        Color(0xFF121418).copy(alpha = 0.26f * (1f - m3Alpha / 0.25f))
+    } else {
+        Color.Transparent
+    }
     Surface(
         color = panelVisuals.surfaceColor,
         shape = panelShape,
@@ -126,6 +146,7 @@ fun AdvancedZoomPanel(
                     Modifier
                 }
             )
+            .clip(panelShape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -143,7 +164,9 @@ fun AdvancedZoomPanel(
                 )
             }
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier
+                    .background(contentBgScrim)
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
             // Section 1: Preset Aspect Ratios (compact single horizontal strip)
@@ -151,7 +174,7 @@ fun AdvancedZoomPanel(
                 Text(
                     text = "Preset Aspect Ratio",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = Color.White.copy(alpha = 0.72f)
                 )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -171,16 +194,19 @@ fun AdvancedZoomPanel(
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
+                                containerColor = innerChipBg,
+                                labelColor = Color.White.copy(alpha = 0.88f),
                                 selectedContainerColor = MaterialTheme.colorScheme.primary,
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                             ),
+                            border = null,
                             modifier = Modifier.testTag("zoom_preset_${preset.name.lowercase()}")
                         )
                     }
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
 
             // Section 2: Custom Zoom Mode Switch (All Direction vs H/V Split)
             Row(
@@ -191,10 +217,11 @@ fun AdvancedZoomPanel(
                 Text(
                     text = "Custom Zoom",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = Color.White
                 )
                 ZoomModeSegmentedToggle(
                     mode = zoomState.mode,
+                    trackBg = innerChipBg,
                     onModeChange = onModeChange
                 )
             }
@@ -211,6 +238,8 @@ fun AdvancedZoomPanel(
                             icon = VishIcons.ZoomOutMap,
                             percent = zoomState.uniformPercent,
                             scale = zoomState.uniformScale,
+                            isGlass = panelVisuals.isGlass,
+                            buttonBg = innerChipBg,
                             onPercentChange = onUniformPercentChange,
                             onDecrement = { onStepUniformPercent(-ZoomMath.PERCENT_STEP) },
                             onIncrement = { onStepUniformPercent(ZoomMath.PERCENT_STEP) },
@@ -226,6 +255,8 @@ fun AdvancedZoomPanel(
                                 icon = VishIcons.SwapHoriz,
                                 percent = zoomState.splitPercentX,
                                 scale = zoomState.splitScaleX,
+                                isGlass = panelVisuals.isGlass,
+                                buttonBg = innerChipBg,
                                 onPercentChange = onHorizontalPercentChange,
                                 onDecrement = { onStepHorizontalPercent(-ZoomMath.PERCENT_STEP) },
                                 onIncrement = { onStepHorizontalPercent(ZoomMath.PERCENT_STEP) },
@@ -238,6 +269,8 @@ fun AdvancedZoomPanel(
                                 icon = VishIcons.Height,
                                 percent = zoomState.splitPercentY,
                                 scale = zoomState.splitScaleY,
+                                isGlass = panelVisuals.isGlass,
+                                buttonBg = innerChipBg,
                                 onPercentChange = onVerticalPercentChange,
                                 onDecrement = { onStepVerticalPercent(-ZoomMath.PERCENT_STEP) },
                                 onIncrement = { onStepVerticalPercent(ZoomMath.PERCENT_STEP) },
@@ -260,10 +293,14 @@ fun AdvancedZoomPanel(
                 OutlinedButton(
                     onClick = onResetZoom,
                     enabled = canReset,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = Color.White,
+                        disabledContentColor = Color.White.copy(alpha = 0.36f)
+                    ),
                     border = BorderStroke(
                         1.dp,
-                        if (canReset) MaterialTheme.colorScheme.outline
-                        else MaterialTheme.colorScheme.outlineVariant
+                        if (canReset) Color.White.copy(alpha = 0.32f)
+                        else Color.White.copy(alpha = 0.14f)
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -300,10 +337,11 @@ fun AdvancedZoomPanel(
 @Composable
 private fun ZoomModeSegmentedToggle(
     mode: ZoomMode,
+    trackBg: Color,
     onModeChange: (ZoomMode) -> Unit
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = trackBg,
         shape = RoundedCornerShape(12.dp)
     ) {
         Row(
@@ -337,7 +375,7 @@ private fun ModePillItem(
     testTag: String
 ) {
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
         shape = RoundedCornerShape(9.dp),
         modifier = Modifier
             .clip(RoundedCornerShape(9.dp))
@@ -352,13 +390,13 @@ private fun ModePillItem(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.78f),
                 modifier = Modifier.size(14.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.78f)
             )
         }
     }
@@ -370,6 +408,8 @@ private fun ZoomPercentAxisRow(
     icon: ImageVector,
     percent: Float,
     scale: Float,
+    isGlass: Boolean,
+    buttonBg: Color,
     onPercentChange: (Float) -> Unit,
     onDecrement: () -> Unit,
     onIncrement: () -> Unit,
@@ -397,7 +437,7 @@ private fun ZoomPercentAxisRow(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = Color.White
                 )
             }
             Text(
@@ -415,6 +455,7 @@ private fun ZoomPercentAxisRow(
             RepeatableZoomCircleButton(
                 icon = VishIcons.Remove,
                 contentDesc = "Decrease $label zoom",
+                buttonBg = buttonBg,
                 onStep = onDecrement,
                 testTag = minusTestTag
             )
@@ -423,10 +464,9 @@ private fun ZoomPercentAxisRow(
                 value = percent.coerceIn(ZoomMath.MIN_PERCENT, ZoomMath.MAX_PERCENT),
                 onValueChange = onPercentChange,
                 valueRange = ZoomMath.MIN_PERCENT..ZoomMath.MAX_PERCENT,
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
+                colors = vishAdaptiveSliderColors(
+                    isOnDarkMediaBackdrop = true,
+                    isGlassOverride = isGlass
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -436,6 +476,7 @@ private fun ZoomPercentAxisRow(
             RepeatableZoomCircleButton(
                 icon = Icons.Rounded.Add,
                 contentDesc = "Increase $label zoom",
+                buttonBg = buttonBg,
                 onStep = onIncrement,
                 testTag = plusTestTag
             )
@@ -447,6 +488,7 @@ private fun ZoomPercentAxisRow(
 private fun RepeatableZoomCircleButton(
     icon: ImageVector,
     contentDesc: String,
+    buttonBg: Color,
     onStep: () -> Unit,
     testTag: String
 ) {
@@ -458,7 +500,7 @@ private fun RepeatableZoomCircleButton(
         modifier = Modifier
             .size(48.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .background(buttonBg)
             .semantics {
                 role = Role.Button
                 contentDescription = contentDesc

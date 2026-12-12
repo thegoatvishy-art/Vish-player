@@ -34,13 +34,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import com.example.data.model.CustomSeekBarStyle
 import com.example.data.model.NewVideoLabelPolicy
+import com.example.data.model.PlayerInteractionEffect
 import com.example.data.model.ThumbnailGenerationStrategy
 import com.example.data.model.ThumbnailGeneratorMode
+import com.example.ui.components.DoubleTapRippleOverlay
 import com.example.ui.components.VishCustomSeekBar
 import com.example.ui.components.VishCustomSeekBarPreviewTrack
 import com.example.ui.components.VishSeekBarPreviewPalette
+import com.example.ui.components.rememberDoubleTapRippleState
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryUiState
 import com.example.ui.library.LibraryViewModel
@@ -166,6 +176,115 @@ fun CustomizationSettingsSection(
                         style = style,
                         selected = selected,
                         onSelect = { viewModel.setCustomSeekBarStyle(style) }
+                    )
+                }
+            }
+        }
+
+        // 2. Player Interaction Effects (8 styles + Interactive Tap-to-Preview Card)
+        ExpandableSettingsSection(
+            title = "Player Interaction Effects",
+            subtitle = prefs.playerInteractionEffect.label,
+            icon = VishIcons.TouchApp,
+            initiallyExpanded = true,
+            reducedMotion = reducedMotion,
+            headerTestTag = "customization_interaction_effects_header",
+            contentTestTag = "customization_interaction_effects_content"
+        ) {
+            val previewRippleState = rememberDoubleTapRippleState()
+            val previewAccent = MaterialTheme.colorScheme.primary
+            val previewIsGlass = prefs.globalAppearanceMode == com.example.data.model.GlobalAppearanceMode.GLASS
+            var previewCardSize by remember { mutableStateOf(IntSize.Zero) }
+
+            // Interactive Live Preview Card (Tap anywhere inside to trigger the selected effect)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = VishSeekBarPreviewPalette.PreviewSurface,
+                border = null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(116.dp)
+                    .onSizeChanged { previewCardSize = it }
+                    .clip(RoundedCornerShape(18.dp))
+                    .pointerInput(prefs.playerInteractionEffect) {
+                        detectTapGestures { offset ->
+                            previewRippleState.trigger(
+                                origin = offset,
+                                isForward = offset.x >= size.width / 2f
+                            )
+                        }
+                    }
+                    .testTag("interaction_effect_preview_card")
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    DoubleTapRippleOverlay(
+                        state = previewRippleState,
+                        accentColor = previewAccent,
+                        isLiquidGlass = previewIsGlass,
+                        reducedMotion = reducedMotion,
+                        clipToHalf = false,
+                        effectStyle = prefs.playerInteractionEffect,
+                        modifier = Modifier.matchParentSize()
+                    )
+                    Column(
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Live Effect Preview",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White.copy(alpha = 0.92f)
+                            )
+                            Surface(
+                                color = previewAccent.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = prefs.playerInteractionEffect.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = previewAccent,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (prefs.playerInteractionEffect == PlayerInteractionEffect.NONE) {
+                                "Visual interaction effect disabled (seek badge only)"
+                            } else {
+                                "Tap anywhere here to preview • ${prefs.playerInteractionEffect.subtitle}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.68f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                PlayerInteractionEffect.entries.forEach { effect ->
+                    FilterChip(
+                        selected = prefs.playerInteractionEffect == effect,
+                        onClick = {
+                            viewModel.setPlayerInteractionEffect(effect)
+                            val cx = (previewCardSize.width / 2f).takeIf { it > 1f } ?: 160f
+                            val cy = (previewCardSize.height / 2f).takeIf { it > 1f } ?: 58f
+                            previewRippleState.trigger(origin = Offset(cx, cy), isForward = true)
+                        },
+                        label = { Text(effect.label, maxLines = 1) },
+                        modifier = Modifier.testTag("interaction_effect_option_${effect.name.lowercase()}")
                     )
                 }
             }

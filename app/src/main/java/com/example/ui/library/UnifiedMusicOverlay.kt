@@ -961,7 +961,8 @@ fun UnifiedMusicOverlayHost(
                                 onEndLongPressBoost = { musicViewModel.endLongPressSpeedBoost() },
                                 isFullPlayerActive = (musicState.isNowPlayingExpanded || expandProgress >= 0.65f) && !musicState.isLyricsExpanded,
                                 customSeekBarStyle = preferences.customSeekBarStyle,
-                                volumeBrightnessSliderStyle = preferences.volumeBrightnessSliderStyle
+                                volumeBrightnessSliderStyle = preferences.volumeBrightnessSliderStyle,
+                                interactionEffect = preferences.playerInteractionEffect
                             )
                         }
                     }

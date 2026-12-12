@@ -1,9 +1,11 @@
 package com.example.player
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.AudioAttributes
@@ -13,9 +15,13 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.example.data.local.PlaybackHistoryEntity
 import com.example.data.local.PlayerPreferences
@@ -47,6 +53,32 @@ import java.util.concurrent.atomic.AtomicLong
 val MUSIC_PLAYBACK_SPEEDS: List<Float> = listOf(
     0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f
 )
+
+@OptIn(UnstableApi::class)
+@VisibleForTesting
+internal object MusicAudioTimeStretchPolicy {
+    const val MIN_MUSIC_SPEED = 0.5f
+    const val MAX_MUSIC_SPEED = 4.0f
+
+    fun normalizeMusicSpeed(speed: Float): Float =
+        PlaybackSpeedPolicy.normalizeSpeed(speed).coerceIn(MIN_MUSIC_SPEED, MAX_MUSIC_SPEED)
+
+    fun buildPlaybackParameters(speed: Float): PlaybackParameters =
+        PlaybackParameters(normalizeMusicSpeed(speed), 1.0f)
+
+    fun shouldApplySpeedUpdate(lastAppliedSpeed: Float, targetSpeed: Float): Boolean {
+        val normalizedTarget = normalizeMusicSpeed(targetSpeed)
+        if (!lastAppliedSpeed.isFinite()) return true
+        return !PlaybackSpeedPolicy.isSameSpeed(lastAppliedSpeed, normalizedTarget)
+    }
+
+    fun createMusicAudioSink(context: Context): DefaultAudioSink =
+        DefaultAudioSink.Builder(context.applicationContext)
+            .setEnableFloatOutput(false)
+            .setEnableAudioOutputPlaybackParameters(false)
+            .setAudioProcessorChain(DefaultAudioSink.DefaultAudioProcessorChain())
+            .build()
+}
 
 data class MusicUiState(
     val currentTrack: AudioItem? = null,
@@ -104,6 +136,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var hasInitializedDefaults: Boolean = false
     private var hasUserChangedSpeed: Boolean = false
     private var speedBeforeLongPress: Float? = null
+    private var lastAppliedExoSpeed: Float = Float.NaN
     private var latestLyricsConfig: LyricsConfig = LyricsConfig()
     private val lyricsCacheLock = Any()
     private val resourceBudget = VishResourcePolicy.currentBudget(appContext)
@@ -145,7 +178,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (!hasInitializedDefaults) {
                     hasInitializedDefaults = true
-                    val restoredSpeed = prefs.musicPlaybackSpeed.coerceIn(0.5f, 4.0f)
+                    val restoredSpeed = MusicAudioTimeStretchPolicy.normalizeMusicSpeed(prefs.musicPlaybackSpeed)
                     _uiState.update {
                         it.copy(
                             isBackgroundPlayEnabled = prefs.defaultBackgroundPlayMusic,
@@ -153,7 +186,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     if (!hasUserChangedSpeed) {
-                        exoPlayer?.playbackParameters = PlaybackParameters(restoredSpeed)
+                        applyNormalizedPlayerSpeed(restoredSpeed)
                     }
                 } else if (!hasPendingLocalLyricsWrite && (
                     prevLyricsCfg.selectedSource != prefs.lyricsConfig.selectedSource ||
@@ -764,28 +797,48 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun applyNormalizedPlayerSpeed(speed: Float, force: Boolean = false): Float {
+        val normalized = MusicAudioTimeStretchPolicy.normalizeMusicSpeed(speed)
+        val player = exoPlayer
+        if (player != null && (force || MusicAudioTimeStretchPolicy.shouldApplySpeedUpdate(lastAppliedExoSpeed, normalized))) {
+            player.playbackParameters = MusicAudioTimeStretchPolicy.buildPlaybackParameters(normalized)
+            lastAppliedExoSpeed = normalized
+        }
+        return normalized
+    }
+
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.5f, 4.0f)
+        val normalized = MusicAudioTimeStretchPolicy.normalizeMusicSpeed(speed)
         hasUserChangedSpeed = true
         speedBeforeLongPress = null
+        val prevState = _uiState.value
+        if (!prevState.isLongPressBoostActive &&
+            PlaybackSpeedPolicy.isSameSpeed(prevState.playbackSpeed, normalized) &&
+            !MusicAudioTimeStretchPolicy.shouldApplySpeedUpdate(lastAppliedExoSpeed, normalized)
+        ) {
+            return
+        }
         _uiState.update {
             it.copy(
-                playbackSpeed = clamped,
+                playbackSpeed = normalized,
                 isLongPressBoostActive = false
             )
         }
-        exoPlayer?.playbackParameters = PlaybackParameters(clamped)
+        applyNormalizedPlayerSpeed(normalized)
+        com.example.util.VishDiagnosticsLogger.log(
+            com.example.util.DiagnosticCategory.AUDIO,
+            "Music playback speed=${normalized}x (pitch=1.0f)"
+        )
         viewModelScope.launch {
-            prefsRepository.setMusicPlaybackSpeed(clamped)
+            prefsRepository.setMusicPlaybackSpeed(normalized)
         }
     }
 
     fun startLongPressSpeedBoost(initialBoostSpeed: Float = 2.0f) {
         val state = _uiState.value
         if (state.currentTrack == null || state.isLongPressBoostActive) return
-        speedBeforeLongPress = state.playbackSpeed
-        val boost = initialBoostSpeed.coerceIn(0.5f, 4.0f)
-        exoPlayer?.playbackParameters = PlaybackParameters(boost)
+        speedBeforeLongPress = MusicAudioTimeStretchPolicy.normalizeMusicSpeed(state.playbackSpeed)
+        val boost = applyNormalizedPlayerSpeed(initialBoostSpeed)
         _uiState.update {
             it.copy(
                 playbackSpeed = boost,
@@ -795,19 +848,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateLongPressBoostSpeed(speed: Float) {
-        if (!_uiState.value.isLongPressBoostActive) return
-        val clamped = speed.coerceIn(0.5f, 4.0f)
-        exoPlayer?.playbackParameters = PlaybackParameters(clamped)
-        _uiState.update { it.copy(playbackSpeed = clamped) }
+        val state = _uiState.value
+        if (!state.isLongPressBoostActive) return
+        val normalized = MusicAudioTimeStretchPolicy.normalizeMusicSpeed(speed)
+        if (PlaybackSpeedPolicy.isSameSpeed(state.playbackSpeed, normalized)) return
+        applyNormalizedPlayerSpeed(normalized)
+        _uiState.update { it.copy(playbackSpeed = normalized) }
     }
 
     fun endLongPressSpeedBoost() {
         val state = _uiState.value
         val previous = speedBeforeLongPress
         if (!state.isLongPressBoostActive && previous == null) return
-        val restored = (previous ?: state.playbackSpeed).coerceIn(0.5f, 4.0f)
+        val restored = MusicAudioTimeStretchPolicy.normalizeMusicSpeed(previous ?: state.playbackSpeed)
         speedBeforeLongPress = null
-        exoPlayer?.playbackParameters = PlaybackParameters(restored)
+        applyNormalizedPlayerSpeed(restored)
         _uiState.update {
             it.copy(
                 playbackSpeed = restored,
@@ -859,6 +914,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             player.release()
         }
         exoPlayer = null
+        lastAppliedExoSpeed = Float.NaN
         pendingSeekMs = null
         _uiState.update {
             MusicUiState(
@@ -911,7 +967,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 Player.REPEAT_MODE_OFF
             }
-            player.playbackParameters = PlaybackParameters(_uiState.value.playbackSpeed)
+            applyNormalizedPlayerSpeed(_uiState.value.playbackSpeed, force = true)
             player.playWhenReady = true
             player.prepare()
 
@@ -937,12 +993,30 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
             .setLoadErrorHandlingPolicy(VishLoadErrorHandlingPolicy(isOnline = false))
 
-        val player = ExoPlayer.Builder(appContext)
+        // Force SonicAudioProcessor PCM WSOLA time-stretching with pitch locked to 1.0f and
+        // disable hardware AudioTrack playback-params / audio offload so OEM HALs never
+        // introduce robotic distortion during speed-ups (0.5x-4.0x).
+        val renderersFactory = object : DefaultRenderersFactory(appContext) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink = MusicAudioTimeStretchPolicy.createMusicAudioSink(context)
+        }
+
+        val player = ExoPlayer.Builder(appContext, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(VishResourcePolicy.buildAudioLoadControl(appContext))
             .setAudioAttributes(musicAudioAttributes, handleAudioFocusSetting)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setAudioOffloadPreferences(
+                AudioOffloadPreferences.Builder()
+                    .setAudioOffloadMode(AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
+                    .build()
+            )
             .build()
         player.setSeekParameters(SeekParameters.EXACT)
 
@@ -1005,6 +1079,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         "Audio file could not be opened or was moved."
                     else -> error.localizedMessage ?: "Unable to play audio track"
                 }
+                com.example.util.VishDiagnosticsLogger.log(
+                    com.example.util.DiagnosticCategory.PLAYER,
+                    "Music playback error code=${error.errorCode}: $friendly",
+                    com.example.util.DiagnosticLevel.ERROR,
+                    error
+                )
                 _uiState.update {
                     it.copy(
                         isBuffering = false,

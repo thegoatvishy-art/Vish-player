@@ -459,9 +459,9 @@ class DeepSubtitleGestureAndPitchRepairTest {
             val globalOpts = LibVlcOptionsBuilder.buildLibVlcOptions(tier, NetworkBufferProfile.BALANCED)
             assertTrue(globalOpts.contains("--aout=android_audiotrack"))
             assertTrue(globalOpts.contains("--audio-time-stretch"))
-            assertTrue(globalOpts.contains("--scaletempo-stride=30"))
-            assertTrue(globalOpts.contains("--scaletempo-overlap=0.30"))
-            assertTrue(globalOpts.contains("--scaletempo-search=14"))
+            assertTrue(globalOpts.contains("--scaletempo-stride=${LibVlcOptionsBuilder.SCALETEMPO_STRIDE_MS}"))
+            assertTrue(globalOpts.contains("--scaletempo-overlap=${LibVlcOptionsBuilder.SCALETEMPO_OVERLAP_RATIO}"))
+            assertTrue(globalOpts.contains("--scaletempo-search=${LibVlcOptionsBuilder.SCALETEMPO_SEARCH_MS}"))
             assertTrue(globalOpts.contains("--no-spdif"))
             assertTrue(globalOpts.contains("--audio-resampler=soxr"))
         }

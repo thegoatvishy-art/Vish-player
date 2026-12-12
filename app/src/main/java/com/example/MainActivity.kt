@@ -159,6 +159,15 @@ class MainActivity : ComponentActivity() {
         val cachedPrefs = com.example.data.local.PreferencesRepository
             .getInstance(applicationContext)
             .currentCachedPreferences()
+        com.example.util.VishDiagnosticsLogger.configure(
+            context = applicationContext,
+            enabled = cachedPrefs?.diagnosticLoggingEnabled == true,
+            folderUriString = cachedPrefs?.diagnosticLogsFolderUri
+        )
+        com.example.util.VishDiagnosticsLogger.log(
+            com.example.util.DiagnosticCategory.APP,
+            "MainActivity created (version=${BuildConfig.VERSION_NAME}, build=${BuildConfig.VERSION_CODE})"
+        )
         val initialUseDark = when (cachedPrefs?.themeMode ?: ThemeMode.DARK) {
             ThemeMode.SYSTEM -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             ThemeMode.LIGHT -> false

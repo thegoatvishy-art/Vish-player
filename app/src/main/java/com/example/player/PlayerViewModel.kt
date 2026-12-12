@@ -954,6 +954,11 @@ class PlayerViewModel @JvmOverloads constructor(
 
             override fun onPlaybackError(message: String, isDecoderError: Boolean, isAudioError: Boolean) {
                 if (_videoController !== boundController) return
+                com.example.util.VishDiagnosticsLogger.log(
+                    com.example.util.DiagnosticCategory.PLAYER,
+                    "Playback error: $message (decoderError=$isDecoderError, audioError=$isAudioError)",
+                    com.example.util.DiagnosticLevel.ERROR
+                )
                 seekCoordinator.clear()
                 val currentState = _uiState.value
                 val safeResumePos = boundController.currentPositionMs
@@ -968,6 +973,11 @@ class PlayerViewModel @JvmOverloads constructor(
                         attemptedModes = attemptedAudioFallbacks
                     )
                     if (nextAudio != null) {
+                        com.example.util.VishDiagnosticsLogger.log(
+                            com.example.util.DiagnosticCategory.DECODER,
+                            "Audio decoder fallback -> ${nextAudio.code}",
+                            com.example.util.DiagnosticLevel.WARN
+                        )
                         _uiState.update { it.copy(audioDecoderMode = nextAudio) }
                         showStatusNotice("Audio decoder fallback: ${nextAudio.code}")
                         prepareOrReusePlayer(startPositionMs = safeResumePos, playWhenReady = true, forceRebuild = false)
@@ -988,6 +998,11 @@ class PlayerViewModel @JvmOverloads constructor(
                         attemptedModes = attemptedVideoFallbacks
                     )
                     if (nextVideo != null) {
+                        com.example.util.VishDiagnosticsLogger.log(
+                            com.example.util.DiagnosticCategory.DECODER,
+                            "Video decoder fallback -> ${nextVideo.code}",
+                            com.example.util.DiagnosticLevel.WARN
+                        )
                         _uiState.update { it.copy(videoDecoderMode = nextVideo) }
                         showStatusNotice("Video decoder fallback: switched to ${nextVideo.code}")
                         prepareOrReusePlayer(startPositionMs = safeResumePos, playWhenReady = true, forceRebuild = false)
@@ -1590,6 +1605,10 @@ class PlayerViewModel @JvmOverloads constructor(
             audioLangOverride = track.language,
             audioIdOverride = track.id
         )
+        com.example.util.VishDiagnosticsLogger.log(
+            com.example.util.DiagnosticCategory.AUDIO,
+            "Selected audio track: ${track.label} (${track.codec}, ${track.channels})"
+        )
         showStatusNotice("Audio: ${track.label} (${track.codec})")
     }
 
@@ -1603,6 +1622,10 @@ class PlayerViewModel @JvmOverloads constructor(
                 audioTracks = state.audioTracks.map { it.copy(isSelected = false) }
             )
         }
+        com.example.util.VishDiagnosticsLogger.log(
+            com.example.util.DiagnosticCategory.AUDIO,
+            "Audio track disabled"
+        )
         showStatusNotice("Audio disabled")
     }
 
@@ -1986,10 +2009,19 @@ class PlayerViewModel @JvmOverloads constructor(
             }
 
             if (parsedPair.first.isEmpty()) {
+                com.example.util.VishDiagnosticsLogger.log(
+                    com.example.util.DiagnosticCategory.SUBTITLE,
+                    "Failed to parse external subtitle ($fileName)",
+                    com.example.util.DiagnosticLevel.WARN
+                )
                 showStatusNotice("Could not parse subtitle file ($fileName)")
                 return@launch
             }
 
+            com.example.util.VishDiagnosticsLogger.log(
+                com.example.util.DiagnosticCategory.SUBTITLE,
+                "Loaded external subtitle slot=${slot.name} file=$fileName cues=${parsedPair.first.size}"
+            )
             applyParsedExternalSubtitle(
                 slot = slot,
                 sourceUri = uri.toString(),
@@ -2462,6 +2494,10 @@ class PlayerViewModel @JvmOverloads constructor(
                 )
             )
         }
+        com.example.util.VishDiagnosticsLogger.log(
+            com.example.util.DiagnosticCategory.DECODER,
+            "Video decoder selected: ${mode.code} (${mode.label})"
+        )
         prepareOrReusePlayer(startPositionMs = currentPos, playWhenReady = wasPlaying, forceRebuild = false)
         showStatusNotice("Video Decoder: ${mode.code} (${mode.label})")
     }
@@ -2484,6 +2520,10 @@ class PlayerViewModel @JvmOverloads constructor(
                 )
             )
         }
+        com.example.util.VishDiagnosticsLogger.log(
+            com.example.util.DiagnosticCategory.DECODER,
+            "Audio decoder selected: ${mode.code} (${mode.label})"
+        )
         prepareOrReusePlayer(startPositionMs = currentPos, playWhenReady = wasPlaying, forceRebuild = false)
         showStatusNotice("Audio Decoder: ${mode.code} (${mode.label})")
     }

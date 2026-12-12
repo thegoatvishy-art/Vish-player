@@ -64,6 +64,7 @@ import com.example.data.model.VideoSeekBarStyle
 import com.example.data.model.VideoTopRightControlId
 import com.example.data.model.VideoControlsAppearanceTuning
 import com.example.data.model.VolumeBrightnessSliderStyle
+import com.example.data.model.PlayerInteractionEffect
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomMode
 import com.example.data.model.ZoomState
@@ -167,8 +168,11 @@ data class PlayerPreferences(
     val defaultPrimarySubtitleDelayMs: Long = 0L,
     val defaultSecondarySubtitleDelayMs: Long = 0L,
     val includeDiagnosticsInFeedback: Boolean = false,
+    val diagnosticLoggingEnabled: Boolean = false,
+    val diagnosticLogsFolderUri: String? = null,
     val volumeBrightnessSliderStyle: VolumeBrightnessSliderStyle = VolumeBrightnessSliderStyle.CURRENT,
-    val videoControlsAppearanceTuning: VideoControlsAppearanceTuning = VideoControlsAppearanceTuning()
+    val videoControlsAppearanceTuning: VideoControlsAppearanceTuning = VideoControlsAppearanceTuning(),
+    val playerInteractionEffect: PlayerInteractionEffect = PlayerInteractionEffect.RIPPLE
 ) {
     companion object {
         const val MIN_SETTINGS_CORNER_RADIUS_DP = 8
@@ -476,11 +480,14 @@ class PreferencesRepository(context: Context) {
         val DEFAULT_PRIMARY_SUB_DELAY_MS = longPreferencesKey("default_primary_sub_delay_ms")
         val DEFAULT_SECONDARY_SUB_DELAY_MS = longPreferencesKey("default_secondary_sub_delay_ms")
         val INCLUDE_DIAGNOSTICS_IN_FEEDBACK = booleanPreferencesKey("include_diagnostics_in_feedback")
+        val DIAGNOSTIC_LOGGING_ENABLED = booleanPreferencesKey("diagnostic_logging_enabled")
+        val DIAGNOSTIC_LOGS_FOLDER_URI = stringPreferencesKey("diagnostic_logs_folder_uri")
         val VOLUME_BRIGHTNESS_SLIDER_STYLE = stringPreferencesKey("volume_brightness_slider_style")
         val VIDEO_CTRL_MATERIAL_OPACITY = floatPreferencesKey("video_ctrl_material_opacity")
         val VIDEO_CTRL_LIQUID_FROST = floatPreferencesKey("video_ctrl_liquid_frost")
         val VIDEO_CTRL_LIQUID_TRANSPARENCY = floatPreferencesKey("video_ctrl_liquid_transparency")
         val VIDEO_CTRL_LIQUID_EFFECT = floatPreferencesKey("video_ctrl_liquid_effect")
+        val PLAYER_INTERACTION_EFFECT = stringPreferencesKey("player_interaction_effect")
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.vishDataStore.data.map { prefs ->
@@ -935,6 +942,8 @@ class PreferencesRepository(context: Context) {
             defaultPrimarySubtitleDelayMs = (prefs[Keys.DEFAULT_PRIMARY_SUB_DELAY_MS] ?: 0L).coerceIn(-15_000L, 15_000L),
             defaultSecondarySubtitleDelayMs = (prefs[Keys.DEFAULT_SECONDARY_SUB_DELAY_MS] ?: 0L).coerceIn(-15_000L, 15_000L),
             includeDiagnosticsInFeedback = prefs[Keys.INCLUDE_DIAGNOSTICS_IN_FEEDBACK] ?: false,
+            diagnosticLoggingEnabled = prefs[Keys.DIAGNOSTIC_LOGGING_ENABLED] ?: false,
+            diagnosticLogsFolderUri = prefs[Keys.DIAGNOSTIC_LOGS_FOLDER_URI]?.takeIf { it.isNotBlank() },
             volumeBrightnessSliderStyle = prefs[Keys.VOLUME_BRIGHTNESS_SLIDER_STYLE]?.let { n ->
                 VolumeBrightnessSliderStyle.entries.find { it.name == n }
             } ?: VolumeBrightnessSliderStyle.CURRENT,
@@ -947,7 +956,10 @@ class PreferencesRepository(context: Context) {
                     ?: VideoControlsAppearanceTuning.DEFAULT_LIQUID_TRANSPARENCY,
                 liquidEffect = prefs[Keys.VIDEO_CTRL_LIQUID_EFFECT]
                     ?: VideoControlsAppearanceTuning.DEFAULT_LIQUID_EFFECT
-            ).normalized()
+            ).normalized(),
+            playerInteractionEffect = prefs[Keys.PLAYER_INTERACTION_EFFECT]?.let { n ->
+                PlayerInteractionEffect.entries.find { it.name == n }
+            } ?: PlayerInteractionEffect.RIPPLE
         )
     }.onEach { cachedLatestPrefs = it }
 
@@ -2030,8 +2042,26 @@ class PreferencesRepository(context: Context) {
         context.vishDataStore.edit { it[Keys.INCLUDE_DIAGNOSTICS_IN_FEEDBACK] = enabled }
     }
 
+    suspend fun setDiagnosticLoggingEnabled(enabled: Boolean) {
+        context.vishDataStore.edit { it[Keys.DIAGNOSTIC_LOGGING_ENABLED] = enabled }
+    }
+
+    suspend fun setDiagnosticLogsFolderUri(uri: String?) {
+        context.vishDataStore.edit {
+            if (uri.isNullOrBlank()) {
+                it.remove(Keys.DIAGNOSTIC_LOGS_FOLDER_URI)
+            } else {
+                it[Keys.DIAGNOSTIC_LOGS_FOLDER_URI] = uri.trim()
+            }
+        }
+    }
+
     suspend fun setVolumeBrightnessSliderStyle(style: VolumeBrightnessSliderStyle) {
         context.vishDataStore.edit { it[Keys.VOLUME_BRIGHTNESS_SLIDER_STYLE] = style.name }
+    }
+
+    suspend fun setPlayerInteractionEffect(effect: PlayerInteractionEffect) {
+        context.vishDataStore.edit { it[Keys.PLAYER_INTERACTION_EFFECT] = effect.name }
     }
 
     suspend fun setVideoControlsMaterialOpacity(opacity: Float) {
@@ -2361,12 +2391,19 @@ class PreferencesRepository(context: Context) {
             prefs[Keys.DEFAULT_PRIMARY_SUB_DELAY_MS] = snapshot.defaultPrimarySubtitleDelayMs.coerceIn(-15_000L, 15_000L)
             prefs[Keys.DEFAULT_SECONDARY_SUB_DELAY_MS] = snapshot.defaultSecondarySubtitleDelayMs.coerceIn(-15_000L, 15_000L)
             prefs[Keys.INCLUDE_DIAGNOSTICS_IN_FEEDBACK] = snapshot.includeDiagnosticsInFeedback
+            prefs[Keys.DIAGNOSTIC_LOGGING_ENABLED] = snapshot.diagnosticLoggingEnabled
+            if (snapshot.diagnosticLogsFolderUri.isNullOrBlank()) {
+                prefs.remove(Keys.DIAGNOSTIC_LOGS_FOLDER_URI)
+            } else {
+                prefs[Keys.DIAGNOSTIC_LOGS_FOLDER_URI] = snapshot.diagnosticLogsFolderUri
+            }
             prefs[Keys.VOLUME_BRIGHTNESS_SLIDER_STYLE] = snapshot.volumeBrightnessSliderStyle.name
             val tuning = snapshot.videoControlsAppearanceTuning.normalized()
             prefs[Keys.VIDEO_CTRL_MATERIAL_OPACITY] = tuning.materialOpacity
             prefs[Keys.VIDEO_CTRL_LIQUID_FROST] = tuning.liquidFrost
             prefs[Keys.VIDEO_CTRL_LIQUID_TRANSPARENCY] = tuning.liquidTransparency
             prefs[Keys.VIDEO_CTRL_LIQUID_EFFECT] = tuning.liquidEffect
+            prefs[Keys.PLAYER_INTERACTION_EFFECT] = snapshot.playerInteractionEffect.name
             prefs[Keys.UPDATE_AUTO_CHECK] = snapshot.updatePreferences.autoCheckEnabled
         }
     }

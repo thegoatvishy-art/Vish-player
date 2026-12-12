@@ -76,6 +76,7 @@ import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.VideoControlsAppearanceTuning
 import com.example.data.model.VolumeBrightnessSliderStyle
+import com.example.data.model.PlayerInteractionEffect
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomState
 import com.example.ui.components.DockResolvedVisuals
@@ -252,6 +253,7 @@ fun PlayerGestureOverlay(
     volumeBrightnessSliderStyle: VolumeBrightnessSliderStyle = VolumeBrightnessSliderStyle.CURRENT,
     controlsVisualsOverride: DockResolvedVisuals? = null,
     appearanceTuning: VideoControlsAppearanceTuning = VideoControlsAppearanceTuning(),
+    interactionEffect: PlayerInteractionEffect = PlayerInteractionEffect.RIPPLE,
     modifier: Modifier = Modifier
 ) {
     val normControls = controlsAppearance.normalized()
@@ -540,6 +542,9 @@ fun PlayerGestureOverlay(
                                 longPressBaseSpeed = latestLongPressSpeed
                                 lastReportedBoostSpeed = longPressBaseSpeed
                                 pendingSingleTapJob?.cancel()
+                                if (latestHapticsEnabled) {
+                                    runCatching { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                }
                                 latestOnStartBoost()
                             }
                         }
@@ -699,6 +704,9 @@ fun PlayerGestureOverlay(
                                 )
                                 if (abs(adjustedSpeed - lastReportedBoostSpeed) > 0.01f) {
                                     lastReportedBoostSpeed = adjustedSpeed
+                                    if (latestHapticsEnabled) {
+                                        runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                    }
                                     latestOnUpdateBoostSpeed(adjustedSpeed)
                                 }
                                 change.consume()
@@ -758,6 +766,9 @@ fun PlayerGestureOverlay(
                                                 fraction = startBrightness,
                                                 style = latestSliderStyle
                                             )
+                                            if (latestHapticsEnabled) {
+                                                runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                            }
                                             showBrightnessIndicator = true
                                         } else {
                                             mode = ActiveGestureMode.VERTICAL_VOLUME
@@ -776,6 +787,9 @@ fun PlayerGestureOverlay(
                                                 effectivePercent = startEffectivePct,
                                                 style = latestSliderStyle
                                             )
+                                            if (latestHapticsEnabled) {
+                                                runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                            }
                                             showVolumeIndicator = true
                                         }
                                     }
@@ -877,15 +891,28 @@ fun PlayerGestureOverlay(
                                 val finalSp = SubtitleGestureHitMath.clampFontSizeSp(subPinchFontSizeSp)
                                 lockedSubtitleSlot?.let { latestOnSubtitlePinchUpdate(it, finalSp, true) }
                             }
-                            ActiveGestureMode.LONG_PRESS_SPEED -> latestOnEndBoost()
+                            ActiveGestureMode.LONG_PRESS_SPEED -> {
+                                if (latestHapticsEnabled) {
+                                    runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                }
+                                latestOnEndBoost()
+                            }
                             ActiveGestureMode.HORIZONTAL_SEEK -> {
                                 if (!hadMultiTouch && latestIsSeekable) {
                                     latestOnSeekCommit(seekPreviewTargetMs)
                                 }
                                 showSeekIndicator = false
                             }
-                            ActiveGestureMode.VERTICAL_BRIGHTNESS -> showBrightnessIndicator = false
+                            ActiveGestureMode.VERTICAL_BRIGHTNESS -> {
+                                if (latestHapticsEnabled) {
+                                    runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                }
+                                showBrightnessIndicator = false
+                            }
                             ActiveGestureMode.VERTICAL_VOLUME -> {
+                                if (latestHapticsEnabled) {
+                                    runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                }
                                 showVolumeIndicator = false
                                 showExtendedVolumeBoostHud = false
                             }
@@ -984,13 +1011,14 @@ fun PlayerGestureOverlay(
                 }
             }
     ) {
-        // Expanding Material / Liquid Glass Double-Tap Ripple Overlay (non-blocking, behind HUD badges)
+        // Expanding Material / Liquid Glass Double-Tap Interaction Effect Overlay (non-blocking, behind HUD badges)
         DoubleTapRippleOverlay(
             state = doubleTapRippleState,
             accentColor = MaterialTheme.colorScheme.primary,
             isLiquidGlass = controlsIsGlass,
             reducedMotion = reducedMotion,
             clipToHalf = true,
+            effectStyle = interactionEffect,
             modifier = Modifier.fillMaxSize()
         )
 

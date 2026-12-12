@@ -179,6 +179,10 @@ object PlaybackSpeedPolicy {
 
 object LibVlcOptionsBuilder {
 
+    const val SCALETEMPO_STRIDE_MS: Int = 48
+    const val SCALETEMPO_OVERLAP_RATIO: String = "0.35"
+    const val SCALETEMPO_SEARCH_MS: Int = 18
+
     fun buildLibVlcOptions(
         tier: GlassRenderTier,
         bufferProfile: NetworkBufferProfile
@@ -223,15 +227,17 @@ object LibVlcOptionsBuilder {
             GlassRenderTier.HIGH_END -> 2
         }
 
+        // Speech-tuned WSOLA parameters: 48ms stride * 0.35 overlap = 16.8ms crossfade window (> 12.5ms
+        // deep 80 Hz vocal cycle) + 18ms search window eliminates metallic comb-filtering & 47Hz tremolo buzz.
         return arrayListOf(
             "--no-video-title-show",
             "--no-stats",
             "--no-sub-autodetect-file",
             "--aout=android_audiotrack",
             "--audio-time-stretch",
-            "--scaletempo-stride=30",
-            "--scaletempo-overlap=0.30",
-            "--scaletempo-search=14",
+            "--scaletempo-stride=$SCALETEMPO_STRIDE_MS",
+            "--scaletempo-overlap=$SCALETEMPO_OVERLAP_RATIO",
+            "--scaletempo-search=$SCALETEMPO_SEARCH_MS",
             "--audio-resampler=soxr",
             "--soxr-resampler-quality=$soxrQuality",
             "--no-spdif",

@@ -286,6 +286,11 @@ object VishMemoryTrimCoordinator {
     fun dispatchTrim(level: Int) {
         lastTrimLevel = level
         val retainFraction = retainFractionForLevel(level)
+        VishDiagnosticsLogger.log(
+            DiagnosticCategory.SYSTEM,
+            "Memory trim level=$level retainFraction=$retainFraction",
+            DiagnosticLevel.WARN
+        )
         val snapshot: List<TrimListener> = synchronized(lock) {
             pruneDeadLocked()
             listeners.values.mapNotNull { it.get() }

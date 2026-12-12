@@ -50,6 +50,7 @@ import com.example.data.model.VideoSeekBarStyle
 import com.example.data.model.VideoTopRightControlId
 import com.example.data.model.VideoControlsAppearanceTuning
 import com.example.data.model.VolumeBrightnessSliderStyle
+import com.example.data.model.PlayerInteractionEffect
 import com.example.update.UpdatePreferences
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -103,6 +104,7 @@ data class SettingsBackupData(
     val settingsCardWidthScale: Float = PlayerPreferences.DEFAULT_SETTINGS_CARD_WIDTH_SCALE,
     val settingsCardColorIntensity: Float = PlayerPreferences.DEFAULT_SETTINGS_CARD_COLOR_INTENSITY,
     val customSeekBarStyle: String = CustomSeekBarStyle.WAVY_SEEKBAR.name,
+    val playerInteractionEffect: String = PlayerInteractionEffect.RIPPLE.name,
     val overallCornerRadiusDp: Int = PlayerPreferences.DEFAULT_OVERALL_CORNER_RADIUS_DP,
     val overallSurfaceOpacity: Float = PlayerPreferences.DEFAULT_OVERALL_SURFACE_OPACITY,
     val showNewVideoLabel: Boolean = true,
@@ -238,7 +240,8 @@ data class SettingsBackupData(
     val scanHiddenFolders: Boolean = false,
     val minMediaFileSizeBytes: Long = 0L,
     val updateAutoCheckEnabled: Boolean = true,
-    val includeDiagnosticsInFeedback: Boolean = false
+    val includeDiagnosticsInFeedback: Boolean = false,
+    val diagnosticLoggingEnabled: Boolean = false
 )
 
 @Serializable
@@ -555,7 +558,9 @@ object SettingsBackupManager {
         scanHiddenFolders = scanHiddenFolders,
         minMediaFileSizeBytes = minMediaFileSizeBytes,
         updateAutoCheckEnabled = updatePreferences.autoCheckEnabled,
-        includeDiagnosticsInFeedback = includeDiagnosticsInFeedback
+        includeDiagnosticsInFeedback = includeDiagnosticsInFeedback,
+        diagnosticLoggingEnabled = diagnosticLoggingEnabled,
+        playerInteractionEffect = playerInteractionEffect.name
     )
 
     private fun SettingsBackupData.toPlayerPreferences(base: PlayerPreferences): PlayerPreferences = base.copy(
@@ -597,6 +602,8 @@ object SettingsBackupManager {
         ),
         customSeekBarStyle = CustomSeekBarStyle.entries.find { it.name == customSeekBarStyle }
             ?: base.customSeekBarStyle,
+        playerInteractionEffect = PlayerInteractionEffect.entries.find { it.name == playerInteractionEffect }
+            ?: base.playerInteractionEffect,
         overallCornerRadiusDp = overallCornerRadiusDp.coerceIn(
             PlayerPreferences.MIN_OVERALL_CORNER_RADIUS_DP,
             PlayerPreferences.MAX_OVERALL_CORNER_RADIUS_DP
@@ -768,6 +775,7 @@ object SettingsBackupManager {
         scanHiddenFolders = scanHiddenFolders,
         minMediaFileSizeBytes = minMediaFileSizeBytes.coerceAtLeast(0L),
         updatePreferences = base.updatePreferences.copy(autoCheckEnabled = updateAutoCheckEnabled),
-        includeDiagnosticsInFeedback = includeDiagnosticsInFeedback
+        includeDiagnosticsInFeedback = includeDiagnosticsInFeedback,
+        diagnosticLoggingEnabled = diagnosticLoggingEnabled
     )
 }

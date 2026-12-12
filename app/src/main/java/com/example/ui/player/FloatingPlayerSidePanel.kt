@@ -106,17 +106,21 @@ fun FloatingPlayerSidePanel(
             val panelCornerDp = controlsAppearance.cornerRadiusDp.coerceIn(18, 28).dp
             val panelShape = RoundedCornerShape(panelCornerDp)
             val isGlass = controlsVisuals.isGlass
-            val m3PanelBg = Color(0xFF1D2025).copy(
-                alpha = (0.86f * controlsAppearance.opacity).coerceIn(0.68f, 0.92f)
-            )
+            val m3Alpha = controlsVisuals.rawOpacity.coerceIn(0f, 1f)
             val sectionCardBg = if (isGlass) {
-                Color.White.copy(alpha = 0.08f)
+                Color.White.copy(alpha = 0.09f)
+            } else if (m3Alpha < 0.35f) {
+                androidx.compose.ui.graphics.lerp(
+                    Color.White.copy(alpha = 0.06f),
+                    Color(0xFF121418).copy(alpha = 0.36f),
+                    1f - (m3Alpha / 0.35f)
+                )
             } else {
                 Color.White.copy(alpha = 0.06f)
             }
 
             Surface(
-                color = if (isGlass) Color.Transparent else m3PanelBg,
+                color = controlsVisuals.surfaceColor,
                 shape = panelShape,
                 border = null,
                 shadowElevation = 0.dp,

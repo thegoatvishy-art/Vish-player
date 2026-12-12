@@ -501,6 +501,8 @@ fun VideoPlayerScreen(
                     showZoomPanel ||
                         activeSheet == PlayerSheetType.MORE ||
                         activeSheet == PlayerSheetType.SUBTITLES ||
+                        activeSheet == PlayerSheetType.AUDIO ||
+                        activeSheet == PlayerSheetType.DECODER ||
                         pendingVolumeBoostWarningTarget != null ||
                         isGestureHudVisible ||
                         uiState.isLongPressBoostActive ||
@@ -690,6 +692,7 @@ fun VideoPlayerScreen(
                 volumeBrightnessSliderStyle = uiState.preferences.volumeBrightnessSliderStyle,
                 controlsVisualsOverride = controlsVisuals,
                 appearanceTuning = controlsTuning,
+                interactionEffect = uiState.preferences.playerInteractionEffect,
                 subtitleBounds = liveSubtitleBounds,
                 primarySubtitleStyle = uiState.primarySubtitleStyle,
                 secondarySubtitleStyle = uiState.secondarySubtitleStyle,
@@ -1841,6 +1844,70 @@ fun VideoPlayerScreen(
             }
         )
 
+        // 8.56. Live Right-Side Floating Audio Track Window
+        FloatingAudioTracksPanel(
+            visible = !isInPipMode && activeSheet == PlayerSheetType.AUDIO,
+            controlsAppearance = controlsAppearance,
+            controlsVisuals = controlsVisuals,
+            reducedMotion = controlsReducedMotion,
+            tracks = uiState.audioTracks,
+            isAudioDisabled = uiState.isAudioDisabled,
+            externalAudioName = uiState.externalAudioName,
+            audioSyncOffsetMs = uiState.audioSyncOffsetMs,
+            onSelectTrack = { track ->
+                playerViewModel.selectAudioTrack(track)
+                bumpInteraction()
+            },
+            onDisableAudio = {
+                playerViewModel.disableAudioTrack()
+                bumpInteraction()
+            },
+            onAddExternalAudio = {
+                externalAudioLauncher.launch(arrayOf("audio/*", "application/ogg", "application/octet-stream"))
+                bumpInteraction()
+            },
+            onClearExternalAudio = {
+                playerViewModel.clearExternalAudio()
+                bumpInteraction()
+            },
+            onAdjustSyncOffset = { delta ->
+                playerViewModel.adjustAudioSyncOffset(delta)
+                bumpInteraction()
+            },
+            onResetSyncOffset = {
+                playerViewModel.setAudioSyncOffset(0L)
+                bumpInteraction()
+            },
+            onDismiss = {
+                activeSheet = PlayerSheetType.NONE
+                bumpInteraction()
+            }
+        )
+
+        // 8.57. Live Right-Side Floating Decoder Window
+        FloatingDecoderSelectionPanel(
+            visible = !isInPipMode && activeSheet == PlayerSheetType.DECODER,
+            controlsAppearance = controlsAppearance,
+            controlsVisuals = controlsVisuals,
+            reducedMotion = controlsReducedMotion,
+            videoMode = uiState.videoDecoderMode,
+            audioMode = uiState.audioDecoderMode,
+            capabilities = uiState.decoderCapabilities,
+            activeMediaInfo = uiState.activeMediaInfo,
+            onSelectVideoDecoder = { mode ->
+                playerViewModel.selectVideoDecoder(mode)
+                bumpInteraction()
+            },
+            onSelectAudioDecoder = { mode ->
+                playerViewModel.selectAudioDecoder(mode)
+                bumpInteraction()
+            },
+            onDismiss = {
+                activeSheet = PlayerSheetType.NONE
+                bumpInteraction()
+            }
+        )
+
         // 8.6. Hearing Safety Confirmation Overlay for Extended Volume Boost (>100%)
         pendingVolumeBoostWarningTarget?.let { targetPercent ->
             if (!isInPipMode) {
@@ -1922,35 +1989,13 @@ fun VideoPlayerScreen(
     if (!isInPipMode) {
         when (activeSheet) {
             PlayerSheetType.AUDIO -> {
-                AudioTracksBottomSheet(
-                    tracks = uiState.audioTracks,
-                    isAudioDisabled = uiState.isAudioDisabled,
-                    externalAudioName = uiState.externalAudioName,
-                    audioSyncOffsetMs = uiState.audioSyncOffsetMs,
-                    onSelectTrack = { playerViewModel.selectAudioTrack(it) },
-                    onDisableAudio = { playerViewModel.disableAudioTrack() },
-                    onAddExternalAudio = {
-                        externalAudioLauncher.launch(arrayOf("audio/*", "application/ogg", "application/octet-stream"))
-                    },
-                    onClearExternalAudio = { playerViewModel.clearExternalAudio() },
-                    onAdjustSyncOffset = { playerViewModel.adjustAudioSyncOffset(it) },
-                    onResetSyncOffset = { playerViewModel.setAudioSyncOffset(0L) },
-                    onDismiss = { activeSheet = PlayerSheetType.NONE }
-                )
+                // Rendered live as floating right-side FloatingAudioTracksPanel over the video
             }
             PlayerSheetType.SUBTITLES -> {
                 // Rendered live as floating right-side VideoPlayerSubtitleWindow over the video
             }
             PlayerSheetType.DECODER -> {
-                DecoderSelectionBottomSheet(
-                    videoMode = uiState.videoDecoderMode,
-                    audioMode = uiState.audioDecoderMode,
-                    capabilities = uiState.decoderCapabilities,
-                    activeMediaInfo = uiState.activeMediaInfo,
-                    onSelectVideoDecoder = { playerViewModel.selectVideoDecoder(it) },
-                    onSelectAudioDecoder = { playerViewModel.selectAudioDecoder(it) },
-                    onDismiss = { activeSheet = PlayerSheetType.NONE }
-                )
+                // Rendered live as floating right-side FloatingDecoderSelectionPanel over the video
             }
             PlayerSheetType.SPEED -> {
                 PlaybackSpeedBottomSheet(

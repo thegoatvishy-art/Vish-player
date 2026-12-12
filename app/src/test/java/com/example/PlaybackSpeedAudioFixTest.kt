@@ -2,10 +2,14 @@ package com.example
 
 import android.app.Application
 import android.os.Looper
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.NetworkBufferProfile
 import com.example.data.model.PlaylistEntry
 import com.example.player.LibVlcOptionsBuilder
+import com.example.player.MusicAudioTimeStretchPolicy
 import com.example.player.PlaybackSpeedPolicy
 import com.example.player.PlayerViewModel
 import com.example.player.RealLibVlcVideoController
@@ -13,6 +17,13 @@ import com.example.ui.components.GlassRenderTier
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -205,5 +216,175 @@ class PlaybackSpeedAudioFixTest {
         } finally {
             controller.release()
         }
+    }
+
+    @Test
+    fun `libvlc scaletempo overlap window exceeds male fundamental vocal period to eliminate comb buzz`() {
+        val overlapMs = LibVlcOptionsBuilder.SCALETEMPO_STRIDE_MS *
+            LibVlcOptionsBuilder.SCALETEMPO_OVERLAP_RATIO.toFloat()
+        assertTrue("Overlap ($overlapMs ms) must exceed 12.5ms (80Hz male vocal cycle)", overlapMs >= 14.0f)
+        assertTrue("Search window must exceed 15ms for phase-locked WSOLA correlation", LibVlcOptionsBuilder.SCALETEMPO_SEARCH_MS >= 16)
+    }
+
+    @Test
+    fun `music time stretch policy forces unity pitch, deduplicates micro deltas, and disables offload playback params`() {
+        val p15 = MusicAudioTimeStretchPolicy.buildPlaybackParameters(1.5f)
+        assertEquals(1.5f, p15.speed, 0.0001f)
+        assertEquals(1.0f, p15.pitch, 0.0f)
+
+        val p40 = MusicAudioTimeStretchPolicy.buildPlaybackParameters(4.0f)
+        assertEquals(4.0f, p40.speed, 0.0001f)
+        assertEquals(1.0f, p40.pitch, 0.0f)
+
+        assertFalse(MusicAudioTimeStretchPolicy.shouldApplySpeedUpdate(2.0f, 2.002f))
+        assertTrue(MusicAudioTimeStretchPolicy.shouldApplySpeedUpdate(2.0f, 2.25f))
+        assertTrue(MusicAudioTimeStretchPolicy.shouldApplySpeedUpdate(Float.NaN, 1.0f))
+
+        // Verify sink constructs cleanly on Android context
+        val sink = MusicAudioTimeStretchPolicy.createMusicAudioSink(app)
+        assertTrue(sink.supportsFormat(
+            androidx.media3.common.Format.Builder()
+                .setSampleMimeType(androidx.media3.common.MimeTypes.AUDIO_RAW)
+                .setSampleRate(48_000)
+                .setChannelCount(2)
+                .setPcmEncoding(C.ENCODING_PCM_16BIT)
+                .build()
+        ))
+    }
+
+    @Test
+    fun `sonic audio processor preserves 125Hz vocal fundamental pitch and scales duration cleanly from 0_75x to 4_0x`() {
+        val sampleRate = 48_000
+        val channels = 2
+        val fundamentalHz = 125.0
+        val durationSec = 1.6
+        val inputFrames = (sampleRate * durationSec).toInt()
+        val inputSamples = ShortArray(inputFrames * channels)
+        for (i in 0 until inputFrames) {
+            val t = i.toDouble() / sampleRate.toDouble()
+            // Rich multi-harmonic speech-like periodic waveform (f0=125Hz + 2f0 + 3f0)
+            val sig = (0.55 * sin(2.0 * PI * fundamentalHz * t) +
+                0.28 * sin(2.0 * PI * 2.0 * fundamentalHz * t) +
+                0.14 * sin(2.0 * PI * 3.0 * fundamentalHz * t)) * 18_000.0
+            val sample = sig.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            inputSamples[i * 2] = sample
+            inputSamples[i * 2 + 1] = sample
+        }
+
+        // At 1.0x speed and 1.0x pitch, SonicAudioProcessor reports isActive() == false (bit-exact bypass)
+        val bypassProcessor = SonicAudioProcessor().apply {
+            setSpeed(1.0f)
+            setPitch(1.0f)
+            configure(AudioProcessor.AudioFormat(sampleRate, channels, C.ENCODING_PCM_16BIT))
+        }
+        assertFalse("SonicAudioProcessor must bypass bit-exactly at 1.0x", bypassProcessor.isActive)
+
+        val speeds = listOf(0.75f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f)
+        for (speed in speeds) {
+            val processor = SonicAudioProcessor()
+            processor.setSpeed(speed)
+            processor.setPitch(1.0f)
+            processor.configure(AudioProcessor.AudioFormat(sampleRate, channels, C.ENCODING_PCM_16BIT))
+            assertTrue("SonicAudioProcessor must be active at ${speed}x", processor.isActive)
+            processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+
+            val inBuf = ByteBuffer.allocateDirect(inputSamples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+            for (s in inputSamples) inBuf.putShort(s)
+            inBuf.flip()
+
+            val outMono = ArrayList<Short>(inputFrames)
+            val chunkBytes = 4096 * channels * 2
+            while (inBuf.hasRemaining()) {
+                val sliceSize = minOf(chunkBytes, inBuf.remaining())
+                val slice = inBuf.slice().order(ByteOrder.LITTLE_ENDIAN)
+                slice.limit(sliceSize)
+                processor.queueInput(slice)
+                inBuf.position(inBuf.position() + sliceSize)
+                drainSonicMono(processor, outMono)
+            }
+            processor.queueEndOfStream()
+            while (!processor.isEnded) {
+                drainSonicMono(processor, outMono)
+                if (processor.isEnded) break
+                val tail = processor.getOutput()
+                if (!tail.hasRemaining()) break
+                appendMonoFromStereo(tail, outMono)
+            }
+            drainSonicMono(processor, outMono)
+
+            val expectedFrames = inputFrames / speed.toDouble()
+            val ratio = outMono.size.toDouble() / expectedFrames
+            assertTrue(
+                "Output duration ratio at ${speed}x out of bounds: $ratio (out=${outMono.size}, expected=$expectedFrames)",
+                ratio in 0.90..1.10
+            )
+
+            // Verify signal RMS energy retained and fundamental pitch invariant near 125 Hz (not speed * 125 Hz)
+            val midStart = outMono.size / 4
+            val window = minOf(8192, outMono.size - midStart)
+            assertTrue("Output too short at ${speed}x: ${outMono.size}", window >= 4096)
+
+            var sumSq = 0.0
+            for (i in midStart until midStart + window) {
+                val v = outMono[i].toDouble()
+                sumSq += v * v
+            }
+            val rms = sqrt(sumSq / window)
+            assertTrue("Audio collapsed/silenced at ${speed}x: rms=$rms", rms > 2_000.0)
+
+            val f0Peak = dominantFrequencyHz(outMono, midStart, window, sampleRate, minHz = 80.0, maxHz = 600.0)
+            assertTrue(
+                "Vocal fundamental shifted abnormally at ${speed}x! Expected ~125Hz, measured ${f0Peak}Hz",
+                abs(f0Peak - fundamentalHz) <= 8.0
+            )
+        }
+    }
+
+    private fun drainSonicMono(processor: SonicAudioProcessor, outMono: MutableList<Short>) {
+        while (true) {
+            val out = processor.getOutput()
+            if (!out.hasRemaining()) break
+            appendMonoFromStereo(out, outMono)
+        }
+    }
+
+    private fun appendMonoFromStereo(buf: ByteBuffer, outMono: MutableList<Short>) {
+        val sb = buf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        while (sb.remaining() >= 2) {
+            val left = sb.get()
+            sb.get() // right
+            outMono.add(left)
+        }
+        buf.position(buf.limit())
+    }
+
+    private fun dominantFrequencyHz(
+        samples: List<Short>,
+        offset: Int,
+        length: Int,
+        sampleRate: Int,
+        minHz: Double,
+        maxHz: Double
+    ): Double {
+        var bestHz = minHz
+        var bestMag = -1.0
+        var f = minHz
+        while (f <= maxHz) {
+            var re = 0.0
+            var im = 0.0
+            val w = 2.0 * PI * f / sampleRate.toDouble()
+            for (n in 0 until length) {
+                val s = samples[offset + n].toDouble()
+                re += s * cos(w * n)
+                im -= s * sin(w * n)
+            }
+            val mag = re * re + im * im
+            if (mag > bestMag) {
+                bestMag = mag
+                bestHz = f
+            }
+            f += 2.0
+        }
+        return bestHz
     }
 }
