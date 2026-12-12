@@ -179,7 +179,9 @@ class PlayerViewModel @JvmOverloads constructor(
 
     private var attachedTextureViewRef: WeakReference<TextureView>? = null
 
+    @Volatile
     private var primaryExternalCues: List<ParsedSubtitleCue> = emptyList()
+    @Volatile
     private var secondaryExternalCues: List<ParsedSubtitleCue> = emptyList()
     private var primaryEmbeddedExtractJob: Job? = null
     private var secondaryEmbeddedExtractJob: Job? = null
@@ -835,7 +837,10 @@ class PlayerViewModel @JvmOverloads constructor(
                     } ?: SubtitleSource.None
                 } else currentPrimary
 
-                if (!currentState.primarySubtitleEnabled &&
+                val hasControllerActiveSubtitle = tracks.activeSubtitleTrackId != -1 ||
+                    tracks.subtitleTracks.any { it.isSelected }
+                if (hasControllerActiveSubtitle &&
+                    !currentState.primarySubtitleEnabled &&
                     currentState.primarySubtitleSource is SubtitleSource.None &&
                     !(currentState.secondarySubtitleEnabled && currentState.secondarySubtitleSource is SubtitleSource.Embedded)
                 ) {
@@ -1415,23 +1420,25 @@ class PlayerViewModel @JvmOverloads constructor(
         controller.seekTo(clamped, fast = true)
 
         _uiState.update { state ->
-            val immediatePrimary = if (state.primarySubtitleEnabled && state.primarySubtitleSource is SubtitleSource.External) {
-                SubtitleParser.getActiveTextAt(primaryExternalCues, clamped, state.primarySubtitleDelayMs)
+            val primaryFrame = if (state.primarySubtitleEnabled && primaryExternalCues.isNotEmpty()) {
+                computeActiveCueFrame(true, primaryExternalCues, clamped, state.primarySubtitleDelayMs)
             } else {
-                state.primarySubtitleText
+                ActiveSubtitleCueFrame(state.primarySubtitleText, state.primarySubtitleAssStyle)
             }
-            val immediateSecondary = if (state.secondarySubtitleEnabled && state.secondarySubtitleSource is SubtitleSource.External) {
-                SubtitleParser.getActiveTextAt(secondaryExternalCues, clamped, state.secondarySubtitleDelayMs)
+            val secondaryFrame = if (state.secondarySubtitleEnabled && secondaryExternalCues.isNotEmpty()) {
+                computeActiveCueFrame(true, secondaryExternalCues, clamped, state.secondarySubtitleDelayMs)
             } else {
-                state.secondarySubtitleText
+                ActiveSubtitleCueFrame(state.secondarySubtitleText, state.secondarySubtitleAssStyle)
             }
             state.copy(
                 currentPositionMs = clamped,
                 bufferedPositionMs = bufferedRaw.coerceAtLeast(clamped),
                 durationMs = dur,
                 isSeekable = true,
-                primarySubtitleText = immediatePrimary,
-                secondarySubtitleText = immediateSecondary
+                primarySubtitleText = primaryFrame.text,
+                primarySubtitleAssStyle = primaryFrame.assStyle,
+                secondarySubtitleText = secondaryFrame.text,
+                secondarySubtitleAssStyle = secondaryFrame.assStyle
             )
         }
         syncSessionMetadataAndState(controller)
@@ -1759,6 +1766,65 @@ class PlayerViewModel @JvmOverloads constructor(
         startEmbeddedTrackExtractionOrFallback(slot, track)
     }
 
+    private fun applyExtractedEmbeddedTrack(
+        slot: SubtitleSlot,
+        mediaUri: String,
+        track: SubtitleTrackInfo,
+        extracted: ExtractedEmbeddedTrack
+    ): Boolean {
+        val currentState = _uiState.value
+        val expectedKey = "embedded:${track.trackIndex}"
+        val currentSlotSource = if (slot == SubtitleSlot.PRIMARY) {
+            currentState.primarySubtitleSource
+        } else {
+            currentState.secondarySubtitleSource
+        }
+        if (currentState.uri != mediaUri || currentSlotSource.stableIdentityKey() != expectedKey) {
+            return false
+        }
+
+        val pos = _videoController?.currentPositionMs?.coerceAtLeast(0L) ?: currentState.currentPositionMs
+        val updatedEmbeddedSource = (currentSlotSource as? SubtitleSource.Embedded)?.copy(
+            isAssSsa = currentSlotSource.isAssSsa || extracted.isAssSsa,
+            mimeType = currentSlotSource.mimeType.ifBlank { extracted.mimeType }
+        ) ?: currentSlotSource
+
+        if (slot == SubtitleSlot.PRIMARY) {
+            primaryExternalCues = extracted.cues
+            val frame = computeActiveCueFrame(
+                currentState.primarySubtitleEnabled,
+                extracted.cues,
+                pos,
+                currentState.primarySubtitleDelayMs
+            )
+            _uiState.update {
+                it.copy(
+                    primarySubtitleSource = updatedEmbeddedSource,
+                    primarySubtitleText = frame.text,
+                    primarySubtitleAssStyle = frame.assStyle
+                )
+            }
+        } else {
+            secondaryExternalCues = extracted.cues
+            val frame = computeActiveCueFrame(
+                currentState.secondarySubtitleEnabled,
+                extracted.cues,
+                pos,
+                currentState.secondarySubtitleDelayMs
+            )
+            _uiState.update {
+                it.copy(
+                    secondarySubtitleSource = updatedEmbeddedSource,
+                    secondarySubtitleText = frame.text,
+                    secondarySubtitleAssStyle = frame.assStyle
+                )
+            }
+        }
+        // Disable LibVLC native SPU so DualSubtitleOverlay renders the styled cues cleanly without overlap
+        syncNativeSpuRouting()
+        return true
+    }
+
     private fun startEmbeddedTrackExtractionOrFallback(slot: SubtitleSlot, track: SubtitleTrackInfo) {
         val mediaUri = _uiState.value.uri
         val isOnline = _uiState.value.isOnline
@@ -1773,68 +1839,30 @@ class PlayerViewModel @JvmOverloads constructor(
             return
         }
 
+        val allTracksSnapshot = _uiState.value.embeddedSubtitleTracks
+        val startPosMs = _videoController?.currentPositionMs?.coerceAtLeast(0L)
+            ?: _uiState.value.currentPositionMs.coerceAtLeast(0L)
+
         val job = viewModelScope.launch {
             val extracted = EmbeddedSubtitleExtractor.extractForTrack(
                 context = appContext,
                 mediaUri = mediaUri,
                 targetTrack = track,
-                isOnline = isOnline
+                isOnline = isOnline,
+                allSubtitleTracks = allTracksSnapshot,
+                initialPositionMs = startPosMs,
+                onProgress = { partialTrack ->
+                    withContext(Dispatchers.Main.immediate) {
+                        applyExtractedEmbeddedTrack(slot, mediaUri, track, partialTrack)
+                    }
+                }
             )
             if (extracted == null || extracted.cues.isEmpty()) {
                 // Keep native SPU fallback active
                 syncNativeSpuRouting()
                 return@launch
             }
-            val currentState = _uiState.value
-            val expectedKey = "embedded:${track.trackIndex}"
-            val currentSlotSource = if (slot == SubtitleSlot.PRIMARY) {
-                currentState.primarySubtitleSource
-            } else {
-                currentState.secondarySubtitleSource
-            }
-            if (currentState.uri != mediaUri || currentSlotSource.stableIdentityKey() != expectedKey) {
-                return@launch
-            }
-
-            val pos = _videoController?.currentPositionMs?.coerceAtLeast(0L) ?: currentState.currentPositionMs
-            val updatedEmbeddedSource = (currentSlotSource as? SubtitleSource.Embedded)?.copy(
-                isAssSsa = currentSlotSource.isAssSsa || extracted.isAssSsa,
-                mimeType = currentSlotSource.mimeType.ifBlank { extracted.mimeType }
-            ) ?: currentSlotSource
-
-            if (slot == SubtitleSlot.PRIMARY) {
-                primaryExternalCues = extracted.cues
-                val frame = computeActiveCueFrame(
-                    currentState.primarySubtitleEnabled,
-                    extracted.cues,
-                    pos,
-                    currentState.primarySubtitleDelayMs
-                )
-                _uiState.update {
-                    it.copy(
-                        primarySubtitleSource = updatedEmbeddedSource,
-                        primarySubtitleText = frame.text,
-                        primarySubtitleAssStyle = frame.assStyle
-                    )
-                }
-            } else {
-                secondaryExternalCues = extracted.cues
-                val frame = computeActiveCueFrame(
-                    currentState.secondarySubtitleEnabled,
-                    extracted.cues,
-                    pos,
-                    currentState.secondarySubtitleDelayMs
-                )
-                _uiState.update {
-                    it.copy(
-                        secondarySubtitleSource = updatedEmbeddedSource,
-                        secondarySubtitleText = frame.text,
-                        secondarySubtitleAssStyle = frame.assStyle
-                    )
-                }
-            }
-            // Disable LibVLC native SPU so DualSubtitleOverlay renders the styled cues cleanly without overlap
-            syncNativeSpuRouting()
+            applyExtractedEmbeddedTrack(slot, mediaUri, track, extracted)
         }
 
         if (slot == SubtitleSlot.PRIMARY) {
@@ -2269,6 +2297,12 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun updateSubtitleStyle(slot: SubtitleSlot, style: SubtitleStyleConfig) {
+        val currentState = _uiState.value
+        val prevStyle = if (slot == SubtitleSlot.PRIMARY) {
+            currentState.primarySubtitleStyle
+        } else {
+            currentState.secondarySubtitleStyle
+        }
         val normalized = style.copy(
             fontSizeSp = style.fontSizeSp.coerceIn(
                 SubtitleStyleConfig.MIN_FONT_SIZE_SP,
@@ -2278,6 +2312,32 @@ class PlayerViewModel @JvmOverloads constructor(
             shadowIntensity = style.shadowIntensity.coerceIn(0f, 1f),
             verticalPositionFraction = style.verticalPositionFraction.coerceIn(0.06f, 0.94f)
         )
+
+        // When customizing text color/weight/italic/alignment on an active ASS/SSA subtitle track,
+        // automatically enable ASS/SSA override so the user's customization takes visible effect immediately.
+        val slotSource = if (slot == SubtitleSlot.PRIMARY) {
+            currentState.primarySubtitleSource
+        } else {
+            currentState.secondarySubtitleSource
+        }
+        val slotAssMeta = if (slot == SubtitleSlot.PRIMARY) {
+            currentState.primarySubtitleAssStyle
+        } else {
+            currentState.secondarySubtitleAssStyle
+        }
+        val isSlotAss = when (slotSource) {
+            is SubtitleSource.Embedded -> slotSource.isAssSsa
+            is SubtitleSource.External -> slotSource.isAssSsa
+            SubtitleSource.None -> false
+        } || (slotAssMeta?.isAssSsa == true)
+        val editedAssOverriddenProperty = normalized.textColorArgb != prevStyle.textColorArgb ||
+            normalized.fontWeight != prevStyle.fontWeight ||
+            normalized.isItalic != prevStyle.isItalic ||
+            normalized.textAlignment != prevStyle.textAlignment
+        if (isSlotAss && editedAssOverriddenProperty && !currentState.preferences.overrideAssSsaSubtitles) {
+            setOverrideAssSsaSubtitles(true)
+        }
+
         if (slot == SubtitleSlot.PRIMARY) {
             pendingPrimaryStyle = normalized
             _uiState.update { it.copy(primarySubtitleStyle = normalized) }
@@ -2303,6 +2363,19 @@ class PlayerViewModel @JvmOverloads constructor(
             _uiState.value.secondarySubtitleStyle
         }
         updateSubtitleStyle(slot, current.copy(verticalPositionFraction = clamped))
+    }
+
+    fun updateSubtitleFontSize(slot: SubtitleSlot, fontSizeSp: Float) {
+        val clamped = fontSizeSp.coerceIn(
+            SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+            SubtitleStyleConfig.MAX_FONT_SIZE_SP
+        )
+        val current = if (slot == SubtitleSlot.PRIMARY) {
+            _uiState.value.primarySubtitleStyle
+        } else {
+            _uiState.value.secondarySubtitleStyle
+        }
+        updateSubtitleStyle(slot, current.copy(fontSizeSp = clamped))
     }
 
     fun resetSubtitleStyle(slot: SubtitleSlot) {

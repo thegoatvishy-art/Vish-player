@@ -36,8 +36,10 @@ import org.videolan.libvlc.interfaces.IVLCVout
 import java.io.Closeable
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -233,8 +235,8 @@ object LibVlcOptionsBuilder {
             "--android-display-chroma=RV32",
             "--quiet",
             "--verbose=-1",
-            "--drop-late-frames",
-            "--skip-frames",
+            "--no-drop-late-frames",
+            "--no-skip-frames",
             "--http-reconnect",
             "--avcodec-threads=$avcodecThreads",
             "--file-caching=$fileCachingMs",
@@ -709,6 +711,7 @@ class RealLibVlcVideoController(
     private var lastWindowH: Int = 0
     private var pendingInitialSeekMs: Long = 0L
     private var suppressAutoPlayOnceReady: Boolean = false
+    private var videoSuspendedForBackgroundDetach: Boolean = false
 
     // Seek tracking state to prevent stale in-flight TimeChanged events from reverting SeekBar
     @Volatile
@@ -753,6 +756,23 @@ class RealLibVlcVideoController(
                 if (!mp.isReleased && currentMedia != null && !mp.isPlaying) {
                     runCatching { mp.play() }
                 }
+            }
+        }
+    }
+
+    private val initialSeekFallbackRunnable = Runnable {
+        val targetSeekMs: Long
+        val mp: MediaPlayer?
+        synchronized(stateLock) {
+            if (isReleased) return@Runnable
+            targetSeekMs = pendingInitialSeekMs
+            pendingInitialSeekMs = 0L
+            mp = mediaPlayer
+        }
+        if (targetSeekMs > 1500L && mp != null && !mp.isReleased && mp.isSeekable) {
+            val livePos = runCatching { mp.time }.getOrDefault(0L).coerceAtLeast(0L)
+            if (livePos < targetSeekMs - 3000L) {
+                seekTo(targetSeekMs, fast = true)
             }
         }
     }
@@ -938,6 +958,7 @@ class RealLibVlcVideoController(
         val gen = prepareGeneration.incrementAndGet()
         pendingCoalescedSeekMs.set(-1L)
         mainHandler.removeCallbacks(surfaceReadyFallbackRunnable)
+        mainHandler.removeCallbacks(initialSeekFallbackRunnable)
 
         synchronized(stateLock) {
             currentRequest = request
@@ -954,6 +975,7 @@ class RealLibVlcVideoController(
             lifecycleState = VideoPlaybackLifecycleState.OPENING
             pendingInitialSeekMs = request.startPositionMs.coerceAtLeast(0L)
             suppressAutoPlayOnceReady = !request.playWhenReady
+            videoSuspendedForBackgroundDetach = false
             pendingSeekDispatchTimeMs = -1L
             pendingSeekPrePosMs = -1L
             pendingPlayAfterSurfaceReady = false
@@ -978,11 +1000,13 @@ class RealLibVlcVideoController(
             val mp = mediaPlayer ?: return@submitVlcTask
             if (mp.isReleased) return@submitVlcTask
 
-            // Stop previous playback & release old Media/FD off the Main thread
-            if (mp.isPlaying) {
+            // Always stop active/paused/opening playback BEFORE clearing Media & closing FDs
+            // so MediaCodec OutThread halts cleanly without mid-stream buffer cancellations.
+            val hadPriorMedia = synchronized(stateLock) { currentMedia != null || activeDescriptor != null }
+            if (mp.isPlaying || hadPriorMedia || mp.media != null) {
                 runCatching { mp.stop() }
             }
-            closeActiveMediaOnWorker()
+            closeActiveMediaOnWorker(mp)
 
             if (isReleased || prepareGeneration.get() != gen) return@submitVlcTask
 
@@ -1184,6 +1208,7 @@ class RealLibVlcVideoController(
         val target = positionMs.coerceAtLeast(0L)
         val prePos = currentPositionMs
         pendingInitialSeekMs = 0L
+        mainHandler.removeCallbacks(initialSeekFallbackRunnable)
         pendingSeekPrePosMs = prePos
         pendingSeekDispatchTimeMs = target
         pendingSeekDispatchElapsedMs = SystemClock.elapsedRealtime()
@@ -1363,10 +1388,23 @@ class RealLibVlcVideoController(
     override fun attachTextureView(textureView: TextureView) {
         if (isReleased) return
         var shouldStartPlay = false
+        var shouldRestoreVideoTrack = false
         synchronized(stateLock) {
             attachedTextureView = textureView
             val mp = mediaPlayer ?: return
             shouldStartPlay = bindTextureViewToPlayerOnMainLocked(mp, textureView)
+            if (videoSuspendedForBackgroundDetach) {
+                videoSuspendedForBackgroundDetach = false
+                shouldRestoreVideoTrack = true
+            }
+        }
+        if (shouldRestoreVideoTrack) {
+            submitVlcTask {
+                val mp = mediaPlayer ?: return@submitVlcTask
+                if (!mp.isReleased) {
+                    runCatching { mp.setVideoTrackEnabled(true) }
+                }
+            }
         }
         if (shouldStartPlay) {
             val gen = prepareGeneration.get()
@@ -1381,6 +1419,8 @@ class RealLibVlcVideoController(
     }
 
     override fun detachTextureView(textureView: TextureView) {
+        val mpToDetach: MediaPlayer?
+        val wasPlayingVideo: Boolean
         synchronized(stateLock) {
             if (attachedTextureView !== textureView) return
             attachedTextureView = null
@@ -1388,13 +1428,33 @@ class RealLibVlcVideoController(
             surfacesReady = false
             lastWindowW = 0
             lastWindowH = 0
-            val mp = mediaPlayer ?: return
-            if (!mp.isReleased) {
-                runCatching {
-                    mp.vlcVout.removeCallback(voutCallback)
-                    if (mp.vlcVout.areViewsAttached()) {
-                        mp.vlcVout.detachViews()
-                    }
+            mpToDetach = mediaPlayer
+            wasPlayingVideo = !isReleased && mpToDetach != null && !mpToDetach.isReleased &&
+                (isPlaying || playWhenReady || lifecycleState == VideoPlaybackLifecycleState.BUFFERING ||
+                    lifecycleState == VideoPlaybackLifecycleState.OPENING)
+            if (wasPlayingVideo) {
+                videoSuspendedForBackgroundDetach = true
+            }
+        }
+        val mp = mpToDetach ?: return
+        if (isReleased || mp.isReleased) {
+            // Active release() owns vout detach after mp.stop() completes on vlcExecutor.
+            return
+        }
+        if (wasPlayingVideo) {
+            // Background audio play remains active while screen exits: disable video decoding
+            // cleanly on vlcExecutor before detaching views so MediaCodec isn't left dangling.
+            submitVlcTask {
+                if (!mp.isReleased) {
+                    runCatching { mp.setVideoTrackEnabled(false) }
+                }
+                detachVlcVoutSynchronized(mp, detachSurfaceOnMain = true)
+            }
+        } else {
+            runCatching {
+                mp.vlcVout.removeCallback(voutCallback)
+                if (mp.vlcVout.areViewsAttached()) {
+                    mp.vlcVout.detachViews()
                 }
             }
         }
@@ -1443,13 +1503,14 @@ class RealLibVlcVideoController(
             lifecycleState = VideoPlaybackLifecycleState.IDLE
         }
         mainHandler.removeCallbacks(surfaceReadyFallbackRunnable)
+        mainHandler.removeCallbacks(initialSeekFallbackRunnable)
         focusController.onPlaybackStopped(abandonFocus = true)
         submitVlcTask {
             val mp = mediaPlayer
             if (mp != null && !mp.isReleased) {
                 runCatching { mp.stop() }
             }
-            closeActiveMediaOnWorker()
+            closeActiveMediaOnWorker(mp)
         }
     }
 
@@ -1466,6 +1527,7 @@ class RealLibVlcVideoController(
         val vlcToCheck: LibVLC?
         synchronized(stateLock) {
             pendingPlayAfterSurfaceReady = false
+            videoSuspendedForBackgroundDetach = false
             surfacesReady = false
             attachedTextureView = null
             boundMediaPlayerForSurface = null
@@ -1478,24 +1540,24 @@ class RealLibVlcVideoController(
             libVlc = null
         }
 
-        // Detach views on the caller thread (Main) so TextureView listener is unregistered cleanly
         if (mpToRelease != null && !mpToRelease.isReleased) {
-            runCatching {
-                mpToRelease.setEventListener(null)
-                mpToRelease.vlcVout.removeCallback(voutCallback)
-                if (mpToRelease.vlcVout.areViewsAttached()) {
-                    mpToRelease.vlcVout.detachViews()
-                }
-            }
+            runCatching { mpToRelease.setEventListener(null) }
         }
 
-        // Tear down native MediaPlayer & close Media/FD off the Main thread; preserve shared warm LibVLC!
+        // Strict teardown order off Main: stop() active MediaCodec decoding BEFORE closing Media/FD
+        // and BEFORE detaching vlcVout views, preventing "client does not own the buffer" and
+        // "Pending dequeue output buffer request cancelled" races. Preserve warm shared LibVLC.
         runCatching {
             vlcExecutor.execute {
-                closeActiveMediaOnWorker()
                 if (mpToRelease != null && !mpToRelease.isReleased) {
-                    runCatching { mpToRelease.stop() }
-                    runCatching { mpToRelease.release() }
+                    LibVlcTeardownSequence.teardownPlayer(
+                        stopPlayer = { mpToRelease.stop() },
+                        closeMediaAndDescriptor = { closeActiveMediaOnWorker(mpToRelease) },
+                        detachViews = { detachVlcVoutSynchronized(mpToRelease, detachSurfaceOnMain = true) },
+                        releasePlayer = { mpToRelease.release() }
+                    )
+                } else {
+                    closeActiveMediaOnWorker(null)
                 }
                 if (vlcToCheck != null && !vlcToCheck.isReleased && !LibVlcRuntimeHost.isSharedInstance(vlcToCheck)) {
                     runCatching { vlcToCheck.release() }
@@ -1572,7 +1634,7 @@ class RealLibVlcVideoController(
         return shouldStartPlay
     }
 
-    private fun closeActiveMediaOnWorker() {
+    private fun closeActiveMediaOnWorker(targetMp: MediaPlayer? = mediaPlayer) {
         val mediaToClose: Media?
         val fdToClose: Closeable?
         synchronized(stateLock) {
@@ -1581,17 +1643,51 @@ class RealLibVlcVideoController(
             fdToClose = activeDescriptor
             activeDescriptor = null
         }
-        runCatching { mediaPlayer?.takeIf { !it.isReleased }?.media = null }
+        runCatching { targetMp?.takeIf { !it.isReleased }?.media = null }
         runCatching { mediaToClose?.release() }
         runCatching { fdToClose?.close() }
     }
 
+    private fun detachVlcVoutSynchronized(mp: MediaPlayer, detachSurfaceOnMain: Boolean) {
+        if (mp.isReleased) return
+        val detachAction = {
+            if (!mp.isReleased) {
+                runCatching {
+                    mp.vlcVout.removeCallback(voutCallback)
+                    if (mp.vlcVout.areViewsAttached()) {
+                        mp.vlcVout.detachViews()
+                    }
+                }
+            }
+        }
+        if (detachSurfaceOnMain && Looper.myLooper() != Looper.getMainLooper()) {
+            val latch = CountDownLatch(1)
+            val posted = mainHandler.post {
+                try {
+                    detachAction()
+                } finally {
+                    latch.countDown()
+                }
+            }
+            if (posted) {
+                val completed = runCatching { latch.await(300L, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+                if (!completed) {
+                    detachAction()
+                }
+            } else {
+                detachAction()
+            }
+        } else {
+            detachAction()
+        }
+    }
+
     private fun releaseMediaPlayerOnWorker(detachSurfaceOnMain: Boolean) {
-        closeActiveMediaOnWorker()
         val oldMp: MediaPlayer?
         val oldVlc: LibVLC?
         synchronized(stateLock) {
             surfacesReady = false
+            videoSuspendedForBackgroundDetach = false
             boundMediaPlayerForSurface = null
             lastWindowW = 0
             lastWindowH = 0
@@ -1602,27 +1698,14 @@ class RealLibVlcVideoController(
         }
         if (oldMp != null && !oldMp.isReleased) {
             runCatching { oldMp.setEventListener(null) }
-            if (detachSurfaceOnMain && Looper.myLooper() != Looper.getMainLooper()) {
-                mainHandler.post {
-                    if (!oldMp.isReleased) {
-                        runCatching {
-                            oldMp.vlcVout.removeCallback(voutCallback)
-                            if (oldMp.vlcVout.areViewsAttached()) {
-                                oldMp.vlcVout.detachViews()
-                            }
-                        }
-                    }
-                }
-            } else {
-                runCatching {
-                    oldMp.vlcVout.removeCallback(voutCallback)
-                    if (oldMp.vlcVout.areViewsAttached()) {
-                        oldMp.vlcVout.detachViews()
-                    }
-                }
-            }
-            runCatching { oldMp.stop() }
-            runCatching { oldMp.release() }
+            LibVlcTeardownSequence.teardownPlayer(
+                stopPlayer = { oldMp.stop() },
+                closeMediaAndDescriptor = { closeActiveMediaOnWorker(oldMp) },
+                detachViews = { detachVlcVoutSynchronized(oldMp, detachSurfaceOnMain) },
+                releasePlayer = { oldMp.release() }
+            )
+        } else {
+            closeActiveMediaOnWorker(null)
         }
         if (oldVlc != null && !oldVlc.isReleased && !LibVlcRuntimeHost.isSharedInstance(oldVlc)) {
             runCatching { oldVlc.release() }
@@ -1686,9 +1769,10 @@ class RealLibVlcVideoController(
                     currentPositionMs = livePos
                 }
                 val initSeek = pendingInitialSeekMs
-                if (initSeek > 1500L && livePos < initSeek - 2000L && mp.isSeekable) {
-                    pendingInitialSeekMs = 0L
-                    seekTo(initSeek, fast = true)
+                mainHandler.removeCallbacks(initialSeekFallbackRunnable)
+                if (initSeek > 1500L && livePos < initSeek - 3000L && mp.isSeekable) {
+                    // Wait briefly for :start-time PTS sync before triggering a MediaCodec flush seek.
+                    mainHandler.postDelayed(initialSeekFallbackRunnable, START_TIME_FALLBACK_DELAY_MS)
                 } else if (initSeek > 0L) {
                     pendingInitialSeekMs = 0L
                 }
@@ -1784,16 +1868,8 @@ class RealLibVlcVideoController(
             }
             MediaPlayer.Event.SeekableChanged -> {
                 isSeekable = seekable
-                val initSeek = pendingInitialSeekMs
-                if (isSeekable && initSeek > 1500L) {
-                    val livePos = mp.time.coerceAtLeast(0L)
-                    if (livePos < initSeek - 2000L) {
-                        pendingInitialSeekMs = 0L
-                        seekTo(initSeek, fast = true)
-                    } else {
-                        pendingInitialSeekMs = 0L
-                    }
-                }
+                // Do not seek here: :start-time handles initial resume cleanly without flushing
+                // AMediaCodec mid-opening; Playing verifies landing position after PTS sync.
                 emitStateChanged()
             }
             MediaPlayer.Event.ESAdded,
@@ -1965,6 +2041,7 @@ class RealLibVlcVideoController(
 
     companion object {
         private const val SURFACE_READY_FALLBACK_MS = 350L
+        private const val START_TIME_FALLBACK_DELAY_MS = 140L
         private const val STALE_PRE_SEEK_GUARD_MS = 1_500L
 
         @VisibleForTesting
@@ -1983,5 +2060,20 @@ class RealLibVlcVideoController(
             val nearPreSeek = abs(tickPosMs - preSeekPosMs) <= 1_200L
             return seekDistance > 2_500L && nearPreSeek
         }
+    }
+}
+
+@VisibleForTesting
+internal object LibVlcTeardownSequence {
+    fun teardownPlayer(
+        stopPlayer: () -> Unit,
+        closeMediaAndDescriptor: () -> Unit,
+        detachViews: () -> Unit,
+        releasePlayer: () -> Unit
+    ) {
+        runCatching(stopPlayer)
+        runCatching(closeMediaAndDescriptor)
+        runCatching(detachViews)
+        runCatching(releasePlayer)
     }
 }

@@ -4,7 +4,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,23 +20,33 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -50,6 +64,9 @@ import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.SubtitleTextAlignment
 import com.example.player.SubtitleFontScanner
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -150,10 +167,10 @@ object DualSubtitleLayoutMath {
             val primaryBottom = primaryTop + primaryHeightPx
             val secondaryBottom = secondaryTop + secondaryHeightPx
 
-            // If secondary is placed near primary (overlapping OR default/close band), snap cleanly with tight gapPx
+            // If secondary is overlapping OR directly adjacent (default/tight band), snap cleanly with tight gapPx
             val overlaps = secondaryTop < primaryBottom + gapPx && secondaryBottom + gapPx > primaryTop
-            val closeAbove = secondaryBottom <= primaryTop && (primaryTop - secondaryBottom) < (containerHeightPx * 0.08f)
-            val closeBelow = secondaryTop >= primaryBottom && (secondaryTop - primaryBottom) < (containerHeightPx * 0.08f)
+            val closeAbove = secondaryBottom <= primaryTop && (primaryTop - secondaryBottom) < (containerHeightPx * 0.035f)
+            val closeBelow = secondaryTop >= primaryBottom && (secondaryTop - primaryBottom) < (containerHeightPx * 0.035f)
 
             if (overlaps || closeAbove || closeBelow) {
                 val preferAbove = secondaryFraction <= primaryFraction
@@ -171,6 +188,97 @@ object DualSubtitleLayoutMath {
         }
 
         return primaryTop to secondaryTop
+    }
+}
+
+/**
+ * Pure hit-testing & conflict-resolution math shared between standalone [DualSubtitleOverlay]
+ * and unified [PlayerGestureOverlay] so single-finger long-press drags and two-finger pinches
+ * on/around Primary or Secondary subtitle boxes target the exact subtitle independently without
+ * accidentally triggering video zoom, seek, speed boost, brightness, or volume gestures.
+ */
+object SubtitleGestureHitMath {
+    const val MIN_FRACTION: Float = 0.06f
+    const val MAX_FRACTION: Float = 0.94f
+
+    fun clampVerticalFraction(fraction: Float): Float = fraction.coerceIn(MIN_FRACTION, MAX_FRACTION)
+
+    fun clampFontSizeSp(fontSizeSp: Float): Float = fontSizeSp.coerceIn(
+        SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+        SubtitleStyleConfig.MAX_FONT_SIZE_SP
+    )
+
+    fun scaleFontSize(currentSp: Float, zoomFactor: Float): Float {
+        if (!zoomFactor.isFinite() || zoomFactor <= 0f) return clampFontSizeSp(currentSp)
+        return clampFontSizeSp(currentSp * zoomFactor.coerceIn(0.85f, 1.18f))
+    }
+
+    fun Rect.containsPointPadded(pos: Offset, hPadPx: Float, vPadPx: Float): Boolean {
+        return pos.x >= (left - hPadPx) &&
+            pos.x <= (right + hPadPx) &&
+            pos.y >= (top - vPadPx) &&
+            pos.y <= (bottom + vPadPx)
+    }
+
+    fun hitTestSingleFinger(
+        bounds: Map<SubtitleSlot, Rect>,
+        position: Offset,
+        hPadPx: Float,
+        vPadPx: Float
+    ): SubtitleSlot? {
+        if (bounds.isEmpty()) return null
+        // 1. Exact box match first
+        bounds[SubtitleSlot.PRIMARY]?.let { rect ->
+            if (rect.contains(position)) return SubtitleSlot.PRIMARY
+        }
+        bounds[SubtitleSlot.SECONDARY]?.let { rect ->
+            if (rect.contains(position)) return SubtitleSlot.SECONDARY
+        }
+        // 2. Padded hit target (>=48dp ergonomic zone); choose closest vertical center on tie
+        val candidates = bounds.entries.filter { (_, rect) ->
+            rect.containsPointPadded(position, hPadPx, vPadPx)
+        }
+        return candidates.minByOrNull { (_, rect) ->
+            abs(position.y - rect.center.y)
+        }?.key
+    }
+
+    fun matchPinchSlot(
+        bounds: Map<SubtitleSlot, Rect>,
+        firstDownSlot: SubtitleSlot?,
+        p1: Offset,
+        p2: Offset,
+        maxSpanPx: Float,
+        hPadPx: Float,
+        vPadPx: Float
+    ): SubtitleSlot? {
+        if (bounds.isEmpty()) return null
+        val centroid = Offset((p1.x + p2.x) * 0.5f, (p1.y + p2.y) * 0.5f)
+        val span = (p1 - p2).getDistance()
+
+        // If finger 1 started on a specific slot and the pinch midpoint / second finger is around it
+        if (firstDownSlot != null) {
+            val rect = bounds[firstDownSlot]
+            if (rect != null &&
+                (rect.containsPointPadded(centroid, hPadPx * 2.2f, vPadPx * 2.2f) ||
+                    rect.containsPointPadded(p2, hPadPx * 2.2f, vPadPx * 2.2f))
+            ) {
+                return firstDownSlot
+            }
+        }
+
+        // Otherwise, detect if BOTH fingers sit within the generous vicinity of a slot
+        // OR centroid lands directly inside/near a subtitle box with bounded finger spread.
+        val bothInSlot = bounds.entries.firstOrNull { (_, rect) ->
+            rect.containsPointPadded(p1, hPadPx * 2.0f, vPadPx * 2.0f) &&
+                rect.containsPointPadded(p2, hPadPx * 2.0f, vPadPx * 2.0f)
+        }?.key
+        if (bothInSlot != null) return bothInSlot
+
+        if (span <= maxSpanPx) {
+            hitTestSingleFinger(bounds, centroid, hPadPx * 1.35f, vPadPx * 1.35f)?.let { return it }
+        }
+        return null
     }
 }
 
@@ -207,7 +315,8 @@ private fun SubtitleTextAlignment.toTopHorizontalAlignment(): Alignment = when (
  * Renders both Primary and Secondary subtitle tracks simultaneously with independent
  * live customization (text/shadow/background ARGB colors, transparency, shadow intensity,
  * font size 12..48sp, font weight, italic, alignment, per-slot/folder custom fonts, and
- * ASS/SSA override), cohesive vertical spacing, and long-press drag-to-move positioning.
+ * ASS/SSA override), cohesive vertical spacing, long-press drag-to-move positioning, and
+ * independent two-finger pinch-to-zoom scaling.
  */
 @Composable
 fun DualSubtitleOverlay(
@@ -223,55 +332,288 @@ fun DualSubtitleOverlay(
     customFontUri: String? = null,
     overrideAssSsa: Boolean = false,
     primaryAssStyle: SubtitleCueStyleMeta? = null,
-    secondaryAssStyle: SubtitleCueStyleMeta? = null
+    secondaryAssStyle: SubtitleCueStyleMeta? = null,
+    onUpdateFontSizeSp: (SubtitleSlot, Float) -> Unit = { _, _ -> },
+    handleTouchGesturesDirectly: Boolean = true,
+    onSubtitleBoundsChanged: (Map<SubtitleSlot, Rect>) -> Unit = {},
+    externalDraggingSlot: SubtitleSlot? = null,
+    externalDragFraction: Float = 0.5f,
+    externalPinchingSlot: SubtitleSlot? = null,
+    externalPinchFontSizeSp: Float = 22f
 ) {
     val cleanPrimary = remember(primaryText, overrideAssSsa) { sanitizeSubtitleText(primaryText, overrideAssSsa) }
     val cleanSecondary = remember(secondaryText, overrideAssSsa) { sanitizeSubtitleText(secondaryText, overrideAssSsa) }
     val showPrimary = primaryEnabled && cleanPrimary.isNotBlank()
     val showSecondary = secondaryEnabled && cleanSecondary.isNotBlank()
 
+    var internalDraggingSlot by remember { mutableStateOf<SubtitleSlot?>(null) }
+    var internalDragPreviewFraction by remember { mutableFloatStateOf(0.5f) }
+    var internalPinchingSlot by remember { mutableStateOf<SubtitleSlot?>(null) }
+    var internalPinchFontSizeSp by remember { mutableFloatStateOf(22f) }
+
+    val slotBounds = remember { mutableStateMapOf<SubtitleSlot, Rect>() }
+    val latestOnBoundsChanged by rememberUpdatedState(onSubtitleBoundsChanged)
+
+    LaunchedEffect(showPrimary, showSecondary) {
+        var removed = false
+        if (!showPrimary && slotBounds.remove(SubtitleSlot.PRIMARY) != null) removed = true
+        if (!showSecondary && slotBounds.remove(SubtitleSlot.SECONDARY) != null) removed = true
+        if (removed) {
+            latestOnBoundsChanged(slotBounds.toMap())
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            slotBounds.clear()
+            latestOnBoundsChanged(emptyMap())
+        }
+    }
+
     if (!showPrimary && !showSecondary) return
 
+    val activeDraggingSlot = externalDraggingSlot ?: internalDraggingSlot
+    val activeDragFraction = if (externalDraggingSlot != null) {
+        SubtitleGestureHitMath.clampVerticalFraction(externalDragFraction)
+    } else {
+        internalDragPreviewFraction
+    }
+    val activePinchingSlot = externalPinchingSlot ?: internalPinchingSlot
+    val activePinchFontSizeSp = if (externalPinchingSlot != null) {
+        SubtitleGestureHitMath.clampFontSizeSp(externalPinchFontSizeSp)
+    } else {
+        internalPinchFontSizeSp
+    }
+
+    val effectivePrimaryStyle = if (activePinchingSlot == SubtitleSlot.PRIMARY) {
+        primaryStyle.copy(fontSizeSp = activePinchFontSizeSp)
+    } else {
+        primaryStyle
+    }
+    val effectiveSecondaryStyle = if (activePinchingSlot == SubtitleSlot.SECONDARY) {
+        secondaryStyle.copy(fontSizeSp = activePinchFontSizeSp)
+    } else {
+        secondaryStyle
+    }
+
     val context = LocalContext.current
-    val primarySpec = remember(primaryStyle, primaryAssStyle, overrideAssSsa, customFontUri) {
-        SubtitleRenderStyleResolver.resolve(primaryStyle, primaryAssStyle, overrideAssSsa, customFontUri)
+    val primarySpec = remember(effectivePrimaryStyle, primaryAssStyle, overrideAssSsa, customFontUri) {
+        SubtitleRenderStyleResolver.resolve(effectivePrimaryStyle, primaryAssStyle, overrideAssSsa, customFontUri)
     }
-    val secondarySpec = remember(secondaryStyle, secondaryAssStyle, overrideAssSsa, customFontUri) {
-        SubtitleRenderStyleResolver.resolve(secondaryStyle, secondaryAssStyle, overrideAssSsa, customFontUri)
-    }
-
-    val primaryFontFamily = remember(primarySpec.effectiveFontUri) {
-        SubtitleFontScanner.loadTypeface(context, primarySpec.effectiveFontUri)?.let { FontFamily(it) }
-    }
-    val secondaryFontFamily = remember(secondarySpec.effectiveFontUri) {
-        SubtitleFontScanner.loadTypeface(context, secondarySpec.effectiveFontUri)?.let { FontFamily(it) }
+    val secondarySpec = remember(effectiveSecondaryStyle, secondaryAssStyle, overrideAssSsa, customFontUri) {
+        SubtitleRenderStyleResolver.resolve(effectiveSecondaryStyle, secondaryAssStyle, overrideAssSsa, customFontUri)
     }
 
-    var draggingSlot by remember { mutableStateOf<SubtitleSlot?>(null) }
-    var dragPreviewFraction by remember { mutableFloatStateOf(0.5f) }
+    val primaryFontFamily = remember(
+        primarySpec.effectiveFontUri,
+        primarySpec.fontWeight,
+        primarySpec.isItalic
+    ) {
+        SubtitleFontScanner.loadStyledTypeface(
+            context = context,
+            fontUriString = primarySpec.effectiveFontUri,
+            fontWeight = primarySpec.fontWeight,
+            isItalic = primarySpec.isItalic
+        )?.let { FontFamily(it) }
+    }
+    val secondaryFontFamily = remember(
+        secondarySpec.effectiveFontUri,
+        secondarySpec.fontWeight,
+        secondarySpec.isItalic
+    ) {
+        SubtitleFontScanner.loadStyledTypeface(
+            context = context,
+            fontUriString = secondarySpec.effectiveFontUri,
+            fontWeight = secondarySpec.fontWeight,
+            isItalic = secondarySpec.isItalic
+        )?.let { FontFamily(it) }
+    }
+
     var primaryBoxHeightPx by remember { mutableFloatStateOf(0f) }
     var secondaryBoxHeightPx by remember { mutableFloatStateOf(0f) }
+    var containerLayoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val tightGapPx = with(density) { 4.dp.toPx() }
+    val hitHPadPx = with(density) { 28.dp.toPx() }
+    val hitVPadPx = with(density) { 32.dp.toPx() }
+
+    val latestControlsLocked by rememberUpdatedState(isControlsLocked)
+    val latestPrimaryStyle by rememberUpdatedState(primaryStyle)
+    val latestSecondaryStyle by rememberUpdatedState(secondaryStyle)
+    val latestOnUpdateVerticalPosition by rememberUpdatedState(onUpdateVerticalPosition)
+    val latestOnUpdateFontSizeSp by rememberUpdatedState(onUpdateFontSizeSp)
 
     BoxWithConstraints(
-        modifier = modifier.fillMaxSize()
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                containerLayoutCoords = coords
+            }
+            .then(
+                if (handleTouchGesturesDirectly) {
+                    Modifier.pointerInput(Unit) {
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            if (latestControlsLocked) return@awaitEachGesture
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downPos = down.position
+                            val firstHitSlot = SubtitleGestureHitMath.hitTestSingleFinger(
+                                bounds = slotBounds,
+                                position = downPos,
+                                hPadPx = hitHPadPx,
+                                vPadPx = hitVPadPx
+                            )
+                            val startBoundsSnapshot = slotBounds.toMap()
+                            val containerH = size.height.toFloat().coerceAtLeast(1f)
+                            val maxPinchSpanPx = (containerH * 0.55f).coerceAtLeast(320f)
+
+                            var isDraggingSubtitle = false
+                            var isPinchingSubtitle = false
+                            var activeSlot: SubtitleSlot? = firstHitSlot
+                            var hasMovedBeforeLock = false
+                            var prevY = downPos.y
+
+                            val holdJob = if (firstHitSlot != null) {
+                                scope.launch {
+                                    delay(260L)
+                                    if (!isDraggingSubtitle && !isPinchingSubtitle && !hasMovedBeforeLock) {
+                                        val startFrac = if (firstHitSlot == SubtitleSlot.PRIMARY) {
+                                            latestPrimaryStyle.verticalPositionFraction
+                                        } else {
+                                            latestSecondaryStyle.verticalPositionFraction
+                                        }.let(SubtitleGestureHitMath::clampVerticalFraction)
+                                        isDraggingSubtitle = true
+                                        activeSlot = firstHitSlot
+                                        internalDraggingSlot = firstHitSlot
+                                        internalDragPreviewFraction = startFrac
+                                        runCatching { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                    }
+                                }
+                            } else null
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.isEmpty()) break
+
+                                    if (pressed.size >= 2 && !isDraggingSubtitle) {
+                                        holdJob?.cancel()
+                                        if (!isPinchingSubtitle) {
+                                            val pinchSlot = SubtitleGestureHitMath.matchPinchSlot(
+                                                bounds = startBoundsSnapshot.ifEmpty { slotBounds },
+                                                firstDownSlot = firstHitSlot,
+                                                p1 = pressed[0].position,
+                                                p2 = pressed[1].position,
+                                                maxSpanPx = maxPinchSpanPx,
+                                                hPadPx = hitHPadPx,
+                                                vPadPx = hitVPadPx
+                                            )
+                                            if (pinchSlot != null) {
+                                                isPinchingSubtitle = true
+                                                activeSlot = pinchSlot
+                                                val startSp = if (pinchSlot == SubtitleSlot.PRIMARY) {
+                                                    latestPrimaryStyle.fontSizeSp
+                                                } else {
+                                                    latestSecondaryStyle.fontSizeSp
+                                                }.let(SubtitleGestureHitMath::clampFontSizeSp)
+                                                internalPinchingSlot = pinchSlot
+                                                internalPinchFontSizeSp = startSp
+                                            }
+                                        }
+                                        if (isPinchingSubtitle) {
+                                            val zoomFactor = event.calculateZoom()
+                                            if (zoomFactor.isFinite() && abs(zoomFactor - 1f) > 0.002f) {
+                                                internalPinchFontSizeSp = SubtitleGestureHitMath.scaleFontSize(
+                                                    currentSp = internalPinchFontSizeSp,
+                                                    zoomFactor = zoomFactor
+                                                )
+                                            }
+                                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                            continue
+                                        } else {
+                                            // Not on any subtitle: stop tracking so underlying layer handles video pinch
+                                            return@awaitEachGesture
+                                        }
+                                    }
+
+                                    val primaryChange = pressed.firstOrNull { it.id == down.id } ?: pressed.first()
+                                    val elapsedMs = primaryChange.uptimeMillis - down.uptimeMillis
+                                    if (!isDraggingSubtitle &&
+                                        !isPinchingSubtitle &&
+                                        !hasMovedBeforeLock &&
+                                        firstHitSlot != null &&
+                                        elapsedMs >= 260L
+                                    ) {
+                                        holdJob?.cancel()
+                                        val startFrac = if (firstHitSlot == SubtitleSlot.PRIMARY) {
+                                            latestPrimaryStyle.verticalPositionFraction
+                                        } else {
+                                            latestSecondaryStyle.verticalPositionFraction
+                                        }.let(SubtitleGestureHitMath::clampVerticalFraction)
+                                        isDraggingSubtitle = true
+                                        activeSlot = firstHitSlot
+                                        internalDraggingSlot = firstHitSlot
+                                        val dy = primaryChange.position.y - prevY
+                                        prevY = primaryChange.position.y
+                                        internalDragPreviewFraction = SubtitleGestureHitMath.clampVerticalFraction(
+                                            startFrac + dy / containerH
+                                        )
+                                        runCatching { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                        primaryChange.consume()
+                                    } else if (isDraggingSubtitle && activeSlot != null) {
+                                        val dy = primaryChange.position.y - prevY
+                                        prevY = primaryChange.position.y
+                                        internalDragPreviewFraction = SubtitleGestureHitMath.clampVerticalFraction(
+                                            internalDragPreviewFraction + dy / containerH
+                                        )
+                                        primaryChange.consume()
+                                    } else if (!isPinchingSubtitle) {
+                                        prevY = primaryChange.position.y
+                                        if ((primaryChange.position - downPos).getDistance() > touchSlop * 1.4f) {
+                                            hasMovedBeforeLock = true
+                                            holdJob?.cancel()
+                                        }
+                                    }
+                                }
+                            } finally {
+                                holdJob?.cancel()
+                                val finishedSlot = activeSlot
+                                if (isDraggingSubtitle && finishedSlot != null) {
+                                    val finalFrac = SubtitleGestureHitMath.clampVerticalFraction(internalDragPreviewFraction)
+                                    internalDraggingSlot = null
+                                    latestOnUpdateVerticalPosition(finishedSlot, finalFrac)
+                                }
+                                if (isPinchingSubtitle && finishedSlot != null) {
+                                    val finalSp = SubtitleGestureHitMath.clampFontSizeSp(internalPinchFontSizeSp)
+                                    internalPinchingSlot = null
+                                    latestOnUpdateFontSizeSp(finishedSlot, finalSp)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            )
     ) {
         val containerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val containerWidthDp = maxWidth
 
-        val primaryFraction = if (draggingSlot == SubtitleSlot.PRIMARY) {
-            dragPreviewFraction
+        val primaryFraction = if (activeDraggingSlot == SubtitleSlot.PRIMARY) {
+            activeDragFraction
         } else {
             primaryStyle.verticalPositionFraction
-        }.coerceIn(0.06f, 0.94f)
+        }.let(SubtitleGestureHitMath::clampVerticalFraction)
 
-        val secondaryFraction = if (draggingSlot == SubtitleSlot.SECONDARY) {
-            dragPreviewFraction
+        val secondaryFraction = if (activeDraggingSlot == SubtitleSlot.SECONDARY) {
+            activeDragFraction
         } else {
             secondaryStyle.verticalPositionFraction
-        }.coerceIn(0.06f, 0.94f)
+        }.let(SubtitleGestureHitMath::clampVerticalFraction)
 
         val (primaryTopPx, secondaryTopPx) = DualSubtitleLayoutMath.resolveTopOffsets(
             containerHeightPx = containerHeightPx,
@@ -280,87 +622,83 @@ fun DualSubtitleOverlay(
             secondaryFraction = secondaryFraction,
             secondaryHeightPx = secondaryBoxHeightPx,
             gapPx = tightGapPx,
-            isDragging = draggingSlot != null,
+            isDragging = activeDraggingSlot != null || activePinchingSlot != null,
             showPrimary = showPrimary,
             showSecondary = showSecondary
         )
 
+        fun updateSlotBounds(slot: SubtitleSlot, childCoords: LayoutCoordinates) {
+            val root = containerLayoutCoords
+            if (root == null || !root.isAttached || !childCoords.isAttached) return
+            val rect = runCatching { root.localBoundingBoxOf(childCoords, clipBounds = false) }.getOrNull() ?: return
+            val prev = slotBounds[slot]
+            if (prev == null ||
+                abs(prev.left - rect.left) > 1f ||
+                abs(prev.top - rect.top) > 1f ||
+                abs(prev.right - rect.right) > 1f ||
+                abs(prev.bottom - rect.bottom) > 1f
+            ) {
+                slotBounds[slot] = rect
+                latestOnBoundsChanged(slotBounds.toMap())
+            }
+        }
+
         if (showSecondary) {
-            DraggableSubtitleLine(
-                slot = SubtitleSlot.SECONDARY,
+            StyledSubtitleLine(
                 text = cleanSecondary,
                 spec = secondarySpec,
                 customFontFamily = secondaryFontFamily,
-                verticalFraction = secondaryFraction,
                 topOffsetPx = secondaryTopPx,
                 maxWidthDp = containerWidthDp * 0.92f,
-                dragEnabled = !isControlsLocked,
-                isDragging = draggingSlot == SubtitleSlot.SECONDARY,
+                isInteracting = activeDraggingSlot == SubtitleSlot.SECONDARY || activePinchingSlot == SubtitleSlot.SECONDARY,
                 onMeasuredHeight = { secondaryBoxHeightPx = it },
-                onDragStart = { startFrac ->
-                    draggingSlot = SubtitleSlot.SECONDARY
-                    dragPreviewFraction = startFrac
-                },
-                onDragDelta = { deltaPx ->
-                    dragPreviewFraction = (dragPreviewFraction + deltaPx / containerHeightPx)
-                        .coerceIn(0.06f, 0.94f)
-                },
-                onDragEnd = {
-                    val finalFrac = dragPreviewFraction.coerceIn(0.06f, 0.94f)
-                    draggingSlot = null
-                    onUpdateVerticalPosition(SubtitleSlot.SECONDARY, finalFrac)
-                },
+                onBoxPositioned = { coords -> updateSlotBounds(SubtitleSlot.SECONDARY, coords) },
                 testTag = "subtitle_secondary_box"
             )
         }
 
         if (showPrimary) {
-            DraggableSubtitleLine(
-                slot = SubtitleSlot.PRIMARY,
+            StyledSubtitleLine(
                 text = cleanPrimary,
                 spec = primarySpec,
                 customFontFamily = primaryFontFamily,
-                verticalFraction = primaryFraction,
                 topOffsetPx = primaryTopPx,
                 maxWidthDp = containerWidthDp * 0.92f,
-                dragEnabled = !isControlsLocked,
-                isDragging = draggingSlot == SubtitleSlot.PRIMARY,
+                isInteracting = activeDraggingSlot == SubtitleSlot.PRIMARY || activePinchingSlot == SubtitleSlot.PRIMARY,
                 onMeasuredHeight = { primaryBoxHeightPx = it },
-                onDragStart = { startFrac ->
-                    draggingSlot = SubtitleSlot.PRIMARY
-                    dragPreviewFraction = startFrac
-                },
-                onDragDelta = { deltaPx ->
-                    dragPreviewFraction = (dragPreviewFraction + deltaPx / containerHeightPx)
-                        .coerceIn(0.06f, 0.94f)
-                },
-                onDragEnd = {
-                    val finalFrac = dragPreviewFraction.coerceIn(0.06f, 0.94f)
-                    draggingSlot = null
-                    onUpdateVerticalPosition(SubtitleSlot.PRIMARY, finalFrac)
-                },
+                onBoxPositioned = { coords -> updateSlotBounds(SubtitleSlot.PRIMARY, coords) },
                 testTag = "subtitle_primary_box"
             )
         }
 
-        // Subtle live drag position badge while repositioning a subtitle
+        // Live drag position / pinch size badge while repositioning or scaling a subtitle
+        val activeBadgeText: String? = when {
+            activeDraggingSlot != null -> {
+                val pct = (activeDragFraction * 100f).roundToInt()
+                "${activeDraggingSlot.label} Subtitle Position: $pct%"
+            }
+            activePinchingSlot != null -> {
+                val spVal = activePinchFontSizeSp.roundToInt()
+                "${activePinchingSlot.label} Subtitle Size: $spVal sp"
+            }
+            else -> null
+        }
+
         AnimatedVisibility(
-            visible = draggingSlot != null,
+            visible = activeBadgeText != null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 24.dp)
         ) {
-            val slotName = draggingSlot?.label ?: ""
-            val pct = (dragPreviewFraction * 100f).roundToInt()
             Surface(
                 color = Color(0xD9111411),
                 shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
             ) {
                 Text(
-                    text = "$slotName Subtitle Position: $pct%",
+                    text = activeBadgeText.orEmpty(),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
@@ -371,35 +709,39 @@ fun DualSubtitleOverlay(
 }
 
 @Composable
-private fun DraggableSubtitleLine(
-    slot: SubtitleSlot,
+private fun StyledSubtitleLine(
     text: String,
     spec: ResolvedSubtitleRenderSpec,
     customFontFamily: FontFamily?,
-    verticalFraction: Float,
     topOffsetPx: Float,
     maxWidthDp: Dp,
-    dragEnabled: Boolean,
-    isDragging: Boolean,
+    isInteracting: Boolean,
     onMeasuredHeight: (Float) -> Unit,
-    onDragStart: (Float) -> Unit,
-    onDragDelta: (Float) -> Unit,
-    onDragEnd: () -> Unit,
+    onBoxPositioned: (LayoutCoordinates) -> Unit,
     testTag: String
 ) {
-    val latestFraction by rememberUpdatedState(verticalFraction)
-    val latestDragEnabled by rememberUpdatedState(dragEnabled)
-    val latestOnDragStart by rememberUpdatedState(onDragStart)
-    val latestOnDragDelta by rememberUpdatedState(onDragDelta)
-    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
-
     val textColor = Color(spec.textColorArgb.toInt())
     val bgColor = Color(spec.backgroundColorArgb.toInt()).copy(alpha = spec.backgroundOpacity)
-    val shadowIntensity = spec.shadowIntensity
+    val shadowIntensity = spec.shadowIntensity.coerceIn(0f, 1f)
     val shadowBaseColor = Color(spec.shadowColorArgb.toInt())
     val hasVisibleShadow = shadowIntensity > 0.01f && shadowBaseColor.alpha > 0.004f
-    val fontSize = spec.fontSizeSp.sp
-    val lineHeight = (spec.fontSizeSp * 1.24f).sp
+    val effectiveShadowColor = if (hasVisibleShadow) {
+        shadowBaseColor.copy(
+            alpha = (shadowBaseColor.alpha * (0.28f + 0.72f * shadowIntensity)).coerceIn(0f, 1f)
+        )
+    } else {
+        Color.Transparent
+    }
+
+    val clampedFontSize = spec.fontSizeSp.coerceIn(
+        SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+        SubtitleStyleConfig.MAX_FONT_SIZE_SP
+    )
+    val fontSize = clampedFontSize.sp
+    val lineHeight = (clampedFontSize * 1.24f).sp
+    val cornerDp = (clampedFontSize * 0.28f).coerceIn(4f, 14f).dp
+    val boxPadH = (clampedFontSize * 0.46f).coerceIn(8f, 20f).dp
+    val boxPadV = (clampedFontSize * 0.19f).coerceIn(3f, 9f).dp
     val horizontalPad = if (spec.textAlignment == SubtitleTextAlignment.CENTER) 0.dp else 18.dp
 
     Box(
@@ -408,44 +750,25 @@ private fun DraggableSubtitleLine(
             .fillMaxSize()
             .padding(horizontal = horizontalPad)
     ) {
-        Surface(
-            color = bgColor,
-            shape = RoundedCornerShape(6.dp),
-            border = if (isDragging) {
-                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-            } else null,
+        val boxShape = RoundedCornerShape(cornerDp)
+        val interactionBorderMod = if (isInteracting) {
+            Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, boxShape)
+        } else {
+            Modifier
+        }
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .offset { IntOffset(0, topOffsetPx.roundToInt()) }
                 .onSizeChanged { onMeasuredHeight(it.height.toFloat()) }
+                .onGloballyPositioned { onBoxPositioned(it) }
                 .widthIn(max = maxWidthDp)
-                .clip(RoundedCornerShape(6.dp))
-                .pointerInput(slot) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = {
-                            if (latestDragEnabled) {
-                                latestOnDragStart(latestFraction)
-                            }
-                        },
-                        onDragEnd = {
-                            if (latestDragEnabled) latestOnDragEnd()
-                        },
-                        onDragCancel = {
-                            if (latestDragEnabled) latestOnDragEnd()
-                        },
-                        onDrag = { change, dragAmount ->
-                            if (latestDragEnabled) {
-                                change.consume()
-                                latestOnDragDelta(dragAmount.y)
-                            }
-                        }
-                    )
-                }
+                .clip(boxShape)
+                .background(bgColor, boxShape)
+                .then(interactionBorderMod)
                 .testTag(testTag)
+                .padding(horizontal = boxPadH, vertical = boxPadV)
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
                 val baseStyle = TextStyle(
                     fontSize = fontSize,
                     lineHeight = lineHeight,
@@ -459,7 +782,7 @@ private fun DraggableSubtitleLine(
                     val offsetPx = with(density) { (0.8f + 4.2f * shadowIntensity).dp.toPx() }
                     val blurPx = with(density) { (1.5f + 12.5f * shadowIntensity).dp.toPx() }
                     Shadow(
-                        color = shadowBaseColor,
+                        color = effectiveShadowColor,
                         offset = Offset(offsetPx, offsetPx),
                         blurRadius = blurPx
                     )
@@ -469,11 +792,14 @@ private fun DraggableSubtitleLine(
 
                 when (spec.edgeStyle) {
                     SubtitleEdgeStyle.OUTLINE -> {
-                        val strokePx = with(density) { (1.6f + 1.8f * shadowIntensity).dp.toPx() }
+                        val strokePx = with(density) { (1.4f + 1.8f * shadowIntensity).dp.toPx() }
+                        val strokeColor = shadowBaseColor.copy(
+                            alpha = (shadowBaseColor.alpha * textColor.alpha).coerceIn(0f, 1f)
+                        )
                         Text(
                             text = text,
                             style = baseStyle.copy(
-                                color = shadowBaseColor,
+                                color = strokeColor,
                                 drawStyle = Stroke(width = strokePx),
                                 shadow = liveShadow
                             )
@@ -499,7 +825,6 @@ private fun DraggableSubtitleLine(
                         )
                     }
                 }
-            }
         }
     }
 }

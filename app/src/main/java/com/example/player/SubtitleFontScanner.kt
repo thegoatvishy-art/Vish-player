@@ -3,9 +3,11 @@ package com.example.player
 import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.util.LruCache
 import androidx.documentfile.provider.DocumentFile
 import com.example.data.model.DiscoveredSubtitleFont
+import com.example.data.model.SubtitleFontWeight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -21,6 +23,7 @@ object SubtitleFontScanner {
     private const val MAX_FONTS = 80
     private const val MAX_DEPTH = 2
     private val typefaceCache = LruCache<String, Typeface>(16)
+    private val styledTypefaceCache = LruCache<String, Typeface>(32)
     private val cacheLock = Any()
 
     fun isSupportedFontFileName(name: String?): Boolean {
@@ -144,6 +147,57 @@ object SubtitleFontScanner {
         return loaded
     }
 
+    /**
+     * Loads a custom [Typeface] and applies the requested [SubtitleFontWeight] and [isItalic]
+     * styling even for single-file `.ttf`/`.otf` fonts that do not bundle multiple static font
+     * family members. Falls back gracefully if the font file is unavailable or corrupt.
+     */
+    fun loadStyledTypeface(
+        context: Context,
+        fontUriString: String?,
+        fontWeight: SubtitleFontWeight,
+        isItalic: Boolean
+    ): Typeface? {
+        val raw = fontUriString?.trim().orEmpty()
+        if (raw.isBlank()) return null
+
+        val cacheKey = "$raw#${fontWeight.name}#$isItalic"
+        synchronized(cacheLock) {
+            styledTypefaceCache.get(cacheKey)?.let { return it }
+        }
+
+        val base = loadTypeface(context, raw) ?: return null
+        val styled = if (fontWeight == SubtitleFontWeight.REGULAR && !isItalic) {
+            base
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val numericWeight = when (fontWeight) {
+                SubtitleFontWeight.REGULAR -> 400
+                SubtitleFontWeight.MEDIUM -> 500
+                SubtitleFontWeight.SEMI_BOLD -> 600
+                SubtitleFontWeight.BOLD -> 700
+            }
+            runCatching { Typeface.create(base, numericWeight, isItalic) }.getOrElse {
+                val isBold = fontWeight == SubtitleFontWeight.SEMI_BOLD || fontWeight == SubtitleFontWeight.BOLD
+                val mask = ((if (isBold) Typeface.BOLD else 0) or (if (isItalic) Typeface.ITALIC else 0))
+                runCatching { Typeface.create(base, mask) }.getOrDefault(base)
+            }
+        } else {
+            val isBold = fontWeight == SubtitleFontWeight.SEMI_BOLD || fontWeight == SubtitleFontWeight.BOLD
+            val mask = when {
+                isBold && isItalic -> Typeface.BOLD_ITALIC
+                isBold -> Typeface.BOLD
+                isItalic -> Typeface.ITALIC
+                else -> Typeface.NORMAL
+            }
+            runCatching { Typeface.create(base, mask) }.getOrDefault(base)
+        }
+
+        synchronized(cacheLock) {
+            styledTypefaceCache.put(cacheKey, styled)
+        }
+        return styled
+    }
+
     private fun copyContentFontToCache(context: Context, uri: Uri, key: String): File? {
         val cacheDir = File(context.cacheDir, "vish_subtitle_fonts").apply { mkdirs() }
         val ext = if (key.lowercase(Locale.ROOT).contains(".otf")) ".otf" else ".ttf"
@@ -160,6 +214,7 @@ object SubtitleFontScanner {
     fun clearCache() {
         synchronized(cacheLock) {
             typefaceCache.evictAll()
+            styledTypefaceCache.evictAll()
         }
     }
 }

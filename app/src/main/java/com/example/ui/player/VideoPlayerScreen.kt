@@ -71,6 +71,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -285,15 +286,12 @@ fun VideoPlayerScreen(
         )
     }
 
-    // Keep PiP Play/Pause remote action synced and manage screen attach/exit handoff
+    // Keep PiP Play/Pause remote action synced and resume position ticker on entry
     DisposableEffect(playerViewModel) {
         playerViewModel.onPlayerScreenEntered()
         onRegisterPipToggleAction { playerViewModel.togglePlayPause() }
         onDispose {
             onRegisterPipToggleAction(null)
-            if (activity?.isChangingConfigurations != true) {
-                playerViewModel.onPlayerScreenExited()
-            }
         }
     }
 
@@ -574,7 +572,30 @@ fun VideoPlayerScreen(
             )
         }
 
-        // 2. Unified Conflict-Free Playback Gesture Layer (disabled in PiP)
+        // Placed after VideoTextureViewport so Compose LIFO disposal calls onPlayerScreenExited()
+        // BEFORE AndroidView.onRelease detaches the TextureView surface from LibVLC.
+        DisposableEffect(playerViewModel) {
+            onDispose {
+                if (activity?.isChangingConfigurations != true) {
+                    playerViewModel.onPlayerScreenExited()
+                }
+            }
+        }
+
+        var liveSubtitleBounds by remember { mutableStateOf<Map<SubtitleSlot, androidx.compose.ui.geometry.Rect>>(emptyMap()) }
+        var externalSubDraggingSlot by remember { mutableStateOf<SubtitleSlot?>(null) }
+        var externalSubDragFraction by remember { mutableFloatStateOf(0.5f) }
+        var externalSubPinchingSlot by remember { mutableStateOf<SubtitleSlot?>(null) }
+        var externalSubPinchFontSizeSp by remember { mutableFloatStateOf(22f) }
+
+        LaunchedEffect(uiState.isControlsLocked, isInPipMode) {
+            if (uiState.isControlsLocked || isInPipMode) {
+                externalSubDraggingSlot = null
+                externalSubPinchingSlot = null
+            }
+        }
+
+        // 2. Unified Conflict-Free Playback & Subtitle Gesture Layer (disabled in PiP)
         if (!isInPipMode) {
             PlayerGestureOverlay(
                 isLocked = uiState.isControlsLocked,
@@ -662,13 +683,36 @@ fun VideoPlayerScreen(
                 },
                 controlsAppearance = controlsAppearance,
                 reducedMotion = controlsReducedMotion,
+                subtitleBounds = liveSubtitleBounds,
+                primarySubtitleStyle = uiState.primarySubtitleStyle,
+                secondarySubtitleStyle = uiState.secondarySubtitleStyle,
+                onSubtitleDragUpdate = { slot, frac, commit ->
+                    if (commit) {
+                        externalSubDraggingSlot = null
+                        playerViewModel.updateSubtitleVerticalPosition(slot, frac)
+                        bumpInteraction()
+                    } else {
+                        externalSubDraggingSlot = slot
+                        externalSubDragFraction = frac
+                    }
+                },
+                onSubtitlePinchUpdate = { slot, fontSizeSp, commit ->
+                    if (commit) {
+                        externalSubPinchingSlot = null
+                        playerViewModel.updateSubtitleFontSize(slot, fontSizeSp)
+                        bumpInteraction()
+                    } else {
+                        externalSubPinchingSlot = slot
+                        externalSubPinchFontSizeSp = fontSizeSp
+                    }
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("player_gesture_overlay")
             )
         }
 
-        // 3. Dual Subtitle Overlay (Simultaneous Primary + Secondary with Tight Spacing & Drag-to-Move)
+        // 3. Viewport-Anchored Dual Subtitle Overlay (Simultaneous Primary + Secondary; immune to video zoom)
         DualSubtitleOverlay(
             primaryEnabled = uiState.primarySubtitleEnabled,
             primaryText = uiState.primarySubtitleText,
@@ -684,6 +728,15 @@ fun VideoPlayerScreen(
             overrideAssSsa = uiState.preferences.overrideAssSsaSubtitles,
             primaryAssStyle = uiState.primarySubtitleAssStyle,
             secondaryAssStyle = uiState.secondarySubtitleAssStyle,
+            onUpdateFontSizeSp = { slot, fontSizeSp ->
+                playerViewModel.updateSubtitleFontSize(slot, fontSizeSp)
+            },
+            handleTouchGesturesDirectly = isInPipMode,
+            onSubtitleBoundsChanged = { liveSubtitleBounds = it },
+            externalDraggingSlot = externalSubDraggingSlot,
+            externalDragFraction = externalSubDragFraction,
+            externalPinchingSlot = externalSubPinchingSlot,
+            externalPinchFontSizeSp = externalSubPinchFontSizeSp,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -1944,7 +1997,7 @@ private fun VideoTextureViewport(
             factory = { ctx ->
                 TextureView(ctx).apply {
                     keepScreenOn = true
-                    isOpaque = false
+                    isOpaque = true
                     addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                         val tv = v as TextureView
                         if (tv.width > 0 && tv.height > 0) {
