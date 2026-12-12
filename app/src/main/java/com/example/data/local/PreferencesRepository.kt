@@ -62,6 +62,8 @@ import com.example.data.model.VideoDecoderMode
 import com.example.data.model.CustomSeekBarStyle
 import com.example.data.model.VideoSeekBarStyle
 import com.example.data.model.VideoTopRightControlId
+import com.example.data.model.VideoControlsAppearanceTuning
+import com.example.data.model.VolumeBrightnessSliderStyle
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomMode
 import com.example.data.model.ZoomState
@@ -164,7 +166,9 @@ data class PlayerPreferences(
     val defaultSecondarySubtitleEnabled: Boolean = false,
     val defaultPrimarySubtitleDelayMs: Long = 0L,
     val defaultSecondarySubtitleDelayMs: Long = 0L,
-    val includeDiagnosticsInFeedback: Boolean = false
+    val includeDiagnosticsInFeedback: Boolean = false,
+    val volumeBrightnessSliderStyle: VolumeBrightnessSliderStyle = VolumeBrightnessSliderStyle.CURRENT,
+    val videoControlsAppearanceTuning: VideoControlsAppearanceTuning = VideoControlsAppearanceTuning()
 ) {
     companion object {
         const val MIN_SETTINGS_CORNER_RADIUS_DP = 8
@@ -472,6 +476,11 @@ class PreferencesRepository(context: Context) {
         val DEFAULT_PRIMARY_SUB_DELAY_MS = longPreferencesKey("default_primary_sub_delay_ms")
         val DEFAULT_SECONDARY_SUB_DELAY_MS = longPreferencesKey("default_secondary_sub_delay_ms")
         val INCLUDE_DIAGNOSTICS_IN_FEEDBACK = booleanPreferencesKey("include_diagnostics_in_feedback")
+        val VOLUME_BRIGHTNESS_SLIDER_STYLE = stringPreferencesKey("volume_brightness_slider_style")
+        val VIDEO_CTRL_MATERIAL_OPACITY = floatPreferencesKey("video_ctrl_material_opacity")
+        val VIDEO_CTRL_LIQUID_FROST = floatPreferencesKey("video_ctrl_liquid_frost")
+        val VIDEO_CTRL_LIQUID_TRANSPARENCY = floatPreferencesKey("video_ctrl_liquid_transparency")
+        val VIDEO_CTRL_LIQUID_EFFECT = floatPreferencesKey("video_ctrl_liquid_effect")
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.vishDataStore.data.map { prefs ->
@@ -925,7 +934,20 @@ class PreferencesRepository(context: Context) {
             defaultSecondarySubtitleEnabled = prefs[Keys.DEFAULT_SECONDARY_SUB_ENABLED] ?: false,
             defaultPrimarySubtitleDelayMs = (prefs[Keys.DEFAULT_PRIMARY_SUB_DELAY_MS] ?: 0L).coerceIn(-15_000L, 15_000L),
             defaultSecondarySubtitleDelayMs = (prefs[Keys.DEFAULT_SECONDARY_SUB_DELAY_MS] ?: 0L).coerceIn(-15_000L, 15_000L),
-            includeDiagnosticsInFeedback = prefs[Keys.INCLUDE_DIAGNOSTICS_IN_FEEDBACK] ?: false
+            includeDiagnosticsInFeedback = prefs[Keys.INCLUDE_DIAGNOSTICS_IN_FEEDBACK] ?: false,
+            volumeBrightnessSliderStyle = prefs[Keys.VOLUME_BRIGHTNESS_SLIDER_STYLE]?.let { n ->
+                VolumeBrightnessSliderStyle.entries.find { it.name == n }
+            } ?: VolumeBrightnessSliderStyle.CURRENT,
+            videoControlsAppearanceTuning = VideoControlsAppearanceTuning(
+                materialOpacity = prefs[Keys.VIDEO_CTRL_MATERIAL_OPACITY]
+                    ?: VideoControlsAppearanceTuning.DEFAULT_MATERIAL_OPACITY,
+                liquidFrost = prefs[Keys.VIDEO_CTRL_LIQUID_FROST]
+                    ?: VideoControlsAppearanceTuning.DEFAULT_LIQUID_FROST,
+                liquidTransparency = prefs[Keys.VIDEO_CTRL_LIQUID_TRANSPARENCY]
+                    ?: VideoControlsAppearanceTuning.DEFAULT_LIQUID_TRANSPARENCY,
+                liquidEffect = prefs[Keys.VIDEO_CTRL_LIQUID_EFFECT]
+                    ?: VideoControlsAppearanceTuning.DEFAULT_LIQUID_EFFECT
+            ).normalized()
         )
     }.onEach { cachedLatestPrefs = it }
 
@@ -2008,6 +2030,51 @@ class PreferencesRepository(context: Context) {
         context.vishDataStore.edit { it[Keys.INCLUDE_DIAGNOSTICS_IN_FEEDBACK] = enabled }
     }
 
+    suspend fun setVolumeBrightnessSliderStyle(style: VolumeBrightnessSliderStyle) {
+        context.vishDataStore.edit { it[Keys.VOLUME_BRIGHTNESS_SLIDER_STYLE] = style.name }
+    }
+
+    suspend fun setVideoControlsMaterialOpacity(opacity: Float) {
+        val clamped = opacity.coerceIn(
+            VideoControlsAppearanceTuning.MIN_FRACTION,
+            VideoControlsAppearanceTuning.MAX_FRACTION
+        )
+        context.vishDataStore.edit { it[Keys.VIDEO_CTRL_MATERIAL_OPACITY] = clamped }
+    }
+
+    suspend fun setVideoControlsLiquidFrost(frost: Float) {
+        val clamped = frost.coerceIn(
+            VideoControlsAppearanceTuning.MIN_FRACTION,
+            VideoControlsAppearanceTuning.MAX_FRACTION
+        )
+        context.vishDataStore.edit { it[Keys.VIDEO_CTRL_LIQUID_FROST] = clamped }
+    }
+
+    suspend fun setVideoControlsLiquidTransparency(transparency: Float) {
+        val clamped = transparency.coerceIn(
+            VideoControlsAppearanceTuning.MIN_FRACTION,
+            VideoControlsAppearanceTuning.MAX_FRACTION
+        )
+        context.vishDataStore.edit { it[Keys.VIDEO_CTRL_LIQUID_TRANSPARENCY] = clamped }
+    }
+
+    suspend fun setVideoControlsLiquidEffect(effect: Float) {
+        val clamped = effect.coerceIn(
+            VideoControlsAppearanceTuning.MIN_FRACTION,
+            VideoControlsAppearanceTuning.MAX_FRACTION
+        )
+        context.vishDataStore.edit { it[Keys.VIDEO_CTRL_LIQUID_EFFECT] = clamped }
+    }
+
+    suspend fun resetVideoControlsAppearanceTuning() {
+        context.vishDataStore.edit {
+            it[Keys.VIDEO_CTRL_MATERIAL_OPACITY] = VideoControlsAppearanceTuning.DEFAULT_MATERIAL_OPACITY
+            it[Keys.VIDEO_CTRL_LIQUID_FROST] = VideoControlsAppearanceTuning.DEFAULT_LIQUID_FROST
+            it[Keys.VIDEO_CTRL_LIQUID_TRANSPARENCY] = VideoControlsAppearanceTuning.DEFAULT_LIQUID_TRANSPARENCY
+            it[Keys.VIDEO_CTRL_LIQUID_EFFECT] = VideoControlsAppearanceTuning.DEFAULT_LIQUID_EFFECT
+        }
+    }
+
     suspend fun restoreAllPreferences(snapshot: PlayerPreferences) {
         context.vishDataStore.edit { prefs ->
             prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] = CURRENT_FIRST_INSTALL_DEFAULTS_VERSION
@@ -2294,6 +2361,12 @@ class PreferencesRepository(context: Context) {
             prefs[Keys.DEFAULT_PRIMARY_SUB_DELAY_MS] = snapshot.defaultPrimarySubtitleDelayMs.coerceIn(-15_000L, 15_000L)
             prefs[Keys.DEFAULT_SECONDARY_SUB_DELAY_MS] = snapshot.defaultSecondarySubtitleDelayMs.coerceIn(-15_000L, 15_000L)
             prefs[Keys.INCLUDE_DIAGNOSTICS_IN_FEEDBACK] = snapshot.includeDiagnosticsInFeedback
+            prefs[Keys.VOLUME_BRIGHTNESS_SLIDER_STYLE] = snapshot.volumeBrightnessSliderStyle.name
+            val tuning = snapshot.videoControlsAppearanceTuning.normalized()
+            prefs[Keys.VIDEO_CTRL_MATERIAL_OPACITY] = tuning.materialOpacity
+            prefs[Keys.VIDEO_CTRL_LIQUID_FROST] = tuning.liquidFrost
+            prefs[Keys.VIDEO_CTRL_LIQUID_TRANSPARENCY] = tuning.liquidTransparency
+            prefs[Keys.VIDEO_CTRL_LIQUID_EFFECT] = tuning.liquidEffect
             prefs[Keys.UPDATE_AUTO_CHECK] = snapshot.updatePreferences.autoCheckEnabled
         }
     }

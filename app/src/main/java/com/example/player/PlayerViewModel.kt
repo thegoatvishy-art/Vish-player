@@ -38,6 +38,8 @@ import com.example.data.model.SubtitleTrackInfo
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoSeekBarStyle
 import com.example.data.model.VideoTopRightControlId
+import com.example.data.model.VideoControlsAppearanceTuning
+import com.example.data.model.VolumeBrightnessSliderStyle
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomMode
 import com.example.data.model.ZoomState
@@ -2755,6 +2757,89 @@ class PlayerViewModel @JvmOverloads constructor(
         _uiState.update { it.copy(preferences = it.preferences.copy(playerControlsAppearance = updated)) }
         viewModelScope.launch {
             prefsRepository.updatePlayerControlsAppearance(updated)
+        }
+    }
+
+    fun setVolumeBrightnessSliderStyle(style: VolumeBrightnessSliderStyle) {
+        _uiState.update { it.copy(preferences = it.preferences.copy(volumeBrightnessSliderStyle = style)) }
+        viewModelScope.launch {
+            prefsRepository.setVolumeBrightnessSliderStyle(style)
+        }
+    }
+
+    fun setVideoControlsMaterialOpacity(opacity: Float) {
+        val clamped = opacity.coerceIn(
+            VideoControlsAppearanceTuning.MIN_FRACTION,
+            VideoControlsAppearanceTuning.MAX_FRACTION
+        )
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    videoControlsAppearanceTuning = it.preferences.videoControlsAppearanceTuning.copy(
+                        materialOpacity = clamped
+                    )
+                )
+            )
+        }
+        viewModelScope.launch {
+            prefsRepository.setVideoControlsMaterialOpacity(clamped)
+        }
+    }
+
+    fun setVideoControlsLiquidFrost(frost: Float) {
+        val clamped = frost.coerceIn(
+            VideoControlsAppearanceTuning.MIN_FRACTION,
+            VideoControlsAppearanceTuning.MAX_FRACTION
+        )
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    videoControlsAppearanceTuning = it.preferences.videoControlsAppearanceTuning.copy(
+                        liquidFrost = clamped
+                    )
+                )
+            )
+        }
+        viewModelScope.launch {
+            prefsRepository.setVideoControlsLiquidFrost(clamped)
+        }
+    }
+
+    fun setVideoControlsLiquidTransparency(transparency: Float) {
+        val clamped = transparency.coerceIn(
+            VideoControlsAppearanceTuning.MIN_FRACTION,
+            VideoControlsAppearanceTuning.MAX_FRACTION
+        )
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    videoControlsAppearanceTuning = it.preferences.videoControlsAppearanceTuning.copy(
+                        liquidTransparency = clamped
+                    )
+                )
+            )
+        }
+        viewModelScope.launch {
+            prefsRepository.setVideoControlsLiquidTransparency(clamped)
+        }
+    }
+
+    fun setVideoControlsLiquidEffect(effect: Float) {
+        val clamped = effect.coerceIn(
+            VideoControlsAppearanceTuning.MIN_FRACTION,
+            VideoControlsAppearanceTuning.MAX_FRACTION
+        )
+        _uiState.update {
+            it.copy(
+                preferences = it.preferences.copy(
+                    videoControlsAppearanceTuning = it.preferences.videoControlsAppearanceTuning.copy(
+                        liquidEffect = clamped
+                    )
+                )
+            )
+        }
+        viewModelScope.launch {
+            prefsRepository.setVideoControlsLiquidEffect(clamped)
         }
     }
 

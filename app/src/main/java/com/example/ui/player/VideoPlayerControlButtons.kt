@@ -66,8 +66,10 @@ import com.example.data.model.VideoPlayerPlayPauseVisualState
 import com.example.ui.components.DockGlassBackdropLayer
 import com.example.ui.components.DockResolvedVisuals
 import com.example.ui.components.GlassInteractionState
+import com.example.ui.components.LocalVideoControlsAppearanceTuning
 import com.example.ui.components.liquidGlassAmbientShadow
-import com.example.ui.components.rememberDockResolvedVisuals
+import com.example.ui.components.rememberVideoPlayerControlsVisuals
+import com.example.ui.components.resolveVideoControlIconTint
 import com.example.ui.icons.VishIcons
 import com.example.ui.components.VishMotion
 
@@ -201,25 +203,19 @@ fun VideoPlayerDecoderCircleButton(
     val resolvedAppearance = remember(barEffectiveAppearance, safeConfig) {
         safeConfig.resolveAppearance(barEffectiveAppearance)
     }
-    val visuals = rememberDockResolvedVisuals(
+    val tuning = LocalVideoControlsAppearanceTuning.current
+    val visuals = rememberVideoPlayerControlsVisuals(
         appearance = resolvedAppearance,
-        m3BaseColor = Color(0xFF26282C),
-        m3BorderColor = Color.Transparent,
-        m3ShadowElevation = 0.dp,
-        m3TonalElevation = 0.dp,
-        glassTintColor = MaterialTheme.colorScheme.primary,
-        isOnDarkMediaBackdrop = true
+        tuning = tuning,
+        glassTintColor = MaterialTheme.colorScheme.primary
     )
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val isHardwareActive = decoderMode == VideoDecoderMode.HW || decoderMode == VideoDecoderMode.HW_PLUS
     val useStandaloneGlass = visuals.isGlass && !insideGlassBar
-    val accentColor = MaterialTheme.colorScheme.primary
-    val effectiveOpacity = resolvedAppearance.opacity
-    val m3NeutralGrayBg = Color(0xFF26282C).copy(
-        alpha = (0.64f * effectiveOpacity).coerceIn(0.28f, 0.78f)
-    )
+    val effectiveOpacity = visuals.rawOpacity
+    val m3NeutralGrayBg = visuals.containerColor
 
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed) 0.90f else 1f,
@@ -228,13 +224,13 @@ fun VideoPlayerDecoderCircleButton(
     )
 
     // Strict Material / Liquid surface rules:
-    // - Material mode: neutral semi-transparent gray for both active & inactive (zero borders)
-    // - Liquid mode: oily liquid glass for both active & inactive (zero solid accent fill, zero borders)
+    // - Material mode: 0% fully transparent to 100% opaque Monet tonal surface (zero borders)
+    // - Liquid mode: oily liquid glass reacting live to Frost/Transparency/Liquidity Effect
     val targetContainerColor = when {
         useStandaloneGlass -> Color.Transparent
         insideGlassBar && visuals.isGlass -> when {
             isPressed -> Color.White.copy(alpha = 0.16f)
-            else -> Color.White.copy(alpha = (0.08f * effectiveOpacity).coerceIn(0.04f, 0.14f))
+            else -> Color.White.copy(alpha = (0.08f * effectiveOpacity).coerceIn(0.03f, 0.14f))
         }
         else -> m3NeutralGrayBg
     }
@@ -244,8 +240,12 @@ fun VideoPlayerDecoderCircleButton(
         label = "decoder_circle_bg"
     )
 
-    // Active -> Theme UI color; Inactive -> White (both Material & Liquid modes)
-    val targetLabelColor = if (isHardwareActive || safeConfig.accentTint) accentColor else Color.White
+    // Theme-aware foreground across both Material UI and Liquid Glass
+    val targetLabelColor = resolveVideoControlIconTint(
+        isActive = isHardwareActive || safeConfig.accentTint,
+        isGlass = visuals.isGlass,
+        materialOpacity = tuning.materialOpacity
+    )
     val labelColor by animateColorAsState(
         targetValue = targetLabelColor,
         animationSpec = if (reducedMotion) snap() else tween(180),
@@ -359,15 +359,12 @@ fun VideoPlayerPlayPauseButton(
     val resolvedAppearance = remember(barEffectiveAppearance, safeConfig) {
         safeConfig.resolveAppearance(barEffectiveAppearance)
     }
+    val tuning = LocalVideoControlsAppearanceTuning.current
     val isGlass = resolvedAppearance.style == com.example.data.model.DockVisualStyle.GLASS
-    val visuals = rememberDockResolvedVisuals(
+    val visuals = rememberVideoPlayerControlsVisuals(
         appearance = resolvedAppearance,
-        m3BaseColor = Color(0xFF26282C),
-        m3BorderColor = Color.Transparent,
-        m3ShadowElevation = 0.dp,
-        m3TonalElevation = 0.dp,
-        glassTintColor = MaterialTheme.colorScheme.primary,
-        isOnDarkMediaBackdrop = true
+        tuning = tuning,
+        glassTintColor = MaterialTheme.colorScheme.primary
     )
 
     val interactionSource = remember { MutableInteractionSource() }
@@ -399,22 +396,19 @@ fun VideoPlayerPlayPauseButton(
     )
 
     val shape = RoundedCornerShape(animatedCorner)
-    val effectiveOpacity = resolvedAppearance.opacity
-    val primary = MaterialTheme.colorScheme.primary
+    val effectiveOpacity = visuals.rawOpacity
     val useStandaloneGlass = isGlass && !insideGlassBar
-    val m3NeutralGrayBg = Color(0xFF26282C).copy(
-        alpha = (0.68f * effectiveOpacity).coerceIn(0.30f, 0.80f)
-    )
+    val m3NeutralGrayBg = visuals.containerColor
 
     // Strict Material / Liquid surface rules:
-    // - Material mode: neutral semi-transparent gray (no solid accent fill, zero border)
-    // - Liquid mode: true oily liquid glass (no solid accent fill, zero border)
+    // - Material mode: 0% fully transparent to 100% opaque Monet tonal surface (zero border)
+    // - Liquid mode: true oily liquid glass reacting to Frost/Transparency/Liquidity Effect
     val targetBg = when {
         useStandaloneGlass -> Color.Transparent
         insideGlassBar && isGlass -> if (isPressed) {
             Color.White.copy(alpha = 0.18f)
         } else {
-            Color.White.copy(alpha = (0.10f * effectiveOpacity).coerceIn(0.05f, 0.16f))
+            Color.White.copy(alpha = (0.10f * effectiveOpacity).coerceIn(0.04f, 0.16f))
         }
         else -> m3NeutralGrayBg
     }
@@ -424,9 +418,12 @@ fun VideoPlayerPlayPauseButton(
         label = "video_play_pause_bg"
     )
 
-    // Material UI: always apply active Material 3 theme primary color to Play/Pause icon
-    // Liquid UI: preserve genuine oily liquid glass background with theme-aware icon coloring
-    val targetIconTint = if (!isGlass || visualState.showPauseIcon) primary else Color.White
+    // Theme-aware Play/Pause icon across both Material UI and Liquid Glass
+    val targetIconTint = resolveVideoControlIconTint(
+        isActive = !isGlass || visualState.showPauseIcon,
+        isGlass = isGlass,
+        materialOpacity = tuning.materialOpacity
+    )
     val iconTint by animateColorAsState(
         targetValue = targetIconTint,
         animationSpec = if (reducedMotion) snap() else tween(160),
@@ -533,25 +530,19 @@ fun VideoPlayerTransportCircleButton(
     val resolvedAppearance = remember(barEffectiveAppearance, safeConfig) {
         safeConfig.resolveAppearance(barEffectiveAppearance)
     }
-    val visuals = rememberDockResolvedVisuals(
+    val tuning = LocalVideoControlsAppearanceTuning.current
+    val visuals = rememberVideoPlayerControlsVisuals(
         appearance = resolvedAppearance,
-        m3BaseColor = Color(0xFF26282C),
-        m3BorderColor = Color.Transparent,
-        m3ShadowElevation = 0.dp,
-        m3TonalElevation = 0.dp,
-        glassTintColor = MaterialTheme.colorScheme.primary,
-        isOnDarkMediaBackdrop = true
+        tuning = tuning,
+        glassTintColor = MaterialTheme.colorScheme.primary
     )
 
     val shape = remember(id, safeConfig) { resolveVideoPlayerButtonShape(id, safeConfig) }
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val useStandaloneGlass = visuals.isGlass && !insideGlassBar
-    val accent = MaterialTheme.colorScheme.primary
-    val effectiveOpacity = resolvedAppearance.opacity
-    val m3NeutralGrayBg = Color(0xFF26282C).copy(
-        alpha = (0.64f * effectiveOpacity).coerceIn(0.28f, 0.78f)
-    )
+    val effectiveOpacity = visuals.rawOpacity
+    val m3NeutralGrayBg = visuals.containerColor
 
     val scale by animateFloatAsState(
         targetValue = if (isPressed && enabled) 0.88f else 1f,
@@ -564,17 +555,18 @@ fun VideoPlayerTransportCircleButton(
         insideGlassBar && visuals.isGlass -> when {
             !enabled -> Color.White.copy(alpha = 0.04f)
             isPressed -> Color.White.copy(alpha = 0.16f)
-            else -> Color.White.copy(alpha = (0.08f * effectiveOpacity).coerceIn(0.04f, 0.14f))
+            else -> Color.White.copy(alpha = (0.08f * effectiveOpacity).coerceIn(0.03f, 0.14f))
         }
-        !enabled -> m3NeutralGrayBg.copy(alpha = (m3NeutralGrayBg.alpha * 0.65f).coerceIn(0.18f, 0.50f))
+        !enabled -> m3NeutralGrayBg.copy(alpha = (m3NeutralGrayBg.alpha * 0.65f).coerceIn(0f, 0.65f))
         else -> m3NeutralGrayBg
     }
 
-    val iconTint = when {
-        !enabled -> Color.White.copy(alpha = 0.34f)
-        safeConfig.accentTint -> accent
-        else -> Color.White
-    }
+    val activeIconTint = resolveVideoControlIconTint(
+        isActive = safeConfig.accentTint,
+        isGlass = visuals.isGlass,
+        materialOpacity = tuning.materialOpacity
+    )
+    val iconTint = if (!enabled) activeIconTint.copy(alpha = 0.34f) else activeIconTint
 
     Surface(
         color = bgColor,
@@ -659,14 +651,11 @@ fun VideoPlayerActionControlButton(
     val resolvedAppearance = remember(barEffectiveAppearance, safeConfig) {
         safeConfig.resolveAppearance(barEffectiveAppearance)
     }
-    val visuals = rememberDockResolvedVisuals(
+    val tuning = LocalVideoControlsAppearanceTuning.current
+    val visuals = rememberVideoPlayerControlsVisuals(
         appearance = resolvedAppearance,
-        m3BaseColor = Color(0xFF26282C),
-        m3BorderColor = Color.Transparent,
-        m3ShadowElevation = 0.dp,
-        m3TonalElevation = 0.dp,
-        glassTintColor = MaterialTheme.colorScheme.primary,
-        isOnDarkMediaBackdrop = true
+        tuning = tuning,
+        glassTintColor = MaterialTheme.colorScheme.primary
     )
 
     val showLabel = label != null && safeConfig.shapeStyle != VideoPlayerButtonShapeStyle.CIRCLE
@@ -674,12 +663,9 @@ fun VideoPlayerActionControlButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val useStandaloneGlass = visuals.isGlass && !insideGlassBar
-    val accent = MaterialTheme.colorScheme.primary
-    val effectiveOpacity = resolvedAppearance.opacity
+    val effectiveOpacity = visuals.rawOpacity
     val highlighted = active || safeConfig.accentTint
-    val m3NeutralGrayBg = Color(0xFF26282C).copy(
-        alpha = (0.64f * effectiveOpacity).coerceIn(0.28f, 0.78f)
-    )
+    val m3NeutralGrayBg = visuals.containerColor
 
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.91f else 1f,
@@ -688,13 +674,13 @@ fun VideoPlayerActionControlButton(
     )
 
     // Strict Material / Liquid surface rules:
-    // - Material mode: neutral semi-transparent gray for both enabled & disabled (zero borders)
-    // - Liquid mode: identical oily liquid glass for both enabled & disabled (zero solid accent fill)
+    // - Material mode: 0% fully transparent to 100% opaque Monet tonal surface (zero borders)
+    // - Liquid mode: identical oily liquid glass reacting live to Frost/Transparency/Liquidity Effect
     val targetBg = when {
         useStandaloneGlass -> Color.Transparent
         insideGlassBar && visuals.isGlass -> when {
             isPressed -> Color.White.copy(alpha = 0.16f)
-            else -> Color.White.copy(alpha = (0.08f * effectiveOpacity).coerceIn(0.04f, 0.14f))
+            else -> Color.White.copy(alpha = (0.08f * effectiveOpacity).coerceIn(0.03f, 0.14f))
         }
         else -> m3NeutralGrayBg
     }
@@ -704,8 +690,12 @@ fun VideoPlayerActionControlButton(
         label = "action_btn_bg"
     )
 
-    // Active/enabled -> Theme UI color; Inactive/disabled -> White (both Material & Liquid modes)
-    val targetFg = if (highlighted) accent else Color.White
+    // Theme-aware icon & label tint across both Material UI and Liquid Glass
+    val targetFg = resolveVideoControlIconTint(
+        isActive = highlighted,
+        isGlass = visuals.isGlass,
+        materialOpacity = tuning.materialOpacity
+    )
     val fgColor by animateColorAsState(
         targetValue = targetFg,
         animationSpec = if (reducedMotion) snap() else tween(170),

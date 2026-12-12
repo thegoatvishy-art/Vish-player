@@ -38,9 +38,145 @@ import com.example.data.model.DockSurfaceAppearance
 import com.example.data.model.DockVisualStyle
 import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.LiquidGlassConfig
+import com.example.data.model.VideoControlsAppearanceTuning
 import com.example.ui.theme.LocalGlobalAppearanceMode
 import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.ui.theme.LocalLiquidGlassConfig
+
+/**
+ * Provides live Material UI (0%..100% transparency) and Liquid Glass (Frost / Transparency /
+ * Liquidity Effect) tuning to all Video Player controls without changing call signatures.
+ */
+val LocalVideoControlsAppearanceTuning = androidx.compose.runtime.compositionLocalOf {
+    VideoControlsAppearanceTuning()
+}
+
+/**
+ * Resolves theme-aware icon/label tint for Video Player controls across both Material UI
+ * and Liquid Glass modes — adapting to Monet/dynamic/custom palettes while preserving contrast.
+ */
+@Composable
+fun resolveVideoControlIconTint(
+    isActive: Boolean,
+    isGlass: Boolean,
+    materialOpacity: Float = LocalVideoControlsAppearanceTuning.current.materialOpacity,
+    surfaceBaseColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh
+): Color {
+    val scheme = MaterialTheme.colorScheme
+    if (isActive) return scheme.primary
+    val useDarkInkOnBrightOpaqueMaterial = !isGlass &&
+        materialOpacity >= 0.72f &&
+        surfaceBaseColor.luminance() > 0.56f
+    return when {
+        useDarkInkOnBrightOpaqueMaterial -> scheme.onSurface
+        isGlass -> lerp(Color.White, scheme.primary, 0.24f)
+        else -> lerp(Color.White, scheme.primary, 0.18f)
+    }
+}
+
+/**
+ * Computes live Video Player Material UI & Liquid Glass visuals honoring independent
+ * [VideoControlsAppearanceTuning]:
+ * - Material UI: `materialOpacity` spans `0%` (completely transparent, zero background)
+ *   to `100%` (fully opaque Material Monet tonal surface), default `50%`, zero borders.
+ * - Liquid Glass: independent `liquidFrost`, `liquidTransparency`, and `liquidEffect`
+ *   sliders update blur, surface clarity, and oily specular/refraction depth in real time.
+ */
+@Composable
+fun rememberVideoPlayerControlsVisuals(
+    appearance: DockSurfaceAppearance,
+    tuning: VideoControlsAppearanceTuning = LocalVideoControlsAppearanceTuning.current,
+    glassTintColor: Color = MaterialTheme.colorScheme.primary
+): DockResolvedVisuals {
+    val norm = appearance.normalized()
+    val safeTuning = tuning.normalized()
+    val scheme = MaterialTheme.colorScheme
+    val isAmoledBlack = LocalIsAmoledBlack.current
+
+    if (norm.style == DockVisualStyle.MATERIAL_3) {
+        val m3Opacity = safeTuning.materialOpacity.coerceIn(0f, 1f)
+        val monetTonalSurface = when {
+            isAmoledBlack -> lerp(Color(0xFF121318), scheme.surfaceContainerHigh, 0.28f)
+            scheme.surfaceContainerHigh.luminance() > 0.55f ->
+                lerp(Color(0xFF1D1E24), scheme.surfaceContainerHigh, 0.36f)
+            else -> lerp(scheme.surfaceContainerHigh, scheme.surfaceContainerLowest, 0.22f)
+        }
+        return DockResolvedVisuals(
+            isGlass = false,
+            containerColor = monetTonalSurface.copy(alpha = m3Opacity),
+            glassSheenTopColor = Color.Transparent,
+            glassSheenBottomColor = Color.Transparent,
+            glassAmbientTintColor = Color.Transparent,
+            glassDiagonalSheenColor = Color.Transparent,
+            glassBottomCatchlightColor = Color.Transparent,
+            glassRimTopColor = Color.Transparent,
+            glassRimMidColor = Color.Transparent,
+            glassRimBottomColor = Color.Transparent,
+            borderStroke = null,
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
+            blurRadiusDp = 0.dp,
+            isLightGlassSurface = false,
+            glassInnerBezelTopLeftColor = Color.Transparent,
+            glassInnerBezelBottomRightColor = Color.Transparent,
+            glassAmbientShadowColor = Color.Transparent,
+            liveGlassTintColor = Color.Transparent,
+            rawOpacity = m3Opacity
+        )
+    }
+
+    val frost = safeTuning.liquidFrost
+    val transparency = safeTuning.liquidTransparency
+    val liquidity = safeTuning.liquidEffect
+
+    // Frost controls backdrop blur without turning into milky frosted fog
+    val blurDp = (frost * 22f).coerceIn(0f, 24f)
+    // Higher Transparency = clearer liquid surface keeping underlying video visible
+    val densityFactor = (1f - transparency).coerceIn(0f, 1f)
+    val fallbackAlpha = (0.08f + 0.34f * densityFactor).coerceIn(0.06f, 0.44f)
+    val liveTintAlpha = (0.04f + 0.24f * densityFactor).coerceIn(0.03f, 0.30f)
+
+    // Liquidity Effect controls oily depth, reflective specular highlights & refraction intensity
+    val highlightScale = (0.20f + 1.18f * liquidity).coerceIn(0.15f, 1.45f)
+    val refractionStrength = (liquidity * 1.45f).coerceIn(0f, 1.5f)
+    val refractionEdgeWidth = (0.12f + liquidity * 0.34f).coerceIn(0.12f, 0.48f)
+    val glassBase = lerp(Color(0xFF17181E), glassTintColor, 0.08f + 0.08f * liquidity)
+
+    return DockResolvedVisuals(
+        isGlass = true,
+        containerColor = glassBase.copy(alpha = fallbackAlpha),
+        glassSheenTopColor = Color.White.copy(alpha = (0.14f + 0.20f * liquidity).coerceIn(0f, 0.42f)),
+        glassSheenBottomColor = Color.Black.copy(alpha = (0.06f + 0.12f * densityFactor).coerceIn(0.04f, 0.22f)),
+        glassAmbientTintColor = lerp(Color.White, glassTintColor, 0.28f)
+            .copy(alpha = (0.03f + 0.06f * liquidity).coerceIn(0f, 0.12f)),
+        glassDiagonalSheenColor = Color.White.copy(alpha = (0.10f + 0.20f * liquidity).coerceIn(0f, 0.34f)),
+        glassBottomCatchlightColor = lerp(Color.White, glassTintColor, 0.18f)
+            .copy(alpha = (0.12f + 0.22f * liquidity).coerceIn(0f, 0.38f)),
+        glassRimTopColor = Color.Transparent,
+        glassRimMidColor = Color.Transparent,
+        glassRimBottomColor = Color.Transparent,
+        borderStroke = null,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+        blurRadiusDp = blurDp.dp,
+        isLightGlassSurface = false,
+        glassInnerBezelTopLeftColor = Color.White.copy(alpha = (0.68f * highlightScale).coerceIn(0f, 0.96f)),
+        glassInnerBezelBottomRightColor = lerp(Color.White, glassTintColor, 0.22f)
+            .copy(alpha = (0.52f * highlightScale).coerceIn(0f, 0.88f)),
+        glassAmbientShadowColor = if (liquidity > 0.05f) {
+            Color.Black.copy(alpha = (0.14f + 0.18f * liquidity).coerceIn(0f, 0.34f))
+        } else {
+            Color.Transparent
+        },
+        liveGlassTintColor = glassBase.copy(alpha = liveTintAlpha),
+        rawOpacity = (1f - transparency * 0.65f).coerceIn(0.25f, 1f),
+        refractionEdgeWidth = refractionEdgeWidth,
+        refractionStrength = refractionStrength,
+        depthEffectEnabled = liquidity > 0.05f,
+        chromaticAberrationEnabled = liquidity > 0.30f,
+        glassGlowEnabled = liquidity > 0.05f
+    )
+}
 
 @Immutable
 data class DockResolvedVisuals(
@@ -493,7 +629,8 @@ fun VishGlassIconButton(
     forceGlass: Boolean? = null,
     insideGlassContainer: Boolean = false,
     glassOpacity: Float? = null,
-    glassBlurDp: Float? = null
+    glassBlurDp: Float? = null,
+    visualsOverride: DockResolvedVisuals? = null
 ) {
     val isGlass = forceGlass ?: (LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS)
     val interactionSource = remember { MutableInteractionSource() }
@@ -579,7 +716,7 @@ fun VishGlassIconButton(
 
     // Preserve identical oily liquid glass background whether enabled/active or disabled;
     // only the foreground icon color changes to the active theme color.
-    val visuals = rememberGlobalGlassVisuals(
+    val visuals = visualsOverride ?: rememberGlobalGlassVisuals(
         m3BaseColor = m3ContainerColor,
         glassTintColor = MaterialTheme.colorScheme.primaryContainer,
         activeHighlightColor = null,
@@ -719,7 +856,10 @@ internal fun LiquidGlassActiveLens(
             } else {
                 baseFill
             }
-            val sheenMod = if (glassConfig.glassGlow) 1f else 0.25f
+            val sheenMod = if (glassConfig.glassGlow) 1f else 0.35f
+            val idleEdgeGlowAlpha = if (isLightSurface) 0.26f else 0.30f
+            val activeEdgeGlowAlpha = if (isLightSurface) 0.56f else 0.64f
+            val edgeGlowAlpha = (idleEdgeGlowAlpha + (activeEdgeGlowAlpha - idleEdgeGlowAlpha) * lift) * sheenMod
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -727,20 +867,31 @@ internal fun LiquidGlassActiveLens(
                         val sheenBrush = Brush.verticalGradient(
                             colorStops = arrayOf(
                                 0.0f to Color.White.copy(
-                                    alpha = ((if (isLightSurface) 0.44f else 0.22f) + lift * 0.14f) * sheenMod
+                                    alpha = ((if (isLightSurface) 0.42f else 0.24f) + lift * 0.20f) * sheenMod
                                 ),
-                                0.36f to Color.Transparent,
-                                0.78f to accentColor.copy(
-                                    alpha = ((if (isLightSurface) 0.08f else 0.12f) + lift * 0.08f) * sheenMod
+                                0.34f to Color.Transparent,
+                                0.72f to accentColor.copy(
+                                    alpha = ((if (isLightSurface) 0.09f else 0.14f) + lift * 0.14f) * sheenMod
                                 ),
                                 1.0f to Color.White.copy(
-                                    alpha = ((if (isLightSurface) 0.26f else 0.14f) + lift * 0.10f) * sheenMod
+                                    alpha = ((if (isLightSurface) 0.28f else 0.16f) + lift * 0.14f) * sheenMod
                                 )
                             )
+                        )
+                        val edgeGlowBrush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.58f to accentColor.copy(alpha = edgeGlowAlpha * 0.24f),
+                                0.88f to lerp(accentColor, Color.White, 0.42f).copy(alpha = edgeGlowAlpha * 0.68f),
+                                1.0f to Color.White.copy(alpha = edgeGlowAlpha * 0.85f)
+                            ),
+                            radius = maxOf(size.width, size.height) * 0.62f
                         )
                         onDrawBehind {
                             drawRect(color = effectiveFill)
                             drawRect(brush = sheenBrush)
+                            // Borderless soft blurred edge-glow (gentle idle -> luminous oily liquid active)
+                            drawRect(brush = edgeGlowBrush)
                         }
                     }
             )

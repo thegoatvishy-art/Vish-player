@@ -87,8 +87,9 @@ class VishPlayerHaptics internal constructor(
 @Composable
 fun rememberVishPlayerHaptics(reducedMotion: Boolean = false): VishPlayerHaptics {
     val feedback = LocalHapticFeedback.current
-    return remember(feedback, reducedMotion) {
-        VishPlayerHaptics(feedback = feedback, enabled = !reducedMotion)
+    val hapticsEnabled = com.example.ui.theme.LocalHapticsEnabled.current
+    return remember(feedback, reducedMotion, hapticsEnabled) {
+        VishPlayerHaptics(feedback = feedback, enabled = hapticsEnabled && !reducedMotion)
     }
 }
 

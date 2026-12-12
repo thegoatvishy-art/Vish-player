@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -225,11 +226,18 @@ class CoverSeek internal constructor(
         private set
 
     internal val flash = Animatable(0f)
+    internal val rippleProgress = Animatable(1f)
+    var lastTapOrigin by mutableStateOf<Offset?>(null)
+        private set
     private var lastTapAt = 0L
 
     fun onDoubleTap(x: Float, width: Int) {
+        onDoubleTap(Offset(x, -1f), width)
+    }
+
+    fun onDoubleTap(offset: Offset, width: Int) {
         val centerEnabled = enableCenterPlayPauseProvider()
-        val direction = coverSeekDirection(x, width, centerEnabled)
+        val direction = coverSeekDirection(offset.x, width, centerEnabled)
         if (direction == 0) {
             onCenterDoubleTap()
             return
@@ -239,11 +247,22 @@ class CoverSeek internal constructor(
         val now = nowMs()
         taps = if (direction == side && now - lastTapAt < RUN_WINDOW_MS) taps + 1 else 1
         side = direction
+        lastTapOrigin = offset
         lastTapAt = now
         seekBy(direction * step)
         scope.launch {
             flash.snapTo(1f)
             flash.animateTo(0f, tween(durationMillis = FADE_MS, delayMillis = HOLD_MS))
+        }
+        scope.launch {
+            rippleProgress.snapTo(0f)
+            rippleProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = RIPPLE_MS,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing
+                )
+            )
         }
     }
 
@@ -252,6 +271,7 @@ class CoverSeek internal constructor(
         private const val RUN_WINDOW_MS = 1_200L
         private const val HOLD_MS = 450
         private const val FADE_MS = 300
+        private const val RIPPLE_MS = 460
     }
 }
 
@@ -296,46 +316,108 @@ internal fun rememberCoverSeek(
 fun Modifier.coverSeekFeedback(seek: CoverSeek?): Modifier = if (seek == null) this else composed {
     val measurer = rememberTextMeasurer()
     val scrim = MaterialTheme.colorScheme.scrim
+    val accent = MaterialTheme.colorScheme.primary
     val pill = MaterialTheme.colorScheme.primaryContainer
     val ink = MaterialTheme.colorScheme.onPrimaryContainer
+    val isGlass = com.example.ui.theme.LocalGlobalAppearanceMode.current ==
+        com.example.data.model.GlobalAppearanceMode.GLASS
     drawWithContent {
         drawContent()
         val alpha = seek.flash.value
-        if (alpha <= 0f || seek.side == 0) return@drawWithContent
+        val rippleP = seek.rippleProgress.value
+        if ((alpha <= 0f && rippleP >= 0.999f) || seek.side == 0) return@drawWithContent
         val half = size.width / 2f
         val left = if (seek.side < 0) 0f else half
-        drawRect(
-            color = scrim.copy(alpha = 0.35f * alpha),
-            topLeft = Offset(left, 0f),
-            size = Size(half, size.height)
-        )
-        val seconds = seek.taps * (seek.activeStepMs / 1000L)
-        val label = if (seek.side < 0) "-$seconds s" else "+$seconds s"
-        val layout = measurer.measure(
-            label,
-            TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ink.copy(alpha = alpha))
-        )
-        val padX = 14.dp.toPx()
-        val padY = 6.dp.toPx()
-        val pillSize = Size(layout.size.width + padX * 2f, layout.size.height + padY * 2f)
-        val pillTopLeft = Offset(
-            left + (half - pillSize.width) / 2f,
-            (size.height - pillSize.height) / 2f
-        )
-        drawRoundRect(
-            color = pill.copy(alpha = alpha),
-            topLeft = pillTopLeft,
-            size = pillSize,
-            cornerRadius = CornerRadius(pillSize.height / 2f, pillSize.height / 2f)
-        )
-        drawText(layout, topLeft = Offset(pillTopLeft.x + padX, pillTopLeft.y + padY))
+
+        // Soft directional scrim
+        if (alpha > 0f) {
+            drawRect(
+                color = scrim.copy(alpha = 0.28f * alpha),
+                topLeft = Offset(left, 0f),
+                size = Size(half, size.height)
+            )
+        }
+
+        // Smooth expanding & fading accent ripple originating from the tapped point
+        if (rippleP < 0.999f) {
+            val fade = (1f - rippleP).let { r -> r * r }
+            val savedOrigin = seek.lastTapOrigin
+            val originX = (savedOrigin?.x ?: (left + half * 0.5f)).coerceIn(0f, size.width)
+            val originY = if (savedOrigin != null && savedOrigin.y >= 0f) {
+                savedOrigin.y.coerceIn(0f, size.height)
+            } else {
+                size.height * 0.5f
+            }
+            val origin = Offset(originX, originY)
+            val maxR = kotlin.math.hypot(half, size.height * 0.72f).coerceAtLeast(80f)
+            val radius = (18.dp.toPx() + maxR * rippleP).coerceAtLeast(1f)
+            val clipRight = if (seek.side < 0) half else size.width
+
+            clipRect(
+                left = left,
+                top = 0f,
+                right = clipRight,
+                bottom = size.height
+            ) {
+                val fillAlpha = (if (isGlass) 0.34f else 0.28f) * fade
+                drawCircle(
+                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.0f to accent.copy(alpha = fillAlpha * 0.55f),
+                            0.66f to accent.copy(alpha = fillAlpha),
+                            1.0f to Color.Transparent
+                        ),
+                        center = origin,
+                        radius = radius
+                    ),
+                    radius = radius,
+                    center = origin
+                )
+                val ringColor = if (isGlass) {
+                    androidx.compose.ui.graphics.lerp(accent, Color.White, 0.35f)
+                } else {
+                    accent
+                }
+                drawCircle(
+                    color = ringColor.copy(alpha = (if (isGlass) 0.65f else 0.48f) * fade),
+                    radius = radius * 0.84f,
+                    center = origin,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = (2.2f - 1.0f * rippleP).coerceAtLeast(0.8f).dp.toPx()
+                    )
+                )
+            }
+        }
+
+        if (alpha > 0f) {
+            val seconds = seek.taps * (seek.activeStepMs / 1000L)
+            val label = if (seek.side < 0) "-$seconds s" else "+$seconds s"
+            val layout = measurer.measure(
+                label,
+                TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ink.copy(alpha = alpha))
+            )
+            val padX = 14.dp.toPx()
+            val padY = 6.dp.toPx()
+            val pillSize = Size(layout.size.width + padX * 2f, layout.size.height + padY * 2f)
+            val pillTopLeft = Offset(
+                left + (half - pillSize.width) / 2f,
+                (size.height - pillSize.height) / 2f
+            )
+            drawRoundRect(
+                color = pill.copy(alpha = alpha),
+                topLeft = pillTopLeft,
+                size = pillSize,
+                cornerRadius = CornerRadius(pillSize.height / 2f, pillSize.height / 2f)
+            )
+            drawText(layout, topLeft = Offset(pillTopLeft.x + padX, pillTopLeft.y + padY))
+        }
     }
 }
 
 fun Modifier.coverSeekOnly(seek: CoverSeek?): Modifier = if (seek == null) this else this
     .coverSeekFeedback(seek)
     .pointerInput(seek) {
-        detectTapGestures(onDoubleTap = { offset -> seek.onDoubleTap(offset.x, size.width) })
+        detectTapGestures(onDoubleTap = { offset -> seek.onDoubleTap(offset, size.width) })
     }
 
 // -----------------------------------------------------------------------------

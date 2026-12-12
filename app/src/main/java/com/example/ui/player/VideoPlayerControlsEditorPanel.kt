@@ -75,12 +75,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
 import com.example.data.local.PlayerPreferences
 import com.example.data.model.CustomSeekBarStyle
 import com.example.data.model.DockSurfaceAppearance
 import com.example.data.model.PlayerShortcutId
 import com.example.data.model.VideoSeekBarStyle
 import com.example.data.model.VideoTopRightControlId
+import com.example.data.model.VolumeBrightnessSliderStyle
 import com.example.ui.components.DockGlassBackdropLayer
 import com.example.ui.components.DockResolvedVisuals
 import com.example.ui.components.VishCustomSeekBarPreviewTrack
@@ -129,7 +133,12 @@ fun VideoPlayerControlsEditorPanel(
     onVolumeBoostPercentChange: (Int) -> Unit,
     onRequestVolumeBoostWarning: (targetPercent: Int) -> Unit,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onMaterialOpacityChange: (Float) -> Unit = {},
+    onLiquidFrostChange: (Float) -> Unit = {},
+    onLiquidTransparencyChange: (Float) -> Unit = {},
+    onLiquidEffectChange: (Float) -> Unit = {},
+    onSelectVolumeBrightnessSliderStyle: (VolumeBrightnessSliderStyle) -> Unit = {}
 ) {
     FloatingPlayerSidePanel(
         visible = visible,
@@ -163,7 +172,7 @@ fun VideoPlayerControlsEditorPanel(
                             Spacer(Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Video Controls",
+                                    text = "Player Controls Settings",
                                     style = MaterialTheme.typography.titleSmall.copy(
                                         fontWeight = FontWeight.SemiBold
                                     ),
@@ -172,7 +181,7 @@ fun VideoPlayerControlsEditorPanel(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (isGlass) "Liquid Glass • Live preview" else "Material 3 • Live preview",
+                                    text = if (isGlass) "Liquid Glass • Live preview" else "Material UI • Live preview",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White.copy(alpha = 0.68f),
                                     maxLines = 1,
@@ -205,10 +214,15 @@ fun VideoPlayerControlsEditorPanel(
                                 .weight(1f)
                                 .verticalScroll(rememberScrollState())
                         ) {
-                            // 1. APPEARANCE — Video Player Controls Glass UI toggle ONLY
+                            // 1. APPEARANCE — Single-row Material UI / Liquid Glass selector + mode-exclusive sliders + Slider Style
+                            val appearanceTuning = preferences.videoControlsAppearanceTuning.normalized()
                             ExpandableEditorSection(
                                 title = "Appearance",
-                                subtitle = if (isGlass) "Liquid Glass ON" else "Material 3",
+                                subtitle = if (isGlass) {
+                                    "Liquid Glass • ${(appearanceTuning.liquidFrost * 100).roundToInt()}% Frost"
+                                } else {
+                                    "Material UI • ${(appearanceTuning.materialOpacity * 100).roundToInt()}%"
+                                },
                                 expanded = expandedSection == EditorSectionId.APPEARANCE,
                                 sectionBg = sectionCardBg,
                                 reducedMotion = reducedMotion,
@@ -217,30 +231,144 @@ fun VideoPlayerControlsEditorPanel(
                                     expandedSection = if (expandedSection == EditorSectionId.APPEARANCE) null else EditorSectionId.APPEARANCE
                                 }
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    // Single horizontal row: [ Material UI | Liquid Glass ]
+                                    Surface(
+                                        color = Color.White.copy(alpha = 0.07f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = null,
+                                        shadowElevation = 0.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(4.dp)
+                                        ) {
+                                            AppearanceModePillOption(
+                                                label = "Material UI",
+                                                selected = !isGlass,
+                                                accentColor = primary,
+                                                isLiquidOption = false,
+                                                testTag = "editor_material_ui_option",
+                                                onClick = { onToggleVideoGlassUi(false) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            AppearanceModePillOption(
+                                                label = "Liquid Glass",
+                                                selected = isGlass,
+                                                accentColor = primary,
+                                                isLiquidOption = true,
+                                                testTag = "editor_glass_ui_switch",
+                                                onClick = { onToggleVideoGlassUi(true) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+
+                                    // Show ONLY the active mode's settings (each mode retains independent values)
+                                    if (!isGlass) {
+                                        AppearancePercentSliderRow(
+                                            label = "Background Transparency",
+                                            value = appearanceTuning.materialOpacity,
+                                            accentColor = primary,
+                                            sliderTestTag = "editor_material_opacity_slider",
+                                            valueTestTag = "editor_material_opacity_value",
+                                            onValueChange = onMaterialOpacityChange
+                                        )
+                                    } else {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            AppearancePercentSliderRow(
+                                                label = "Frost",
+                                                value = appearanceTuning.liquidFrost,
+                                                accentColor = primary,
+                                                sliderTestTag = "editor_liquid_frost_slider",
+                                                valueTestTag = "editor_liquid_frost_value",
+                                                onValueChange = onLiquidFrostChange
+                                            )
+                                            AppearancePercentSliderRow(
+                                                label = "Transparency",
+                                                value = appearanceTuning.liquidTransparency,
+                                                accentColor = primary,
+                                                sliderTestTag = "editor_liquid_transparency_slider",
+                                                valueTestTag = "editor_liquid_transparency_value",
+                                                onValueChange = onLiquidTransparencyChange
+                                            )
+                                            AppearancePercentSliderRow(
+                                                label = "Liquidity Effect",
+                                                value = appearanceTuning.liquidEffect,
+                                                accentColor = primary,
+                                                sliderTestTag = "editor_liquid_effect_slider",
+                                                valueTestTag = "editor_liquid_effect_value",
+                                                onValueChange = onLiquidEffectChange
+                                            )
+                                        }
+                                    }
+
+                                    // Volume / Brightness Slider Style — single horizontal row, option names ONLY (no previews/thumbnails)
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
                                         Text(
-                                            text = "Glass UI",
-                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                            text = "Volume / Brightness Slider",
+                                            style = MaterialTheme.typography.labelMedium.copy(
                                                 fontWeight = FontWeight.Medium
                                             ),
-                                            color = Color.White
+                                            color = Color.White.copy(alpha = 0.88f)
                                         )
-                                        Text(
-                                            text = "Video player controls only",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.64f)
-                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            VolumeBrightnessSliderStyle.entries.forEach { style ->
+                                                val selected = preferences.volumeBrightnessSliderStyle == style
+                                                val optionTag = if (style == VolumeBrightnessSliderStyle.CURRENT) {
+                                                    "editor_slider_style_current"
+                                                } else {
+                                                    "editor_slider_style_segmented"
+                                                }
+                                                Surface(
+                                                    color = if (selected) {
+                                                        primary.copy(alpha = 0.28f)
+                                                    } else {
+                                                        Color.White.copy(alpha = 0.06f)
+                                                    },
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    border = null,
+                                                    shadowElevation = 0.dp,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .clickable(
+                                                            role = Role.RadioButton,
+                                                            onClick = { onSelectVolumeBrightnessSliderStyle(style) }
+                                                        )
+                                                        .testTag(optionTag)
+                                                ) {
+                                                    Box(
+                                                        contentAlignment = Alignment.Center,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 6.dp, vertical = 10.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = style.label,
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                            ),
+                                                            color = if (selected) primary else Color.White.copy(alpha = 0.84f),
+                                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
-                                    Switch(
-                                        checked = isGlass,
-                                        onCheckedChange = onToggleVideoGlassUi,
-                                        colors = editorSwitchColors(primary),
-                                        modifier = Modifier.testTag("editor_glass_ui_switch")
-                                    )
                                 }
                             }
 
@@ -964,6 +1092,129 @@ private fun EditorControlItemRow(
                     .testTag(toggleTestTag)
             )
         }
+    }
+}
+
+@Composable
+private fun AppearanceModePillOption(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    isLiquidOption: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pillShape = RoundedCornerShape(11.dp)
+    val bgColor = if (selected) accentColor.copy(alpha = 0.34f) else Color.Transparent
+    val contentColor = if (selected) Color.White else Color.White.copy(alpha = 0.78f)
+    val glyphColor = if (selected) Color.White else accentColor.copy(alpha = 0.88f)
+    Row(
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .clip(pillShape)
+            .background(bgColor)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 9.dp)
+            .testTag(testTag)
+    ) {
+        Canvas(modifier = Modifier.size(16.dp)) {
+            val w = size.width
+            val h = size.height
+            if (!isLiquidOption) {
+                // Clean two-peak Material emblem matching the reference
+                val leftPeak = Path().apply {
+                    moveTo(w * 0.08f, h * 0.86f)
+                    lineTo(w * 0.36f, h * 0.18f)
+                    lineTo(w * 0.54f, h * 0.60f)
+                    lineTo(w * 0.42f, h * 0.86f)
+                    close()
+                }
+                val rightPeak = Path().apply {
+                    moveTo(w * 0.48f, h * 0.86f)
+                    lineTo(w * 0.68f, h * 0.18f)
+                    lineTo(w * 0.94f, h * 0.86f)
+                    lineTo(w * 0.74f, h * 0.86f)
+                    lineTo(w * 0.66f, h * 0.54f)
+                    lineTo(w * 0.58f, h * 0.86f)
+                    close()
+                }
+                drawPath(leftPeak, color = glyphColor)
+                drawPath(rightPeak, color = glyphColor.copy(alpha = 0.84f))
+            } else {
+                // Clean glossy liquid droplet emblem matching the reference
+                val drop = Path().apply {
+                    moveTo(w * 0.50f, h * 0.08f)
+                    cubicTo(w * 0.76f, h * 0.42f, w * 0.86f, h * 0.58f, w * 0.84f, h * 0.72f)
+                    cubicTo(w * 0.82f, h * 0.88f, w * 0.68f, h * 0.94f, w * 0.50f, h * 0.94f)
+                    cubicTo(w * 0.32f, h * 0.94f, w * 0.18f, h * 0.88f, w * 0.16f, h * 0.72f)
+                    cubicTo(w * 0.14f, h * 0.58f, w * 0.24f, h * 0.42f, w * 0.50f, h * 0.08f)
+                    close()
+                }
+                drawPath(drop, color = glyphColor)
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.48f),
+                    radius = w * 0.10f,
+                    center = Offset(w * 0.40f, h * 0.64f)
+                )
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun AppearancePercentSliderRow(
+    label: String,
+    value: Float,
+    accentColor: Color,
+    sliderTestTag: String,
+    valueTestTag: String,
+    onValueChange: (Float) -> Unit
+) {
+    val clamped = value.coerceIn(0f, 1f)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "${(clamped * 100f).roundToInt()}%",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = accentColor,
+                modifier = Modifier.testTag(valueTestTag)
+            )
+        }
+        Slider(
+            value = clamped,
+            onValueChange = { onValueChange(it.coerceIn(0f, 1f)) },
+            valueRange = 0f..1f,
+            colors = SliderDefaults.colors(
+                thumbColor = accentColor,
+                activeTrackColor = accentColor,
+                inactiveTrackColor = Color.White.copy(alpha = 0.20f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp)
+                .testTag(sliderTestTag)
+        )
     }
 }
 

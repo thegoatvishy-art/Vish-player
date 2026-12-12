@@ -74,12 +74,21 @@ import com.example.data.model.SeekBarMath
 import com.example.data.model.SpeedGestureMath
 import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleStyleConfig
+import com.example.data.model.VideoControlsAppearanceTuning
+import com.example.data.model.VolumeBrightnessSliderStyle
 import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomState
+import com.example.ui.components.DockResolvedVisuals
+import com.example.ui.components.DoubleTapRippleOverlay
 import com.example.ui.components.GlassInteractionState
 import com.example.ui.components.VishGlassSurface
+import com.example.ui.components.VishVolumeBrightnessHud
+import com.example.ui.components.VolumeBrightnessSegmentMath
+import com.example.ui.components.rememberDockResolvedVisuals
+import com.example.ui.components.rememberDoubleTapRippleState
 import com.example.ui.icons.VishIcons
 import com.example.ui.theme.LocalGlobalAppearanceMode
+import com.example.ui.theme.LocalHapticsEnabled
 import com.example.util.FormatUtils
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -240,11 +249,24 @@ fun PlayerGestureOverlay(
     secondarySubtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig.DefaultSecondary,
     onSubtitleDragUpdate: (slot: SubtitleSlot, verticalFraction: Float, commit: Boolean) -> Unit = { _, _, _ -> },
     onSubtitlePinchUpdate: (slot: SubtitleSlot, fontSizeSp: Float, commit: Boolean) -> Unit = { _, _, _ -> },
+    volumeBrightnessSliderStyle: VolumeBrightnessSliderStyle = VolumeBrightnessSliderStyle.CURRENT,
+    controlsVisualsOverride: DockResolvedVisuals? = null,
+    appearanceTuning: VideoControlsAppearanceTuning = VideoControlsAppearanceTuning(),
     modifier: Modifier = Modifier
 ) {
     val normControls = controlsAppearance.normalized()
-    val controlsIsGlass = normControls.style == com.example.data.model.DockVisualStyle.GLASS
+    val controlsIsGlass = controlsVisualsOverride?.isGlass
+        ?: (normControls.style == com.example.data.model.DockVisualStyle.GLASS)
     val controlsHudCornerDp = (normControls.cornerRadiusDp * 0.72f).coerceIn(12f, 26f).dp
+    val hudVisuals = controlsVisualsOverride ?: rememberDockResolvedVisuals(
+        appearance = normControls,
+        m3BaseColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        m3BorderColor = null,
+        m3ShadowElevation = 0.dp,
+        m3TonalElevation = 0.dp,
+        glassTintColor = MaterialTheme.colorScheme.primary,
+        isOnDarkMediaBackdrop = true
+    )
     val context = LocalContext.current
     val activity = context as? Activity
     val audioManager = remember(context) {
@@ -253,6 +275,10 @@ fun PlayerGestureOverlay(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
+    val hapticsEnabled = LocalHapticsEnabled.current
+    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+    val latestSliderStyle by rememberUpdatedState(volumeBrightnessSliderStyle)
+    val doubleTapRippleState = rememberDoubleTapRippleState()
     val subHitHPadPx = with(density) { 44.dp.toPx() }
     val subHitVPadPx = with(density) { 38.dp.toPx() }
     val subPinchVPadPx = with(density) { 52.dp.toPx() }
@@ -462,6 +488,8 @@ fun PlayerGestureOverlay(
                     var startBrightness = readCurrentBrightness()
                     var startVolume = readCurrentVolume()
                     var startVolumeBoost = latestVolumeBoostPercent
+                    var lastBrightnessHapticStep = -1
+                    var lastVolumeHapticStep = -1
                     var warningRequestedInGesture = false
                     var hasMoved = false
                     var lastSeenUptimeMs = down.uptimeMillis
@@ -495,7 +523,9 @@ fun PlayerGestureOverlay(
                                 lockedSubtitleSlot = downHitSubtitleSlot
                                 subDragFraction = startFrac
                                 pendingSingleTapJob?.cancel()
-                                runCatching { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                if (latestHapticsEnabled) {
+                                    runCatching { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                }
                                 latestOnSubtitleDragUpdate(downHitSubtitleSlot, startFrac, false)
                             }
                         } else {
@@ -696,7 +726,9 @@ fun PlayerGestureOverlay(
                                         startFrac + dy / height
                                     )
                                     pendingSingleTapJob?.cancel()
-                                    runCatching { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                    if (latestHapticsEnabled) {
+                                        runCatching { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                    }
                                     latestOnSubtitleDragUpdate(downHitSubtitleSlot, subDragFraction, false)
                                     change.consume()
                                     continue
@@ -722,6 +754,10 @@ fun PlayerGestureOverlay(
                                             mode = ActiveGestureMode.VERTICAL_BRIGHTNESS
                                             startBrightness = readCurrentBrightness()
                                             brightnessFraction = startBrightness
+                                            lastBrightnessHapticStep = VolumeBrightnessSegmentMath.hapticStepIndex(
+                                                fraction = startBrightness,
+                                                style = latestSliderStyle
+                                            )
                                             showBrightnessIndicator = true
                                         } else {
                                             mode = ActiveGestureMode.VERTICAL_VOLUME
@@ -731,6 +767,15 @@ fun PlayerGestureOverlay(
                                             volumeFraction = startVolume
                                             displayedVolumeBoostPercent = startVolumeBoost
                                             showExtendedVolumeBoostHud = startVolumeBoost > 100
+                                            val startEffectivePct = if (startVolumeBoost > 100) {
+                                                startVolumeBoost
+                                            } else {
+                                                (startVolume * 100f).roundToInt()
+                                            }
+                                            lastVolumeHapticStep = VolumeBrightnessSegmentMath.extendedVolumeHapticStepIndex(
+                                                effectivePercent = startEffectivePct,
+                                                style = latestSliderStyle
+                                            )
                                             showVolumeIndicator = true
                                         }
                                     }
@@ -756,6 +801,19 @@ fun PlayerGestureOverlay(
                                 ActiveGestureMode.VERTICAL_BRIGHTNESS -> {
                                     val deltaFrac = (-totalDelta.y / (height * 0.65f)) * sensitivity
                                     applyBrightness(startBrightness + deltaFrac)
+                                    val nextStep = VolumeBrightnessSegmentMath.hapticStepIndex(
+                                        fraction = brightnessFraction,
+                                        style = latestSliderStyle
+                                    )
+                                    if (VolumeBrightnessSegmentMath.shouldTriggerStepHaptic(
+                                            previousStep = lastBrightnessHapticStep,
+                                            currentStep = nextStep,
+                                            hapticsEnabled = latestHapticsEnabled
+                                        )
+                                    ) {
+                                        runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                    }
+                                    lastBrightnessHapticStep = nextStep
                                     change.consume()
                                 }
                                 ActiveGestureMode.VERTICAL_VOLUME -> {
@@ -785,6 +843,24 @@ fun PlayerGestureOverlay(
                                             volumeFraction = 1f
                                         }
                                     }
+                                    val currentEffectivePct = if (displayedVolumeBoostPercent > 100) {
+                                        displayedVolumeBoostPercent
+                                    } else {
+                                        (volumeFraction * 100f).roundToInt()
+                                    }
+                                    val nextStep = VolumeBrightnessSegmentMath.extendedVolumeHapticStepIndex(
+                                        effectivePercent = currentEffectivePct,
+                                        style = latestSliderStyle
+                                    )
+                                    if (VolumeBrightnessSegmentMath.shouldTriggerStepHaptic(
+                                            previousStep = lastVolumeHapticStep,
+                                            currentStep = nextStep,
+                                            hapticsEnabled = latestHapticsEnabled
+                                        )
+                                    ) {
+                                        runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                    }
+                                    lastVolumeHapticStep = nextStep
                                     change.consume()
                                 }
                                 else -> Unit
@@ -846,6 +922,7 @@ fun PlayerGestureOverlay(
                                                 val step = latestSeekSec
                                                 latestOnSeekStep(-step * 1000L)
                                                 if (latestIsSeekable) {
+                                                    doubleTapRippleState.trigger(origin = downPos, isForward = false)
                                                     doubleTapAccumulatedSec = if (doubleTapFeedbackZone == TapZone.LEFT) {
                                                         doubleTapAccumulatedSec + step
                                                     } else step
@@ -856,6 +933,7 @@ fun PlayerGestureOverlay(
                                                 val step = latestSeekSec
                                                 latestOnSeekStep(step * 1000L)
                                                 if (latestIsSeekable) {
+                                                    doubleTapRippleState.trigger(origin = downPos, isForward = true)
                                                     doubleTapAccumulatedSec = if (doubleTapFeedbackZone == TapZone.RIGHT) {
                                                         doubleTapAccumulatedSec + step
                                                     } else step
@@ -906,6 +984,16 @@ fun PlayerGestureOverlay(
                 }
             }
     ) {
+        // Expanding Material / Liquid Glass Double-Tap Ripple Overlay (non-blocking, behind HUD badges)
+        DoubleTapRippleOverlay(
+            state = doubleTapRippleState,
+            accentColor = MaterialTheme.colorScheme.primary,
+            isLiquidGlass = controlsIsGlass,
+            reducedMotion = reducedMotion,
+            clipToHalf = true,
+            modifier = Modifier.fillMaxSize()
+        )
+
         // Long-press Speed Boost Indicator
         AnimatedVisibility(
             visible = isLongPressBoostActive,
@@ -996,12 +1084,16 @@ fun PlayerGestureOverlay(
                 .padding(end = 28.dp)
                 .testTag("brightness_indicator_right")
         ) {
-            VerticalMeterPill(
-                icon = VishIcons.BrightnessHigh,
-                fraction = brightnessFraction,
-                isDragging = showBrightnessIndicator,
-                controlsAppearance = normControls,
-                reducedMotion = reducedMotion
+            VishVolumeBrightnessHud(
+                isVolume = false,
+                levelFraction = brightnessFraction,
+                sliderStyle = volumeBrightnessSliderStyle,
+                visuals = hudVisuals,
+                effectivePercent = (brightnessFraction * 100f).roundToInt().coerceIn(0, 100),
+                isBoostActive = false,
+                reducedMotion = reducedMotion,
+                materialSurfaceAlpha = appearanceTuning.materialOpacity,
+                liquidEffectStrength = appearanceTuning.liquidEffect
             )
         }
 
@@ -1017,23 +1109,23 @@ fun PlayerGestureOverlay(
                 .padding(start = 28.dp)
                 .testTag("volume_indicator_left")
         ) {
-            if (showExtendedVolumeBoostHud || displayedVolumeBoostPercent > 100) {
-                ExtendedVolumeMeterPill(
-                    normalFraction = volumeFraction,
-                    boostPercent = displayedVolumeBoostPercent,
-                    isDragging = showVolumeIndicator,
-                    controlsAppearance = normControls,
-                    reducedMotion = reducedMotion
-                )
+            val isBoostMode = showExtendedVolumeBoostHud || displayedVolumeBoostPercent > 100
+            val effectiveVolPercent = if (displayedVolumeBoostPercent > 100) {
+                displayedVolumeBoostPercent
             } else {
-                VerticalMeterPill(
-                    icon = if (volumeFraction <= 0.01f) VishIcons.VolumeOff else VishIcons.VolumeUp,
-                    fraction = volumeFraction,
-                    isDragging = showVolumeIndicator,
-                    controlsAppearance = normControls,
-                    reducedMotion = reducedMotion
-                )
+                (volumeFraction * 100f).roundToInt().coerceIn(0, 100)
             }
+            VishVolumeBrightnessHud(
+                isVolume = true,
+                levelFraction = volumeFraction,
+                sliderStyle = volumeBrightnessSliderStyle,
+                visuals = hudVisuals,
+                effectivePercent = effectiveVolPercent,
+                isBoostActive = isBoostMode,
+                reducedMotion = reducedMotion,
+                materialSurfaceAlpha = appearanceTuning.materialOpacity,
+                liquidEffectStrength = appearanceTuning.liquidEffect
+            )
         }
 
         // Uniform Pinch-to-Zoom Indicator
@@ -1181,326 +1273,3 @@ fun PlayerGestureOverlay(
     }
 }
 
-@Composable
-private fun VerticalMeterPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    fraction: Float,
-    isDragging: Boolean = false,
-    controlsAppearance: com.example.data.model.DockSurfaceAppearance = com.example.data.model.DockSurfaceAppearance.DefaultPlayerControls,
-    reducedMotion: Boolean = false
-) {
-    val clamped = fraction.coerceIn(0f, 1f)
-    val pct = (clamped * 100f).roundToInt().coerceIn(0, 100)
-    val norm = controlsAppearance.normalized()
-    val isGlass = norm.style == com.example.data.model.DockVisualStyle.GLASS
-    val meterCorner = (norm.cornerRadiusDp * 0.72f).coerceIn(12f, 26f).dp
-    var pillSizePx by remember { mutableStateOf(IntSize.Zero) }
-    val accentColor = MaterialTheme.colorScheme.primary
-
-    // Localized optical highlight continuously follows the active volume/brightness fill level
-    val trackingPosition = if (pillSizePx.width > 0 && pillSizePx.height > 0) {
-        Offset(
-            x = pillSizePx.width * 0.5f,
-            y = pillSizePx.height * (0.82f - clamped * 0.64f)
-        )
-    } else {
-        null
-    }
-
-    VishGlassSurface(
-        shape = RoundedCornerShape(meterCorner),
-        m3BaseColor = Color(0xFF151917),
-        isOnDarkMediaBackdrop = true,
-        glassTintColor = accentColor,
-        glassOpacity = norm.opacity,
-        glassBlurDp = norm.glassBlurDp,
-        reducedMotion = reducedMotion,
-        forceGlass = isGlass,
-        interactionOverride = if (isGlass) {
-            GlassInteractionState(
-                isPressed = isDragging,
-                isSelected = true,
-                pressPosition = trackingPosition,
-                magnification = if (isDragging) 1.07f else 1.0f,
-                lensLift = if (isDragging) 0.72f else 0f
-            )
-        } else {
-            null
-        },
-        modifier = Modifier.onSizeChanged { pillSizePx = it }
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = accentColor,
-                modifier = Modifier.size(18.dp)
-            )
-            if (isGlass) {
-                val activeBarColors = remember(accentColor) {
-                    listOf(
-                        Color.White.copy(alpha = 0.92f),
-                        accentColor,
-                        accentColor.copy(alpha = 0.85f)
-                    )
-                }
-                val glowColors = remember(accentColor, isDragging) {
-                    listOf(
-                        Color.White.copy(alpha = if (isDragging) 0.45f else 0.24f),
-                        accentColor.copy(alpha = if (isDragging) 0.30f else 0.14f),
-                        Color.Transparent
-                    )
-                }
-                // Translucent Liquid Glass vertical track with glowing optical meniscus thumb bead
-                Canvas(
-                    modifier = Modifier
-                        .width(16.dp)
-                        .height(110.dp)
-                ) {
-                    val trackW = 6.dp.toPx()
-                    val left = (size.width - trackW) / 2f
-                    val radius = CornerRadius(trackW / 2f, trackW / 2f)
-                    val fillH = (size.height * clamped).coerceIn(0f, size.height)
-                    val fillTop = size.height - fillH
-
-                    // Frosted groove
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = 0.22f),
-                        topLeft = Offset(left, 0f),
-                        size = Size(trackW, size.height),
-                        cornerRadius = radius
-                    )
-                    // Luminous active bar
-                    if (fillH > 1f) {
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                colors = activeBarColors,
-                                startY = fillTop,
-                                endY = size.height
-                            ),
-                            topLeft = Offset(left, fillTop),
-                            size = Size(trackW, fillH),
-                            cornerRadius = radius
-                        )
-                    }
-                    // Optical refraction bead tracking the active level
-                    val beadCenter = Offset(size.width / 2f, fillTop.coerceIn(6.dp.toPx(), size.height - 6.dp.toPx()))
-                    val glowR = if (isDragging) 13.dp.toPx() else 9.dp.toPx()
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = glowColors,
-                            center = beadCenter,
-                            radius = glowR
-                        ),
-                        radius = glowR,
-                        center = beadCenter
-                    )
-                    val beadR = if (isDragging) 5.5.dp.toPx() else 4.2.dp.toPx()
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.94f),
-                        radius = beadR,
-                        center = beadCenter
-                    )
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .width(6.dp)
-                        .height(110.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(Color(0xFF292D2A)),
-                    contentAlignment = Alignment.BottomCenter
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(6.dp)
-                            .fillMaxHeight(clamped)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(accentColor)
-                    )
-                }
-            }
-            Text(
-                text = "$pct%",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White
-            )
-        }
-    }
-}
-
-/**
- * Dual-zone Extended Volume Meter Pill:
- * - Lower half (`0%–100%`) uses the active Material / Monet theme primary color.
- * - Upper half (`100%–200%`) uses a clear RED warning accent ([VolumeBoostRedAccent]) with
- *   a live percentage badge and `"BOOST"` label so normal vs boosted volume is unmistakable.
- */
-@Composable
-private fun ExtendedVolumeMeterPill(
-    normalFraction: Float,
-    boostPercent: Int,
-    isDragging: Boolean = false,
-    controlsAppearance: com.example.data.model.DockSurfaceAppearance = com.example.data.model.DockSurfaceAppearance.DefaultPlayerControls,
-    reducedMotion: Boolean = false
-) {
-    val clampedNormal = normalFraction.coerceIn(0f, 1f)
-    val clampedBoost = boostPercent.coerceIn(100, 200)
-    val boostFraction = ((clampedBoost - 100) / 100f).coerceIn(0f, 1f)
-    val totalPercent = if (clampedBoost > 100) clampedBoost else (clampedNormal * 100f).roundToInt().coerceIn(0, 100)
-    val totalFillFraction = ((clampedNormal * 0.5f) + (boostFraction * 0.5f)).coerceIn(0f, 1f)
-    val isBoosted = clampedBoost > 100
-
-    val norm = controlsAppearance.normalized()
-    val isGlass = norm.style == com.example.data.model.DockVisualStyle.GLASS
-    val meterCorner = (norm.cornerRadiusDp * 0.72f).coerceIn(12f, 26f).dp
-    var pillSizePx by remember { mutableStateOf(IntSize.Zero) }
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val boostRed = VolumeBoostRedAccent
-
-    val trackingPosition = if (pillSizePx.width > 0 && pillSizePx.height > 0) {
-        Offset(
-            x = pillSizePx.width * 0.5f,
-            y = pillSizePx.height * (0.84f - totalFillFraction * 0.68f)
-        )
-    } else {
-        null
-    }
-
-    VishGlassSurface(
-        shape = RoundedCornerShape(meterCorner),
-        m3BaseColor = Color(0xFF151917),
-        isOnDarkMediaBackdrop = true,
-        glassTintColor = if (isBoosted) boostRed else primaryColor,
-        glassOpacity = norm.opacity,
-        glassBlurDp = norm.glassBlurDp,
-        reducedMotion = reducedMotion,
-        forceGlass = isGlass,
-        interactionOverride = if (isGlass) {
-            GlassInteractionState(
-                isPressed = isDragging,
-                isSelected = true,
-                pressPosition = trackingPosition,
-                magnification = if (isDragging) 1.07f else 1.0f,
-                lensLift = if (isDragging) 0.72f else 0f
-            )
-        } else {
-            null
-        },
-        modifier = Modifier
-            .onSizeChanged { pillSizePx = it }
-            .testTag("extended_volume_boost_hud")
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
-        ) {
-            Surface(
-                color = boostRed.copy(alpha = if (isBoosted) 0.28f else 0.16f),
-                shape = RoundedCornerShape(6.dp)
-            ) {
-                Text(
-                    text = "BOOST",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = boostRed,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                )
-            }
-            Icon(
-                imageVector = VishIcons.VolumeUp,
-                contentDescription = null,
-                tint = if (isBoosted) boostRed else primaryColor,
-                modifier = Modifier.size(18.dp)
-            )
-            Canvas(
-                modifier = Modifier
-                    .width(18.dp)
-                    .height(142.dp)
-            ) {
-                val trackW = 6.dp.toPx()
-                val left = (size.width - trackW) / 2f
-                val radius = CornerRadius(trackW / 2f, trackW / 2f)
-                val midY = size.height * 0.5f
-
-                // Upper 100%-200% boost rail groove (subtle red tint)
-                drawRoundRect(
-                    color = boostRed.copy(alpha = 0.22f),
-                    topLeft = Offset(left, 0f),
-                    size = Size(trackW, midY - 2.dp.toPx()),
-                    cornerRadius = radius
-                )
-                // Lower 0%-100% normal rail groove
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.22f),
-                    topLeft = Offset(left, midY + 2.dp.toPx()),
-                    size = Size(trackW, midY - 2.dp.toPx()),
-                    cornerRadius = radius
-                )
-
-                // Normal fill (0%-100% in theme primary)
-                val normalMaxH = midY - 2.dp.toPx()
-                val normalFillH = (normalMaxH * clampedNormal).coerceIn(0f, normalMaxH)
-                if (normalFillH > 1f) {
-                    drawRoundRect(
-                        color = primaryColor,
-                        topLeft = Offset(left, size.height - normalFillH),
-                        size = Size(trackW, normalFillH),
-                        cornerRadius = radius
-                    )
-                }
-
-                // Boost fill (100%-200% in RED)
-                val boostMaxH = midY - 2.dp.toPx()
-                val boostFillH = (boostMaxH * boostFraction).coerceIn(0f, boostMaxH)
-                if (boostFillH > 1f) {
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color(0xFFFF6961), boostRed),
-                            startY = boostMaxH - boostFillH,
-                            endY = boostMaxH
-                        ),
-                        topLeft = Offset(left, boostMaxH - boostFillH),
-                        size = Size(trackW, boostFillH),
-                        cornerRadius = radius
-                    )
-                }
-
-                // 100% boundary notch
-                drawLine(
-                    color = Color.White.copy(alpha = 0.55f),
-                    start = Offset(left - 3.dp.toPx(), midY),
-                    end = Offset(left + trackW + 3.dp.toPx(), midY),
-                    strokeWidth = 1.5.dp.toPx()
-                )
-
-                // Active indicator bead
-                val activeY = if (boostFraction > 0f) {
-                    (boostMaxH - boostFillH).coerceIn(5.dp.toPx(), boostMaxH)
-                } else {
-                    (size.height - normalFillH).coerceIn(midY + 4.dp.toPx(), size.height - 5.dp.toPx())
-                }
-                val beadCenter = Offset(size.width / 2f, activeY)
-                val beadGlowColor = if (isBoosted) boostRed else primaryColor
-                drawCircle(
-                    color = beadGlowColor.copy(alpha = 0.34f),
-                    radius = if (isDragging) 10.dp.toPx() else 7.dp.toPx(),
-                    center = beadCenter
-                )
-                drawCircle(
-                    color = if (isBoosted) boostRed else Color.White,
-                    radius = if (isDragging) 5.dp.toPx() else 4.dp.toPx(),
-                    center = beadCenter
-                )
-            }
-            Text(
-                text = "$totalPercent%",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isBoosted) boostRed else Color.White
-            )
-        }
-    }
-}

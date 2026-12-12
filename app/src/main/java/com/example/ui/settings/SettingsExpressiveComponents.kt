@@ -494,7 +494,8 @@ fun <T> CompactSingleRowOptionSelector(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     optionTestTag: ((T) -> String)? = null,
-    minHeight: Dp = 44.dp
+    minHeight: Dp = 44.dp,
+    maxLines: Int = 1
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -527,14 +528,15 @@ fun <T> CompactSingleRowOptionSelector(
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
                 ) {
                     Text(
                         text = labelProvider(option),
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         ),
-                        maxLines = 1,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        maxLines = maxLines,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

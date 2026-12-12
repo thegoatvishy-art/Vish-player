@@ -3,6 +3,7 @@ package com.example.ui.library
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.view.Window
@@ -962,7 +963,8 @@ fun MusicNowPlayingSheet(
     onUpdateLongPressBoostSpeed: (Float) -> Unit = {},
     onEndLongPressBoost: () -> Unit = {},
     isFullPlayerActive: Boolean = true,
-    customSeekBarStyle: com.example.data.model.CustomSeekBarStyle = com.example.data.model.CustomSeekBarStyle.WAVY_SEEKBAR
+    customSeekBarStyle: com.example.data.model.CustomSeekBarStyle = com.example.data.model.CustomSeekBarStyle.WAVY_SEEKBAR,
+    volumeBrightnessSliderStyle: com.example.data.model.VolumeBrightnessSliderStyle = com.example.data.model.VolumeBrightnessSliderStyle.CURRENT
 ) {
     val track = musicState.currentTrack ?: return
     val context = LocalContext.current
@@ -1029,6 +1031,42 @@ fun MusicNowPlayingSheet(
 
     val sheetScope = rememberCoroutineScope()
     val haptics = rememberVishPlayerHaptics(reducedMotion = reducedMotion)
+    val hapticsEnabled = com.example.ui.theme.LocalHapticsEnabled.current
+    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+    val latestVolumeSliderStyle by rememberUpdatedState(volumeBrightnessSliderStyle)
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    var musicVolumeFraction by remember { mutableFloatStateOf(0.5f) }
+    var showMusicVolumeHud by remember { mutableStateOf(false) }
+    var musicVolumeHideJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    fun readMusicVolume(): Float {
+        val am = audioManager ?: return musicVolumeFraction
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        return (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+    }
+
+    fun applyMusicVolume(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        musicVolumeFraction = clamped
+        val am = audioManager ?: return
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val targetStep = kotlin.math.round(clamped * max).toInt().coerceIn(0, max)
+        try {
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    LaunchedEffect(musicState.isLyricsExpanded) {
+        if (musicState.isLyricsExpanded) {
+            musicVolumeHideJob?.cancel()
+            showMusicVolumeHud = false
+        }
+    }
+
     val collapseDragY = remember { Animatable(0f) }
     val collapseVelocityTracker = remember { VelocityTracker() }
 
@@ -1159,32 +1197,101 @@ fun MusicNowPlayingSheet(
                         scaleY = 1f - shrink
                     }
                 }
-                .pointerInput(popupConfig.swipeDownCollapse, reducedMotion, isInteractiveMorphControlled) {
-                    if (!popupConfig.swipeDownCollapse) return@pointerInput
+                .pointerInput(
+                    popupConfig.swipeDownCollapse,
+                    reducedMotion,
+                    isInteractiveMorphControlled,
+                    musicState.isLyricsExpanded
+                ) {
+                    if (musicState.isLyricsExpanded) return@pointerInput
                     var dragTotalY = 0f
+                    var dragMode = 0 // 0 = undecided, 1 = collapse (down), 2 = volume (up)
+                    var volumeStartFraction = 0.5f
+                    var volumeDragAccumY = 0f
+                    var lastVolumeStep = -1
+                    val lockSlopPx = 14f
                     detectVerticalDragGestures(
                         onDragStart = {
                             dragTotalY = 0f
+                            dragMode = 0
+                            volumeDragAccumY = 0f
+                            lastVolumeStep = -1
                             collapseVelocityTracker.resetTracking()
                         },
                         onVerticalDrag = { change, dragAmount ->
                             change.consume()
                             dragTotalY += dragAmount
-                            collapseVelocityTracker.addPosition(change.uptimeMillis, Offset(0f, dragTotalY))
-                            if (isInteractiveMorphControlled && onInteractiveCollapseDrag != null) {
-                                if (dragTotalY > 0f || dragAmount != 0f) {
-                                    onInteractiveCollapseDrag(dragAmount)
+                            if (dragMode == 0) {
+                                when {
+                                    dragTotalY < -lockSlopPx -> {
+                                        // Upward swipe -> Music Player smooth Volume adjustment
+                                        dragMode = 2
+                                        musicVolumeHideJob?.cancel()
+                                        volumeStartFraction = readMusicVolume()
+                                        musicVolumeFraction = volumeStartFraction
+                                        volumeDragAccumY = dragTotalY - dragAmount
+                                        lastVolumeStep = com.example.ui.components.VolumeBrightnessSegmentMath.hapticStepIndex(
+                                            fraction = volumeStartFraction,
+                                            style = latestVolumeSliderStyle
+                                        )
+                                        showMusicVolumeHud = true
+                                    }
+                                    dragTotalY > lockSlopPx && popupConfig.swipeDownCollapse -> {
+                                        // Downward swipe -> existing collapse / morph to mini player
+                                        dragMode = 1
+                                    }
                                 }
-                            } else if (dragAmount > 0f || collapseDragY.value > 0f) {
-                                sheetScope.launch {
-                                    collapseDragY.snapTo((collapseDragY.value + dragAmount).coerceAtLeast(0f))
+                            }
+
+                            when (dragMode) {
+                                1 -> {
+                                    collapseVelocityTracker.addPosition(change.uptimeMillis, Offset(0f, dragTotalY))
+                                    if (isInteractiveMorphControlled && onInteractiveCollapseDrag != null) {
+                                        if (dragTotalY > 0f || dragAmount != 0f) {
+                                            onInteractiveCollapseDrag(dragAmount)
+                                        }
+                                    } else if (dragAmount > 0f || collapseDragY.value > 0f) {
+                                        sheetScope.launch {
+                                            collapseDragY.snapTo((collapseDragY.value + dragAmount).coerceAtLeast(0f))
+                                        }
+                                    }
+                                }
+                                2 -> {
+                                    volumeDragAccumY += dragAmount
+                                    val spanPx = (size.height.toFloat() * 0.52f).coerceAtLeast(240f)
+                                    val deltaFrac = -volumeDragAccumY / spanPx
+                                    applyMusicVolume(volumeStartFraction + deltaFrac)
+                                    val nextStep = com.example.ui.components.VolumeBrightnessSegmentMath.hapticStepIndex(
+                                        fraction = musicVolumeFraction,
+                                        style = latestVolumeSliderStyle
+                                    )
+                                    if (com.example.ui.components.VolumeBrightnessSegmentMath.shouldTriggerStepHaptic(
+                                            previousStep = lastVolumeStep,
+                                            currentStep = nextStep,
+                                            hapticsEnabled = latestHapticsEnabled
+                                        )
+                                    ) {
+                                        haptics.tick()
+                                    }
+                                    lastVolumeStep = nextStep
                                 }
                             }
                         },
                         onDragEnd = {
+                            val activeMode = dragMode
                             val vy = collapseVelocityTracker.calculateVelocity().y
                             val total = dragTotalY
                             dragTotalY = 0f
+                            dragMode = 0
+                            if (activeMode == 2) {
+                                musicVolumeHideJob?.cancel()
+                                musicVolumeHideJob = sheetScope.launch {
+                                    kotlinx.coroutines.delay(900L)
+                                    showMusicVolumeHud = false
+                                }
+                                return@detectVerticalDragGestures
+                            }
+                            if (activeMode != 1) return@detectVerticalDragGestures
                             when {
                                 isInteractiveMorphControlled && onInteractiveCollapseEndWithVelocity != null -> {
                                     onInteractiveCollapseEndWithVelocity(total, vy, false)
@@ -1207,7 +1314,15 @@ fun MusicNowPlayingSheet(
                             }
                         },
                         onDragCancel = {
+                            val activeMode = dragMode
                             dragTotalY = 0f
+                            dragMode = 0
+                            if (activeMode == 2) {
+                                musicVolumeHideJob?.cancel()
+                                showMusicVolumeHud = false
+                                return@detectVerticalDragGestures
+                            }
+                            if (activeMode != 1) return@detectVerticalDragGestures
                             when {
                                 isInteractiveMorphControlled && onInteractiveCollapseEndWithVelocity != null -> {
                                     onInteractiveCollapseEndWithVelocity(0f, 0f, true)
@@ -1766,6 +1881,38 @@ fun MusicNowPlayingSheet(
                             }
                         )
                     }
+                }
+
+                // Music Player Swipe-Up Volume Indicator (inside LiquidGlassBackdropProvider Box so Liquid Glass refracts the artwork glow)
+                val musicVolumeVisuals = rememberDockResolvedVisuals(
+                    appearance = controlPillAppearance.normalized().copy(
+                        style = if (isNowPlayingGlassActive) DockVisualStyle.GLASS else DockVisualStyle.MATERIAL_3
+                    ),
+                    m3BaseColor = pillContainerColor,
+                    m3BorderColor = null,
+                    m3ShadowElevation = 0.dp,
+                    m3TonalElevation = 0.dp,
+                    glassTintColor = accentColor,
+                    isOnDarkMediaBackdrop = true
+                )
+                AnimatedVisibility(
+                    visible = showMusicVolumeHud && !musicState.isLyricsExpanded,
+                    enter = fadeIn(tween(if (reducedMotion) 0 else 150)),
+                    exit = fadeOut(tween(if (reducedMotion) 0 else 180)),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 22.dp)
+                        .testTag("music_player_volume_hud")
+                ) {
+                    com.example.ui.components.VishVolumeBrightnessHud(
+                        isVolume = true,
+                        levelFraction = musicVolumeFraction,
+                        sliderStyle = volumeBrightnessSliderStyle,
+                        visuals = musicVolumeVisuals,
+                        effectivePercent = kotlin.math.round(musicVolumeFraction * 100f).toInt().coerceIn(0, 100),
+                        isBoostActive = false,
+                        reducedMotion = reducedMotion
+                    )
                 }
             }
             }

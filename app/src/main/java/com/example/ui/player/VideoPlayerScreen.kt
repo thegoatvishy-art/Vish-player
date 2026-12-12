@@ -67,6 +67,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -465,17 +466,17 @@ fun VideoPlayerScreen(
     val controlsAppearance = uiState.preferences.playerControlsAppearance
         .resolveWith(localGlobalAppearance)
         .normalized()
-    val controlsVisuals = rememberDockResolvedVisuals(
+    val controlsTuning = uiState.preferences.videoControlsAppearanceTuning.normalized()
+    val controlsVisuals = com.example.ui.components.rememberVideoPlayerControlsVisuals(
         appearance = controlsAppearance,
-        m3BaseColor = Color(0xFF26282C),
-        m3BorderColor = Color.Transparent,
-        m3ShadowElevation = 0.dp,
-        m3TonalElevation = 0.dp,
-        glassTintColor = MaterialTheme.colorScheme.primary,
-        isOnDarkMediaBackdrop = true
+        tuning = controlsTuning,
+        glassTintColor = MaterialTheme.colorScheme.primary
     )
-    val m3ControlGrayBg = Color(0xFF26282C).copy(
-        alpha = (0.64f * controlsAppearance.opacity).coerceIn(0.28f, 0.78f)
+    val m3ControlGrayBg = controlsVisuals.containerColor
+    val inactiveControlIconTint = com.example.ui.components.resolveVideoControlIconTint(
+        isActive = false,
+        isGlass = controlsVisuals.isGlass,
+        materialOpacity = controlsTuning.materialOpacity
     )
     val controlsPillCornerDp = (controlsAppearance.cornerRadiusDp * 0.58f).coerceIn(10f, 22f).dp
     val controlsBarCornerDp = controlsAppearance.cornerRadiusDp.dp
@@ -541,6 +542,9 @@ fun VideoPlayerScreen(
         }
     }
 
+    CompositionLocalProvider(
+        com.example.ui.components.LocalVideoControlsAppearanceTuning provides controlsTuning
+    ) {
     LiquidGlassBackdropProvider(backdropState = videoBackdropState) {
     BoxWithConstraints(
         modifier = Modifier
@@ -683,6 +687,9 @@ fun VideoPlayerScreen(
                 },
                 controlsAppearance = controlsAppearance,
                 reducedMotion = controlsReducedMotion,
+                volumeBrightnessSliderStyle = uiState.preferences.volumeBrightnessSliderStyle,
+                controlsVisualsOverride = controlsVisuals,
+                appearanceTuning = controlsTuning,
                 subtitleBounds = liveSubtitleBounds,
                 primarySubtitleStyle = uiState.primarySubtitleStyle,
                 secondarySubtitleStyle = uiState.secondarySubtitleStyle,
@@ -859,7 +866,7 @@ fun VideoPlayerScreen(
                     com.example.ui.components.VishGlassIconButton(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = stringResource(R.string.action_back),
-                        tint = Color.White,
+                        tint = inactiveControlIconTint,
                         activeTint = MaterialTheme.colorScheme.primary,
                         buttonSize = topLeftBtnSize,
                         iconSize = topLeftIconSize,
@@ -870,6 +877,7 @@ fun VideoPlayerScreen(
                         forceGlass = controlsVisuals.isGlass,
                         glassOpacity = controlsAppearance.opacity,
                         glassBlurDp = controlsAppearance.glassBlurDp,
+                        visualsOverride = controlsVisuals,
                         onClick = {
                             playerViewModel.onPlayerScreenExited()
                             onNavigateBack()
@@ -971,7 +979,7 @@ fun VideoPlayerScreen(
                                         icon = VishIcons.Speed,
                                         contentDescription = "Playback speed",
                                         isActive = kotlin.math.abs(uiState.playbackSpeed - 1.0f) >= 0.02f,
-                                        tint = Color.White,
+                                        tint = inactiveControlIconTint,
                                         activeTint = MaterialTheme.colorScheme.primary,
                                         buttonSize = topRightBtnSize,
                                         iconSize = topRightIconSize,
@@ -982,6 +990,7 @@ fun VideoPlayerScreen(
                                         forceGlass = controlsVisuals.isGlass,
                                         glassOpacity = controlsAppearance.opacity,
                                         glassBlurDp = controlsAppearance.glassBlurDp,
+                                        visualsOverride = controlsVisuals,
                                         onClick = {
                                             activeSheet = PlayerSheetType.SPEED
                                             bumpInteraction()
@@ -994,7 +1003,7 @@ fun VideoPlayerScreen(
                                         com.example.ui.components.VishGlassIconButton(
                                             icon = VishIcons.PictureInPictureAlt,
                                             contentDescription = "Picture-in-Picture",
-                                            tint = Color.White,
+                                            tint = inactiveControlIconTint,
                                             activeTint = MaterialTheme.colorScheme.primary,
                                             buttonSize = topRightBtnSize,
                                             iconSize = topRightIconSize,
@@ -1005,6 +1014,7 @@ fun VideoPlayerScreen(
                                             forceGlass = controlsVisuals.isGlass,
                                             glassOpacity = controlsAppearance.opacity,
                                             glassBlurDp = controlsAppearance.glassBlurDp,
+                                            visualsOverride = controlsVisuals,
                                             onClick = {
                                                 onEnterPip(uiState.videoWidth, uiState.videoHeight, uiState.isPlaying)
                                                 bumpInteraction()
@@ -1018,7 +1028,7 @@ fun VideoPlayerScreen(
                                         icon = VishIcons.Audiotrack,
                                         contentDescription = stringResource(R.string.player_audio),
                                         isActive = uiState.externalAudioUri != null,
-                                        tint = Color.White,
+                                        tint = inactiveControlIconTint,
                                         activeTint = MaterialTheme.colorScheme.primary,
                                         buttonSize = topRightBtnSize,
                                         iconSize = topRightIconSize,
@@ -1029,6 +1039,7 @@ fun VideoPlayerScreen(
                                         forceGlass = controlsVisuals.isGlass,
                                         glassOpacity = controlsAppearance.opacity,
                                         glassBlurDp = controlsAppearance.glassBlurDp,
+                                        visualsOverride = controlsVisuals,
                                         onClick = {
                                             activeSheet = PlayerSheetType.AUDIO
                                             bumpInteraction()
@@ -1041,7 +1052,7 @@ fun VideoPlayerScreen(
                                         icon = VishIcons.Subtitles,
                                         contentDescription = stringResource(R.string.player_subtitles),
                                         isActive = uiState.hasAnyActiveSubtitle,
-                                        tint = Color.White,
+                                        tint = inactiveControlIconTint,
                                         activeTint = MaterialTheme.colorScheme.primary,
                                         buttonSize = topRightBtnSize,
                                         iconSize = topRightIconSize,
@@ -1052,6 +1063,7 @@ fun VideoPlayerScreen(
                                         forceGlass = controlsVisuals.isGlass,
                                         glassOpacity = controlsAppearance.opacity,
                                         glassBlurDp = controlsAppearance.glassBlurDp,
+                                        visualsOverride = controlsVisuals,
                                         onClick = {
                                             activeSheet = PlayerSheetType.SUBTITLES
                                             bumpInteraction()
@@ -1064,7 +1076,7 @@ fun VideoPlayerScreen(
                                         icon = Icons.Rounded.MoreVert,
                                         contentDescription = stringResource(R.string.player_more),
                                         isActive = activeSheet == PlayerSheetType.MORE,
-                                        tint = Color.White,
+                                        tint = inactiveControlIconTint,
                                         activeTint = MaterialTheme.colorScheme.primary,
                                         buttonSize = topRightBtnSize,
                                         iconSize = topRightIconSize,
@@ -1075,6 +1087,7 @@ fun VideoPlayerScreen(
                                         forceGlass = controlsVisuals.isGlass,
                                         glassOpacity = controlsAppearance.opacity,
                                         glassBlurDp = controlsAppearance.glassBlurDp,
+                                        visualsOverride = controlsVisuals,
                                         onClick = {
                                             activeSheet = if (activeSheet == PlayerSheetType.MORE) {
                                                 PlayerSheetType.NONE
@@ -1693,6 +1706,26 @@ fun VideoPlayerScreen(
                 pendingVolumeBoostWarningTarget = targetPercent
                 bumpInteraction()
             },
+            onMaterialOpacityChange = { opacity ->
+                playerViewModel.setVideoControlsMaterialOpacity(opacity)
+                bumpInteraction()
+            },
+            onLiquidFrostChange = { frost ->
+                playerViewModel.setVideoControlsLiquidFrost(frost)
+                bumpInteraction()
+            },
+            onLiquidTransparencyChange = { transparency ->
+                playerViewModel.setVideoControlsLiquidTransparency(transparency)
+                bumpInteraction()
+            },
+            onLiquidEffectChange = { effect ->
+                playerViewModel.setVideoControlsLiquidEffect(effect)
+                bumpInteraction()
+            },
+            onSelectVolumeBrightnessSliderStyle = { style ->
+                playerViewModel.setVolumeBrightnessSliderStyle(style)
+                bumpInteraction()
+            },
             onDismiss = {
                 activeSheet = PlayerSheetType.NONE
                 bumpInteraction()
@@ -1933,6 +1966,7 @@ fun VideoPlayerScreen(
         }
     }
     }
+    }
 }
 
 private class TextureAttachHolder(
@@ -2159,6 +2193,10 @@ private fun PlayerCompactPill(
                     modifier = Modifier.matchParentSize()
                 )
             }
+            val pillFg = com.example.ui.components.resolveVideoControlIconTint(
+                isActive = active,
+                isGlass = controlsVisuals?.isGlass == true
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -2167,13 +2205,13 @@ private fun PlayerCompactPill(
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = if (active) MaterialTheme.colorScheme.primary else Color.White,
+                    tint = pillFg,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (active) MaterialTheme.colorScheme.primary else Color.White,
+                    color = pillFg,
                     maxLines = 1
                 )
             }
@@ -2240,10 +2278,14 @@ private fun PlayerCompactIconToggle(
                     modifier = Modifier.matchParentSize()
                 )
             }
+            val iconFg = com.example.ui.components.resolveVideoControlIconTint(
+                isActive = active,
+                isGlass = controlsVisuals?.isGlass == true
+            )
             Icon(
                 imageVector = icon,
                 contentDescription = contentDesc,
-                tint = if (active) MaterialTheme.colorScheme.primary else Color.White,
+                tint = iconFg,
                 modifier = Modifier.size(iconSize)
             )
         }

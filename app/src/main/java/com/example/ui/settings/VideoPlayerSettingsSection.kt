@@ -260,6 +260,24 @@ fun VideoPlayerSettingsSection(
                 optionTestTag = { "seek_bar_style_${it.name.lowercase()}" }
             )
         }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Volume / Brightness Slider Style",
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            CompactSingleRowOptionSelector(
+                options = com.example.data.model.VolumeBrightnessSliderStyle.entries,
+                selected = prefs.volumeBrightnessSliderStyle,
+                labelProvider = { it.label },
+                onSelect = { viewModel.setVolumeBrightnessSliderStyle(it) },
+                optionTestTag = { "settings_slider_style_${it.name.lowercase()}" },
+                maxLines = 2
+            )
+        }
     }
 
     // 3. Preferred Audio Track (Defaults to Hindi) + Long Press Speed

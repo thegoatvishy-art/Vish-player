@@ -915,6 +915,7 @@ private fun SeparateCircularPlayResumeButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
+    val latestHapticsEnabled by rememberUpdatedState(com.example.ui.theme.LocalHapticsEnabled.current)
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1127,7 +1128,7 @@ private fun SeparateCircularPlayResumeButton(
                                     // Long-press threshold reached while holding steady on the Play button
                                     longPressPopupActive = true
                                     scope.launch { interactionSource.emit(PressInteraction.Cancel(press)) }
-                                    if (!reducedMotion) {
+                                    if (!reducedMotion && latestHapticsEnabled) {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     }
                                     isLongPressPopupVisible = true
@@ -1158,7 +1159,7 @@ private fun SeparateCircularPlayResumeButton(
                                     if (totalDy < -touchSlop && abs(totalDy) >= abs(totalDx) * 0.9f) {
                                         swipingUp = true
                                         scope.launch { interactionSource.emit(PressInteraction.Cancel(press)) }
-                                        if (!reducedMotion) {
+                                        if (!reducedMotion && latestHapticsEnabled) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
                                         change.consume()
@@ -1204,7 +1205,7 @@ private fun SeparateCircularPlayResumeButton(
                                 if (nowHighlighted != isPopupHighlighted) {
                                     isPopupHighlighted = nowHighlighted
                                     isPopupTargetHighlighted = nowHighlighted
-                                    if (nowHighlighted && !reducedMotion) {
+                                    if (nowHighlighted && !reducedMotion && latestHapticsEnabled) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                 }
@@ -1260,7 +1261,7 @@ private fun SeparateCircularPlayResumeButton(
                                     isLongPressPopupVisible = false
                                     isPopupTargetHighlighted = false
                                     if (!cancelled && pointerReleased && isPopupHighlighted) {
-                                        if (!reducedMotion) {
+                                        if (!reducedMotion && latestHapticsEnabled) {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         }
                                         latestOnStopMusicAndCloseMiniPlayer?.invoke()
@@ -1272,7 +1273,7 @@ private fun SeparateCircularPlayResumeButton(
                                 }
                                 !cancelled && pointerReleased && !movedPastSlop -> {
                                     scope.launch { interactionSource.emit(PressInteraction.Release(press)) }
-                                    if (!reducedMotion) {
+                                    if (!reducedMotion && latestHapticsEnabled) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                     latestOnClick()
@@ -1297,6 +1298,13 @@ private fun SeparateCircularPlayResumeButton(
                 }
                 .testTag("dock_play_resume_button")
         ) {
+            val isStatusActive = isPressed || isPlaying || isDockedMusicActive
+            val glowActiveProgress by animateFloatAsState(
+                targetValue = if (isStatusActive) 1f else 0f,
+                animationSpec = if (reducedMotion) snap() else VishMotion.gentleTween(220),
+                label = "dock_status_liquid_glow_progress"
+            )
+            val themeAccent = MaterialTheme.colorScheme.primary
             Box(contentAlignment = Alignment.Center) {
                 DockGlassBackdropLayer(
                     visuals = buttonVisuals,
@@ -1308,6 +1316,66 @@ private fun SeparateCircularPlayResumeButton(
                     ),
                     modifier = Modifier.matchParentSize()
                 )
+                if (buttonVisuals.isGlass) {
+                    // Borderless soft blurred Liquid Glass edge-glow:
+                    // - Idle: gentle blurred theme-tinted edge glow (never excessive brightness)
+                    // - Tap / Active: smoothly opens into richer oily liquid transparency & glossy reflections
+                    Canvas(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .testTag("dock_status_liquid_glow")
+                    ) {
+                        val r = size.minDimension * 0.5f
+                        if (r <= 1f) return@Canvas
+                        val active = glowActiveProgress.coerceIn(0f, 1f)
+                        val idleSoftEdgeAlpha = 0.14f + 0.14f * active
+                        val innerCenterAlpha = 0.03f + 0.08f * active
+                        // Soft radial liquid edge diffusion (completely borderless — zero hard stroke)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.0f to themeAccent.copy(alpha = innerCenterAlpha),
+                                    0.58f to Color.Transparent,
+                                    0.86f to lerp(Color.White, themeAccent, 0.52f).copy(alpha = idleSoftEdgeAlpha * 0.65f),
+                                    1.0f to lerp(Color.White, themeAccent, 0.42f).copy(alpha = idleSoftEdgeAlpha)
+                                ),
+                                center = center,
+                                radius = r
+                            ),
+                            radius = r,
+                            center = center
+                        )
+                        // Oily liquid top-crown & lower-chin specular highlights emerging on tap/active
+                        val crownAlpha = 0.16f + 0.24f * active
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.White.copy(alpha = crownAlpha),
+                                    0.55f to Color.White.copy(alpha = crownAlpha * 0.26f),
+                                    1.0f to Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.38f, size.height * 0.24f),
+                                radius = r * 0.68f
+                            ),
+                            radius = r,
+                            center = center
+                        )
+                        val chinAlpha = 0.10f + 0.20f * active
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.0f to lerp(Color.White, themeAccent, 0.38f).copy(alpha = chinAlpha),
+                                    0.60f to themeAccent.copy(alpha = chinAlpha * 0.22f),
+                                    1.0f to Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.62f, size.height * 0.80f),
+                                radius = r * 0.62f
+                            ),
+                            radius = r,
+                            center = center
+                        )
+                    }
+                }
                 if (isPlaying || isDockedMusicActive || hasLoadedMusic) {
                     EqualizerBarsIndicator(
                         isPlaying = isPlaying,

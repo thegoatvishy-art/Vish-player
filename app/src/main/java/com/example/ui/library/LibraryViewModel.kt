@@ -67,6 +67,8 @@ import com.example.data.model.SubtitleSourceProvider
 import com.example.data.model.CustomSeekBarStyle
 import com.example.data.model.VideoSeekBarStyle
 import com.example.data.model.VideoTopRightControlId
+import com.example.data.model.VideoControlsAppearanceTuning
+import com.example.data.model.VolumeBrightnessSliderStyle
 import com.example.data.repository.MediaLibraryRepository
 import com.example.player.CodecCatalogInspector
 import com.example.player.DeviceDecoderInspector
@@ -1638,6 +1640,26 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun setVideoSeekBarStyle(style: VideoSeekBarStyle) {
         viewModelScope.launch { prefsRepository.setVideoSeekBarStyle(style) }
+    }
+
+    fun setVolumeBrightnessSliderStyle(style: VolumeBrightnessSliderStyle) {
+        viewModelScope.launch { prefsRepository.setVolumeBrightnessSliderStyle(style) }
+    }
+
+    fun setVideoControlsMaterialOpacity(opacity: Float) {
+        viewModelScope.launch { prefsRepository.setVideoControlsMaterialOpacity(opacity) }
+    }
+
+    fun setVideoControlsLiquidFrost(frost: Float) {
+        viewModelScope.launch { prefsRepository.setVideoControlsLiquidFrost(frost) }
+    }
+
+    fun setVideoControlsLiquidTransparency(transparency: Float) {
+        viewModelScope.launch { prefsRepository.setVideoControlsLiquidTransparency(transparency) }
+    }
+
+    fun setVideoControlsLiquidEffect(effect: Float) {
+        viewModelScope.launch { prefsRepository.setVideoControlsLiquidEffect(effect) }
     }
 
     fun setPreferredAudioLanguage(langCode: String) {

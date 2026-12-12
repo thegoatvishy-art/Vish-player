@@ -1618,6 +1618,43 @@ enum class CustomSeekBarStyle(
 }
 
 /**
+ * Shared Volume / Brightness gesture indicator visual style synchronized across
+ * Settings → Video Player, Video Player → Three-dot menu → Player Controls Settings,
+ * Video Player vertical swipes, and Music Player swipe-up volume gestures.
+ */
+enum class VolumeBrightnessSliderStyle(val label: String) {
+    CURRENT("Current Slider"),
+    SEGMENTED("Segmented Volume Slider")
+}
+
+/**
+ * Independent Material UI & Liquid Glass tuning parameters for Video Player controls.
+ * Switching between Material UI and Liquid Glass preserves each mode's values independently.
+ */
+data class VideoControlsAppearanceTuning(
+    val materialOpacity: Float = DEFAULT_MATERIAL_OPACITY,
+    val liquidFrost: Float = DEFAULT_LIQUID_FROST,
+    val liquidTransparency: Float = DEFAULT_LIQUID_TRANSPARENCY,
+    val liquidEffect: Float = DEFAULT_LIQUID_EFFECT
+) {
+    fun normalized(): VideoControlsAppearanceTuning = copy(
+        materialOpacity = materialOpacity.coerceIn(MIN_FRACTION, MAX_FRACTION),
+        liquidFrost = liquidFrost.coerceIn(MIN_FRACTION, MAX_FRACTION),
+        liquidTransparency = liquidTransparency.coerceIn(MIN_FRACTION, MAX_FRACTION),
+        liquidEffect = liquidEffect.coerceIn(MIN_FRACTION, MAX_FRACTION)
+    )
+
+    companion object {
+        const val MIN_FRACTION = 0f
+        const val MAX_FRACTION = 1f
+        const val DEFAULT_MATERIAL_OPACITY = 0.50f
+        const val DEFAULT_LIQUID_FROST = 0.70f
+        const val DEFAULT_LIQUID_TRANSPARENCY = 0.60f
+        const val DEFAULT_LIQUID_EFFECT = 0.80f
+    }
+}
+
+/**
  * Layout style presets for the Settings Home cards, selectable live from the Settings top bar.
  */
 enum class SettingsCardStylePreset(val label: String) {

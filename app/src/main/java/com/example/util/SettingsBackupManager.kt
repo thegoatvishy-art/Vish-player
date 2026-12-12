@@ -48,6 +48,8 @@ import com.example.data.model.VideoPlayerControlButtonsConfig
 import com.example.data.model.CustomSeekBarStyle
 import com.example.data.model.VideoSeekBarStyle
 import com.example.data.model.VideoTopRightControlId
+import com.example.data.model.VideoControlsAppearanceTuning
+import com.example.data.model.VolumeBrightnessSliderStyle
 import com.example.update.UpdatePreferences
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -142,6 +144,11 @@ data class SettingsBackupData(
     val videoVolumeBoostPercent: Int = PlayerPreferences.DEFAULT_VIDEO_VOLUME_BOOST_PERCENT,
     val videoVolumeBoostWarningAcknowledged: Boolean = false,
     val videoSeekBarStyle: String = VideoSeekBarStyle.WAVY.name,
+    val volumeBrightnessSliderStyle: String = VolumeBrightnessSliderStyle.CURRENT.name,
+    val videoControlsMaterialOpacity: Float = VideoControlsAppearanceTuning.DEFAULT_MATERIAL_OPACITY,
+    val videoControlsLiquidFrost: Float = VideoControlsAppearanceTuning.DEFAULT_LIQUID_FROST,
+    val videoControlsLiquidTransparency: Float = VideoControlsAppearanceTuning.DEFAULT_LIQUID_TRANSPARENCY,
+    val videoControlsLiquidEffect: Float = VideoControlsAppearanceTuning.DEFAULT_LIQUID_EFFECT,
     val preferredAudioLanguage: String = "hi",
     val longPressSpeed: Float = 2.0f,
     val doubleTapSeekSec: Int = 10,
@@ -466,6 +473,11 @@ object SettingsBackupManager {
         videoVolumeBoostPercent = videoVolumeBoostPercent,
         videoVolumeBoostWarningAcknowledged = videoVolumeBoostWarningAcknowledged,
         videoSeekBarStyle = videoSeekBarStyle.name,
+        volumeBrightnessSliderStyle = volumeBrightnessSliderStyle.name,
+        videoControlsMaterialOpacity = videoControlsAppearanceTuning.materialOpacity,
+        videoControlsLiquidFrost = videoControlsAppearanceTuning.liquidFrost,
+        videoControlsLiquidTransparency = videoControlsAppearanceTuning.liquidTransparency,
+        videoControlsLiquidEffect = videoControlsAppearanceTuning.liquidEffect,
         preferredAudioLanguage = preferredAudioLanguage,
         longPressSpeed = longPressSpeed,
         doubleTapSeekSec = doubleTapSeekSec,
@@ -655,6 +667,14 @@ object SettingsBackupManager {
         ),
         videoVolumeBoostWarningAcknowledged = videoVolumeBoostWarningAcknowledged,
         videoSeekBarStyle = VideoSeekBarStyle.entries.find { it.name == videoSeekBarStyle } ?: VideoSeekBarStyle.WAVY,
+        volumeBrightnessSliderStyle = VolumeBrightnessSliderStyle.entries.find { it.name == volumeBrightnessSliderStyle }
+            ?: VolumeBrightnessSliderStyle.CURRENT,
+        videoControlsAppearanceTuning = VideoControlsAppearanceTuning(
+            materialOpacity = videoControlsMaterialOpacity,
+            liquidFrost = videoControlsLiquidFrost,
+            liquidTransparency = videoControlsLiquidTransparency,
+            liquidEffect = videoControlsLiquidEffect
+        ).normalized(),
         preferredAudioLanguage = preferredAudioLanguage.ifBlank { "hi" },
         longPressSpeed = longPressSpeed.coerceIn(1.25f, 4.0f),
         doubleTapSeekSec = doubleTapSeekSec.coerceIn(5, 60),
