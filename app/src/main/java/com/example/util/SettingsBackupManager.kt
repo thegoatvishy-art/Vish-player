@@ -73,7 +73,12 @@ data class SubtitleStyleBackupDto(
     val edgeStyle: String = SubtitleStyleConfig.DefaultPrimary.edgeStyle.name,
     val verticalPositionFraction: Float = SubtitleStyleConfig.DefaultPrimary.verticalPositionFraction,
     val shadowColorArgb: Long = SubtitleStyleConfig.DefaultPrimary.shadowColorArgb,
-    val shadowIntensity: Float = SubtitleStyleConfig.DefaultPrimary.shadowIntensity
+    val shadowIntensity: Float = SubtitleStyleConfig.DefaultPrimary.shadowIntensity,
+    val fontWeight: String = SubtitleStyleConfig.DefaultPrimary.fontWeight.name,
+    val isItalic: Boolean = SubtitleStyleConfig.DefaultPrimary.isItalic,
+    val textAlignment: String = SubtitleStyleConfig.DefaultPrimary.textAlignment.name,
+    val customFontUri: String? = null,
+    val customFontName: String? = null
 )
 
 @Serializable
@@ -201,6 +206,10 @@ data class SettingsBackupData(
     val preferredSubtitleLanguage: String = "en",
     val overrideAssSsaSubtitles: Boolean = false,
     val enabledSubtitleSources: List<String> = SubtitleSourceProvider.entries.map { it.name },
+    val defaultPrimarySubtitleEnabled: Boolean = true,
+    val defaultSecondarySubtitleEnabled: Boolean = false,
+    val defaultPrimarySubtitleDelayMs: Long = 0L,
+    val defaultSecondarySubtitleDelayMs: Long = 0L,
     val primarySubtitleStyle: SubtitleStyleBackupDto = SubtitleStyleBackupDto(),
     val secondarySubtitleStyle: SubtitleStyleBackupDto = SubtitleStyleBackupDto(
         textColorArgb = SubtitleStyleConfig.DefaultSecondary.textColorArgb,
@@ -210,7 +219,10 @@ data class SettingsBackupData(
         edgeStyle = SubtitleStyleConfig.DefaultSecondary.edgeStyle.name,
         verticalPositionFraction = SubtitleStyleConfig.DefaultSecondary.verticalPositionFraction,
         shadowColorArgb = SubtitleStyleConfig.DefaultSecondary.shadowColorArgb,
-        shadowIntensity = SubtitleStyleConfig.DefaultSecondary.shadowIntensity
+        shadowIntensity = SubtitleStyleConfig.DefaultSecondary.shadowIntensity,
+        fontWeight = SubtitleStyleConfig.DefaultSecondary.fontWeight.name,
+        isItalic = SubtitleStyleConfig.DefaultSecondary.isItalic,
+        textAlignment = SubtitleStyleConfig.DefaultSecondary.textAlignment.name
     ),
     val sortOption: String = SortOption.DATE.name,
     val sortOrder: String = SortOrder.DESCENDING.name,
@@ -367,18 +379,31 @@ object SettingsBackupManager {
         edgeStyle = edgeStyle.name,
         verticalPositionFraction = verticalPositionFraction,
         shadowColorArgb = shadowColorArgb,
-        shadowIntensity = shadowIntensity
+        shadowIntensity = shadowIntensity,
+        fontWeight = fontWeight.name,
+        isItalic = isItalic,
+        textAlignment = textAlignment.name,
+        customFontUri = customFontUri,
+        customFontName = customFontName
     )
 
     private fun SubtitleStyleBackupDto.toModel(fallback: SubtitleStyleConfig) = SubtitleStyleConfig(
         textColorArgb = textColorArgb,
-        fontSizeSp = fontSizeSp.coerceIn(12f, 36f),
+        fontSizeSp = fontSizeSp.coerceIn(
+            SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+            SubtitleStyleConfig.MAX_FONT_SIZE_SP
+        ),
         backgroundColorArgb = backgroundColorArgb,
         backgroundOpacity = backgroundOpacity.coerceIn(0f, 1f),
         edgeStyle = SubtitleEdgeStyle.entries.find { it.name == edgeStyle } ?: fallback.edgeStyle,
         verticalPositionFraction = verticalPositionFraction.coerceIn(0.06f, 0.94f),
         shadowColorArgb = shadowColorArgb,
-        shadowIntensity = shadowIntensity.coerceIn(0f, 1f)
+        shadowIntensity = shadowIntensity.coerceIn(0f, 1f),
+        fontWeight = com.example.data.model.SubtitleFontWeight.entries.find { it.name == fontWeight } ?: fallback.fontWeight,
+        isItalic = isItalic,
+        textAlignment = com.example.data.model.SubtitleTextAlignment.entries.find { it.name == textAlignment } ?: fallback.textAlignment,
+        customFontUri = customFontUri?.takeIf { it.isNotBlank() },
+        customFontName = customFontName?.takeIf { it.isNotBlank() }
     )
 
     private fun PlayerPreferences.toBackupData(): SettingsBackupData = SettingsBackupData(
@@ -505,6 +530,10 @@ object SettingsBackupManager {
         preferredSubtitleLanguage = preferredSubtitleLanguage,
         overrideAssSsaSubtitles = overrideAssSsaSubtitles,
         enabledSubtitleSources = enabledSubtitleSources.map { it.name },
+        defaultPrimarySubtitleEnabled = defaultPrimarySubtitleEnabled,
+        defaultSecondarySubtitleEnabled = defaultSecondarySubtitleEnabled,
+        defaultPrimarySubtitleDelayMs = defaultPrimarySubtitleDelayMs,
+        defaultSecondarySubtitleDelayMs = defaultSecondarySubtitleDelayMs,
         primarySubtitleStyle = primarySubtitleStyle.toDto(),
         secondarySubtitleStyle = secondarySubtitleStyle.toDto(),
         sortOption = sortOption.name,
@@ -706,6 +735,10 @@ object SettingsBackupManager {
         enabledSubtitleSources = enabledSubtitleSources
             .mapNotNull { t -> SubtitleSourceProvider.entries.find { it.name == t } }
             .distinct(),
+        defaultPrimarySubtitleEnabled = defaultPrimarySubtitleEnabled,
+        defaultSecondarySubtitleEnabled = defaultSecondarySubtitleEnabled,
+        defaultPrimarySubtitleDelayMs = defaultPrimarySubtitleDelayMs.coerceIn(-15_000L, 15_000L),
+        defaultSecondarySubtitleDelayMs = defaultSecondarySubtitleDelayMs.coerceIn(-15_000L, 15_000L),
         primarySubtitleStyle = primarySubtitleStyle.toModel(SubtitleStyleConfig.DefaultPrimary),
         secondarySubtitleStyle = secondarySubtitleStyle.toModel(SubtitleStyleConfig.DefaultSecondary),
         sortOption = SortOption.entries.find { it.name == sortOption } ?: SortOption.DATE,

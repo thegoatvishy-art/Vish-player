@@ -153,6 +153,38 @@ object SubtitleColorMath {
     }
 
     /**
+     * When the user picks a hue/saturation/brightness/RGB color for Background or Shadow
+     * while its current alpha is 0% (completely invisible), lift alpha to a visible default
+     * so the chosen color is immediately visible over the video. Explicit alpha/transparency
+     * slider changes pass `isAlphaAdjustment = true` and can freely reach 0%.
+     */
+    fun applyPropertyColorPick(
+        style: SubtitleStyleConfig,
+        property: SubtitleColorProperty,
+        argb: Long,
+        isAlphaAdjustment: Boolean = false
+    ): SubtitleStyleConfig {
+        val safeArgb = argb and 0xFFFFFFFFL
+        val currentAlpha = ((safeArgb ushr 24) and 0xFFL).toInt()
+        val adjustedArgb = if (!isAlphaAdjustment && currentAlpha == 0) {
+            val liftAlpha = when (property) {
+                SubtitleColorProperty.BACKGROUND -> 166L // ~65% visible backdrop
+                SubtitleColorProperty.SHADOW -> 217L     // ~85% visible shadow
+                SubtitleColorProperty.TEXT -> 255L       // 100% opaque text
+            }
+            (liftAlpha shl 24) or (safeArgb and 0x00FFFFFFL)
+        } else {
+            safeArgb
+        }
+        val applied = applyPropertyArgb(style, property, adjustedArgb)
+        return if (!isAlphaAdjustment && property == SubtitleColorProperty.SHADOW && applied.shadowIntensity < 0.05f) {
+            applied.copy(shadowIntensity = 0.50f)
+        } else {
+            applied
+        }
+    }
+
+    /**
      * Updates ONLY the selected [property] on [style], leaving the other two properties
      * completely untouched.
      */

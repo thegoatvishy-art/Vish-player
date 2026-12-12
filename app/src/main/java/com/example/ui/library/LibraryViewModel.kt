@@ -1553,6 +1553,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepository.setSubtitleStyle(slot, style) }
     }
 
+    fun setDefaultSubtitleEnabled(slot: SubtitleSlot, enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setDefaultSubtitleEnabled(slot, enabled) }
+    }
+
+    fun setDefaultSubtitleDelayMs(slot: SubtitleSlot, delayMs: Long) {
+        viewModelScope.launch { prefsRepository.setDefaultSubtitleDelayMs(slot, delayMs) }
+    }
+
     fun resetSubtitleStyle(slot: SubtitleSlot) {
         val defaults = if (slot == SubtitleSlot.PRIMARY) {
             SubtitleStyleConfig.DefaultPrimary

@@ -225,12 +225,39 @@ data class SubtitleTrackInfo(
     val mimeType: String,
     val isSelected: Boolean,
     val isExternal: Boolean = false
-)
+) {
+    val isBitmapSubtitle: Boolean
+        get() {
+            val m = mimeType.lowercase()
+            return m.contains("pgs") || m.contains("hdmv") || m.contains("vobsub") ||
+                m.contains("spu") || m.contains("dvd") || m.contains("dvb") ||
+                m.contains("xsub") || m.contains("bdn")
+        }
+
+    val isAssOrSsa: Boolean
+        get() {
+            val m = mimeType.lowercase()
+            return m.contains("ssa") || m.contains("ass")
+        }
+}
 
 enum class SubtitleEdgeStyle(val label: String) {
     NONE("None"),
     OUTLINE("Outline"),
     SHADOW("Shadow")
+}
+
+enum class SubtitleFontWeight(val label: String) {
+    REGULAR("Regular"),
+    MEDIUM("Medium"),
+    SEMI_BOLD("Semi-Bold"),
+    BOLD("Bold")
+}
+
+enum class SubtitleTextAlignment(val label: String) {
+    START("Left"),
+    CENTER("Center"),
+    END("Right")
 }
 
 data class SubtitleStyleConfig(
@@ -241,7 +268,12 @@ data class SubtitleStyleConfig(
     val edgeStyle: SubtitleEdgeStyle = SubtitleEdgeStyle.OUTLINE,
     val verticalPositionFraction: Float = 0.86f,
     val shadowColorArgb: Long = 0xE6000000L,
-    val shadowIntensity: Float = 0.60f
+    val shadowIntensity: Float = 0.60f,
+    val fontWeight: SubtitleFontWeight = SubtitleFontWeight.SEMI_BOLD,
+    val isItalic: Boolean = false,
+    val textAlignment: SubtitleTextAlignment = SubtitleTextAlignment.CENTER,
+    val customFontUri: String? = null,
+    val customFontName: String? = null
 ) {
     /**
      * Full 32-bit ARGB representation of the subtitle background combining
@@ -255,6 +287,9 @@ data class SubtitleStyleConfig(
         }
 
     companion object {
+        const val MIN_FONT_SIZE_SP = 12f
+        const val MAX_FONT_SIZE_SP = 48f
+
         val DefaultPrimary = SubtitleStyleConfig(
             textColorArgb = 0xFFFFFFFFL,
             fontSizeSp = 20f,
@@ -263,7 +298,10 @@ data class SubtitleStyleConfig(
             edgeStyle = SubtitleEdgeStyle.OUTLINE,
             verticalPositionFraction = 0.86f,
             shadowColorArgb = 0xE6000000L,
-            shadowIntensity = 0.60f
+            shadowIntensity = 0.60f,
+            fontWeight = SubtitleFontWeight.SEMI_BOLD,
+            isItalic = false,
+            textAlignment = SubtitleTextAlignment.CENTER
         )
 
         val DefaultSecondary = SubtitleStyleConfig(
@@ -274,7 +312,10 @@ data class SubtitleStyleConfig(
             edgeStyle = SubtitleEdgeStyle.OUTLINE,
             verticalPositionFraction = 0.79f,
             shadowColorArgb = 0xE6000000L,
-            shadowIntensity = 0.55f
+            shadowIntensity = 0.55f,
+            fontWeight = SubtitleFontWeight.MEDIUM,
+            isItalic = false,
+            textAlignment = SubtitleTextAlignment.CENTER
         )
     }
 }
@@ -290,19 +331,71 @@ sealed class SubtitleSource {
         val groupIndex: Int,
         val trackIndex: Int,
         val label: String,
-        val language: String
+        val language: String,
+        val mimeType: String = "",
+        val isAssSsa: Boolean = false,
+        val isBitmap: Boolean = false
     ) : SubtitleSource()
     data class External(
         val uri: String,
         val label: String,
-        val cueCount: Int
+        val cueCount: Int,
+        val downloadedId: String? = null,
+        val isAssSsa: Boolean = false
     ) : SubtitleSource()
+
+    fun stableIdentityKey(): String = when (this) {
+        None -> ""
+        is Embedded -> "embedded:$trackIndex"
+        is External -> downloadedId?.takeIf { it.isNotBlank() }?.let { "downloaded:$it" } ?: "external:$uri"
+    }
 }
+
+data class SubtitleCueStyleMeta(
+    val textColorArgb: Long? = null,
+    val isBold: Boolean? = null,
+    val isItalic: Boolean? = null,
+    val alignment: SubtitleTextAlignment? = null,
+    val isAssSsa: Boolean = false
+)
 
 data class ParsedSubtitleCue(
     val startMs: Long,
     val endMs: Long,
-    val text: String
+    val text: String,
+    val rawText: String = text,
+    val assStyle: SubtitleCueStyleMeta? = null
+)
+
+data class ActiveSubtitleCueFrame(
+    val text: String = "",
+    val assStyle: SubtitleCueStyleMeta? = null
+) {
+    companion object {
+        val Empty = ActiveSubtitleCueFrame()
+    }
+}
+
+@kotlinx.serialization.Serializable
+data class DownloadedSubtitleItem(
+    val id: String,
+    val videoKey: String,
+    val filePath: String,
+    val displayName: String,
+    val languageCode: String,
+    val languageName: String,
+    val providerName: String,
+    val releaseInfo: String,
+    val format: String,
+    val downloadUrl: String,
+    val cueCount: Int,
+    val isAssSsa: Boolean = false,
+    val downloadedAtMs: Long = 0L
+)
+
+data class DiscoveredSubtitleFont(
+    val uri: String,
+    val displayName: String
 )
 
 enum class AspectRatioMode(val label: String, val ratio: Float?) {

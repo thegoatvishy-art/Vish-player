@@ -31,26 +31,94 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import android.content.Context
-import android.graphics.Typeface
-import android.net.Uri
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.SubtitleCueStyleMeta
 import com.example.data.model.SubtitleEdgeStyle
+import com.example.data.model.SubtitleFontWeight
 import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleStyleConfig
-import java.io.File
-import kotlin.math.abs
+import com.example.data.model.SubtitleTextAlignment
+import com.example.player.SubtitleFontScanner
 import kotlin.math.roundToInt
+
+/**
+ * Resolved per-frame typography & color parameters produced by combining the user's
+ * [SubtitleStyleConfig] with optional ASS/SSA cue styling and the [overrideAssSsa] switch.
+ */
+data class ResolvedSubtitleRenderSpec(
+    val textColorArgb: Long,
+    val backgroundColorArgb: Long,
+    val backgroundOpacity: Float,
+    val shadowColorArgb: Long,
+    val shadowIntensity: Float,
+    val fontSizeSp: Float,
+    val fontWeight: SubtitleFontWeight,
+    val isItalic: Boolean,
+    val textAlignment: SubtitleTextAlignment,
+    val edgeStyle: SubtitleEdgeStyle,
+    val effectiveFontUri: String?
+)
+
+object SubtitleRenderStyleResolver {
+    fun resolve(
+        userStyle: SubtitleStyleConfig,
+        assStyle: SubtitleCueStyleMeta?,
+        overrideAssSsa: Boolean,
+        globalFontUri: String?
+    ): ResolvedSubtitleRenderSpec {
+        val applyAss = assStyle != null && assStyle.isAssSsa && !overrideAssSsa
+        val textColor = if (applyAss && assStyle.textColorArgb != null) {
+            assStyle.textColorArgb
+        } else {
+            userStyle.textColorArgb
+        }
+        val weight = if (applyAss && assStyle.isBold != null) {
+            if (assStyle.isBold) SubtitleFontWeight.BOLD else SubtitleFontWeight.REGULAR
+        } else {
+            userStyle.fontWeight
+        }
+        val italic = if (applyAss && assStyle.isItalic != null) {
+            assStyle.isItalic
+        } else {
+            userStyle.isItalic
+        }
+        val alignment = if (applyAss && assStyle.alignment != null) {
+            assStyle.alignment
+        } else {
+            userStyle.textAlignment
+        }
+        val effectiveFont = userStyle.customFontUri?.takeIf { it.isNotBlank() }
+            ?: globalFontUri?.takeIf { it.isNotBlank() }
+
+        return ResolvedSubtitleRenderSpec(
+            textColorArgb = textColor and 0xFFFFFFFFL,
+            backgroundColorArgb = userStyle.backgroundColorArgb and 0xFFFFFFFFL,
+            backgroundOpacity = userStyle.backgroundOpacity.coerceIn(0f, 1f),
+            shadowColorArgb = userStyle.shadowColorArgb and 0xFFFFFFFFL,
+            shadowIntensity = userStyle.shadowIntensity.coerceIn(0f, 1f),
+            fontSizeSp = userStyle.fontSizeSp.coerceIn(
+                SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+                SubtitleStyleConfig.MAX_FONT_SIZE_SP
+            ),
+            fontWeight = weight,
+            isItalic = italic,
+            textAlignment = alignment,
+            edgeStyle = userStyle.edgeStyle,
+            effectiveFontUri = effectiveFont
+        )
+    }
+}
 
 /**
  * Pure vertical placement helper that keeps simultaneous Primary and Secondary subtitle
@@ -106,11 +174,6 @@ object DualSubtitleLayoutMath {
     }
 }
 
-/**
- * Renders both Primary and Secondary subtitle tracks simultaneously with independent
- * customization, compact cohesive vertical spacing, and long-press drag-to-move positioning
- * directly on the video viewport without interfering with playback gestures elsewhere.
- */
 private val ASS_OVERRIDE_TAG_REGEX = Regex("\\{[^}]*\\}")
 
 internal fun sanitizeSubtitleText(raw: String, overrideAssSsa: Boolean): String {
@@ -121,24 +184,31 @@ internal fun sanitizeSubtitleText(raw: String, overrideAssSsa: Boolean): String 
         .trim()
 }
 
-private fun loadCustomSubtitleFontFamily(context: Context, uriString: String?): FontFamily? {
-    if (uriString.isNullOrBlank()) return null
-    return runCatching {
-        val uri = Uri.parse(uriString)
-        val cacheFile = File(context.cacheDir, "active_sub_font_${uriString.hashCode()}.ttf")
-        if (!cacheFile.exists() || cacheFile.length() == 0L) {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                cacheFile.outputStream().use { output -> input.copyTo(output) }
-            }
-        }
-        if (cacheFile.exists() && cacheFile.length() > 0L) {
-            FontFamily(Typeface.createFromFile(cacheFile))
-        } else {
-            null
-        }
-    }.getOrNull()
+private fun SubtitleFontWeight.toComposeFontWeight(): FontWeight = when (this) {
+    SubtitleFontWeight.REGULAR -> FontWeight.Normal
+    SubtitleFontWeight.MEDIUM -> FontWeight.Medium
+    SubtitleFontWeight.SEMI_BOLD -> FontWeight.SemiBold
+    SubtitleFontWeight.BOLD -> FontWeight.Bold
 }
 
+private fun SubtitleTextAlignment.toComposeTextAlign(): TextAlign = when (this) {
+    SubtitleTextAlignment.START -> TextAlign.Start
+    SubtitleTextAlignment.CENTER -> TextAlign.Center
+    SubtitleTextAlignment.END -> TextAlign.End
+}
+
+private fun SubtitleTextAlignment.toTopHorizontalAlignment(): Alignment = when (this) {
+    SubtitleTextAlignment.START -> Alignment.TopStart
+    SubtitleTextAlignment.CENTER -> Alignment.TopCenter
+    SubtitleTextAlignment.END -> Alignment.TopEnd
+}
+
+/**
+ * Renders both Primary and Secondary subtitle tracks simultaneously with independent
+ * live customization (text/shadow/background ARGB colors, transparency, shadow intensity,
+ * font size 12..48sp, font weight, italic, alignment, per-slot/folder custom fonts, and
+ * ASS/SSA override), cohesive vertical spacing, and long-press drag-to-move positioning.
+ */
 @Composable
 fun DualSubtitleOverlay(
     primaryEnabled: Boolean,
@@ -151,7 +221,9 @@ fun DualSubtitleOverlay(
     onUpdateVerticalPosition: (SubtitleSlot, Float) -> Unit,
     modifier: Modifier = Modifier,
     customFontUri: String? = null,
-    overrideAssSsa: Boolean = false
+    overrideAssSsa: Boolean = false,
+    primaryAssStyle: SubtitleCueStyleMeta? = null,
+    secondaryAssStyle: SubtitleCueStyleMeta? = null
 ) {
     val cleanPrimary = remember(primaryText, overrideAssSsa) { sanitizeSubtitleText(primaryText, overrideAssSsa) }
     val cleanSecondary = remember(secondaryText, overrideAssSsa) { sanitizeSubtitleText(secondaryText, overrideAssSsa) }
@@ -161,7 +233,19 @@ fun DualSubtitleOverlay(
     if (!showPrimary && !showSecondary) return
 
     val context = LocalContext.current
-    val customFontFamily = remember(customFontUri) { loadCustomSubtitleFontFamily(context, customFontUri) }
+    val primarySpec = remember(primaryStyle, primaryAssStyle, overrideAssSsa, customFontUri) {
+        SubtitleRenderStyleResolver.resolve(primaryStyle, primaryAssStyle, overrideAssSsa, customFontUri)
+    }
+    val secondarySpec = remember(secondaryStyle, secondaryAssStyle, overrideAssSsa, customFontUri) {
+        SubtitleRenderStyleResolver.resolve(secondaryStyle, secondaryAssStyle, overrideAssSsa, customFontUri)
+    }
+
+    val primaryFontFamily = remember(primarySpec.effectiveFontUri) {
+        SubtitleFontScanner.loadTypeface(context, primarySpec.effectiveFontUri)?.let { FontFamily(it) }
+    }
+    val secondaryFontFamily = remember(secondarySpec.effectiveFontUri) {
+        SubtitleFontScanner.loadTypeface(context, secondarySpec.effectiveFontUri)?.let { FontFamily(it) }
+    }
 
     var draggingSlot by remember { mutableStateOf<SubtitleSlot?>(null) }
     var dragPreviewFraction by remember { mutableFloatStateOf(0.5f) }
@@ -205,8 +289,8 @@ fun DualSubtitleOverlay(
             DraggableSubtitleLine(
                 slot = SubtitleSlot.SECONDARY,
                 text = cleanSecondary,
-                style = secondaryStyle,
-                customFontFamily = customFontFamily,
+                spec = secondarySpec,
+                customFontFamily = secondaryFontFamily,
                 verticalFraction = secondaryFraction,
                 topOffsetPx = secondaryTopPx,
                 maxWidthDp = containerWidthDp * 0.92f,
@@ -234,8 +318,8 @@ fun DualSubtitleOverlay(
             DraggableSubtitleLine(
                 slot = SubtitleSlot.PRIMARY,
                 text = cleanPrimary,
-                style = primaryStyle,
-                customFontFamily = customFontFamily,
+                spec = primarySpec,
+                customFontFamily = primaryFontFamily,
                 verticalFraction = primaryFraction,
                 topOffsetPx = primaryTopPx,
                 maxWidthDp = containerWidthDp * 0.92f,
@@ -290,7 +374,7 @@ fun DualSubtitleOverlay(
 private fun DraggableSubtitleLine(
     slot: SubtitleSlot,
     text: String,
-    style: SubtitleStyleConfig,
+    spec: ResolvedSubtitleRenderSpec,
     customFontFamily: FontFamily?,
     verticalFraction: Float,
     topOffsetPx: Float,
@@ -309,17 +393,20 @@ private fun DraggableSubtitleLine(
     val latestOnDragDelta by rememberUpdatedState(onDragDelta)
     val latestOnDragEnd by rememberUpdatedState(onDragEnd)
 
-    val textColor = Color(style.textColorArgb.toInt())
-    val bgColor = Color(style.backgroundColorArgb.toInt()).copy(alpha = style.backgroundOpacity.coerceIn(0f, 1f))
-    val shadowIntensity = style.shadowIntensity.coerceIn(0f, 1f)
-    val shadowBaseColor = Color(style.shadowColorArgb.toInt())
+    val textColor = Color(spec.textColorArgb.toInt())
+    val bgColor = Color(spec.backgroundColorArgb.toInt()).copy(alpha = spec.backgroundOpacity)
+    val shadowIntensity = spec.shadowIntensity
+    val shadowBaseColor = Color(spec.shadowColorArgb.toInt())
     val hasVisibleShadow = shadowIntensity > 0.01f && shadowBaseColor.alpha > 0.004f
-    val fontSize = style.fontSizeSp.coerceIn(12f, 36f).sp
-    val lineHeight = (style.fontSizeSp.coerceIn(12f, 36f) * 1.22f).sp
+    val fontSize = spec.fontSizeSp.sp
+    val lineHeight = (spec.fontSizeSp * 1.24f).sp
+    val horizontalPad = if (spec.textAlignment == SubtitleTextAlignment.CENTER) 0.dp else 18.dp
 
     Box(
-        contentAlignment = Alignment.TopCenter,
-        modifier = Modifier.fillMaxSize()
+        contentAlignment = spec.textAlignment.toTopHorizontalAlignment(),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = horizontalPad)
     ) {
         Surface(
             color = bgColor,
@@ -357,14 +444,15 @@ private fun DraggableSubtitleLine(
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
                 val baseStyle = TextStyle(
                     fontSize = fontSize,
                     lineHeight = lineHeight,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = spec.fontWeight.toComposeFontWeight(),
+                    fontStyle = if (spec.isItalic) FontStyle.Italic else FontStyle.Normal,
                     fontFamily = customFontFamily,
-                    textAlign = TextAlign.Center
+                    textAlign = spec.textAlignment.toComposeTextAlign()
                 )
                 val density = LocalDensity.current
                 val liveShadow = if (hasVisibleShadow) {
@@ -379,7 +467,7 @@ private fun DraggableSubtitleLine(
                     null
                 }
 
-                when (style.edgeStyle) {
+                when (spec.edgeStyle) {
                     SubtitleEdgeStyle.OUTLINE -> {
                         val strokePx = with(density) { (1.6f + 1.8f * shadowIntensity).dp.toPx() }
                         Text(

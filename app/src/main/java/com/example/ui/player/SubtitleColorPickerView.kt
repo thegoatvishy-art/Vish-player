@@ -97,7 +97,9 @@ fun SubtitleColorPickerView(
     initialProperty: SubtitleColorProperty,
     sectionCardBg: Color,
     onUpdateStyle: (SubtitleStyleConfig) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSurfaceColor: Color = Color.White,
+    inputContainerBg: Color = Color.Black.copy(alpha = 0.28f)
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
@@ -112,6 +114,10 @@ fun SubtitleColorPickerView(
         SubtitleColorMath.argbToHsv(activeArgb, fallbackHue = preservedHue)
     }
     val rgb = remember(activeArgb) { SubtitleColorMath.argbToRgbChannels(activeArgb) }
+
+    val latestStyle by rememberUpdatedState(style)
+    val latestProperty by rememberUpdatedState(selectedProperty)
+    val latestOnUpdateStyle by rememberUpdatedState(onUpdateStyle)
 
     var hexDraft by remember(slot, selectedProperty) {
         mutableStateOf(SubtitleColorMath.formatArgbHex(activeArgb))
@@ -128,17 +134,31 @@ fun SubtitleColorPickerView(
         }
     }
 
-    fun emitHsv(next: HsvColor) {
+    fun emitHsv(next: HsvColor, isAlphaAdjustment: Boolean = false) {
         preservedHue = next.hue.coerceIn(0f, 360f)
         val nextArgb = SubtitleColorMath.hsvToArgb(next)
-        onUpdateStyle(SubtitleColorMath.applyPropertyArgb(style, selectedProperty, nextArgb))
+        latestOnUpdateStyle(
+            SubtitleColorMath.applyPropertyColorPick(
+                style = latestStyle,
+                property = latestProperty,
+                argb = nextArgb,
+                isAlphaAdjustment = isAlphaAdjustment
+            )
+        )
     }
 
-    fun emitRgb(r: Int, g: Int, b: Int, a: Int) {
+    fun emitRgb(r: Int, g: Int, b: Int, a: Int, isAlphaAdjustment: Boolean = false) {
         val nextArgb = SubtitleColorMath.rgbChannelsToArgb(r, g, b, a)
         val nextHsv = SubtitleColorMath.argbToHsv(nextArgb, fallbackHue = preservedHue)
         preservedHue = nextHsv.hue
-        onUpdateStyle(SubtitleColorMath.applyPropertyArgb(style, selectedProperty, nextArgb))
+        latestOnUpdateStyle(
+            SubtitleColorMath.applyPropertyColorPick(
+                style = latestStyle,
+                property = latestProperty,
+                argb = nextArgb,
+                isAlphaAdjustment = isAlphaAdjustment
+            )
+        )
     }
 
     Column(
@@ -164,6 +184,7 @@ fun SubtitleColorPickerView(
                     selected = selectedProperty == SubtitleColorProperty.TEXT,
                     primary = primary,
                     onPrimary = onPrimary,
+                    onSurfaceColor = onSurfaceColor,
                     onClick = { selectedProperty = SubtitleColorProperty.TEXT },
                     modifier = Modifier
                         .weight(1f)
@@ -175,6 +196,7 @@ fun SubtitleColorPickerView(
                     selected = selectedProperty == SubtitleColorProperty.SHADOW,
                     primary = primary,
                     onPrimary = onPrimary,
+                    onSurfaceColor = onSurfaceColor,
                     onClick = { selectedProperty = SubtitleColorProperty.SHADOW },
                     modifier = Modifier
                         .weight(1f)
@@ -186,6 +208,7 @@ fun SubtitleColorPickerView(
                     selected = selectedProperty == SubtitleColorProperty.BACKGROUND,
                     primary = primary,
                     onPrimary = onPrimary,
+                    onSurfaceColor = onSurfaceColor,
                     onClick = { selectedProperty = SubtitleColorProperty.BACKGROUND },
                     modifier = Modifier
                         .weight(1f)
@@ -197,15 +220,16 @@ fun SubtitleColorPickerView(
                     selected = false,
                     primary = primary,
                     onPrimary = onPrimary,
+                    onSurfaceColor = onSurfaceColor,
                     onClick = {
                         val resetStyle = SubtitleColorMath.resetPropertyToDefault(
-                            style = style,
+                            style = latestStyle,
                             slot = slot,
-                            property = selectedProperty
+                            property = latestProperty
                         )
-                        val resetArgb = SubtitleColorMath.extractPropertyArgb(resetStyle, selectedProperty)
+                        val resetArgb = SubtitleColorMath.extractPropertyArgb(resetStyle, latestProperty)
                         preservedHue = SubtitleColorMath.argbToHsv(resetArgb).hue
-                        onUpdateStyle(resetStyle)
+                        latestOnUpdateStyle(resetStyle)
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -244,7 +268,7 @@ fun SubtitleColorPickerView(
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                             ),
-                            color = if (isSelected) onPrimary else Color.White.copy(alpha = 0.82f),
+                            color = if (isSelected) onPrimary else onSurfaceColor.copy(alpha = 0.82f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -352,6 +376,7 @@ fun SubtitleColorPickerView(
                             value = hsv.hue,
                             valueRange = 0f..360f,
                             accent = primary,
+                            onSurfaceColor = onSurfaceColor,
                             onValueChange = { emitHsv(hsv.copy(hue = it)) },
                             testTag = "color_slider_hue"
                         )
@@ -361,6 +386,7 @@ fun SubtitleColorPickerView(
                             value = hsv.saturation,
                             valueRange = 0f..1f,
                             accent = primary,
+                            onSurfaceColor = onSurfaceColor,
                             onValueChange = { emitHsv(hsv.copy(saturation = it)) },
                             testTag = "color_slider_saturation"
                         )
@@ -370,6 +396,7 @@ fun SubtitleColorPickerView(
                             value = hsv.value,
                             valueRange = 0f..1f,
                             accent = primary,
+                            onSurfaceColor = onSurfaceColor,
                             onValueChange = { emitHsv(hsv.copy(value = it)) },
                             testTag = "color_slider_brightness"
                         )
@@ -379,6 +406,7 @@ fun SubtitleColorPickerView(
                             value = rgb.red.toFloat(),
                             valueRange = 0f..255f,
                             accent = Color(0xFFFF5252),
+                            onSurfaceColor = onSurfaceColor,
                             onValueChange = { emitRgb(it.roundToInt(), rgb.green, rgb.blue, rgb.alpha) },
                             testTag = "color_slider_red"
                         )
@@ -388,6 +416,7 @@ fun SubtitleColorPickerView(
                             value = rgb.green.toFloat(),
                             valueRange = 0f..255f,
                             accent = Color(0xFF4CAF50),
+                            onSurfaceColor = onSurfaceColor,
                             onValueChange = { emitRgb(rgb.red, it.roundToInt(), rgb.blue, rgb.alpha) },
                             testTag = "color_slider_green"
                         )
@@ -397,6 +426,7 @@ fun SubtitleColorPickerView(
                             value = rgb.blue.toFloat(),
                             valueRange = 0f..255f,
                             accent = Color(0xFF448AFF),
+                            onSurfaceColor = onSurfaceColor,
                             onValueChange = { emitRgb(rgb.red, rgb.green, it.roundToInt(), rgb.alpha) },
                             testTag = "color_slider_blue"
                         )
@@ -406,7 +436,8 @@ fun SubtitleColorPickerView(
                             value = hsv.alpha,
                             valueRange = 0f..1f,
                             accent = primary,
-                            onValueChange = { emitHsv(hsv.copy(alpha = it)) },
+                            onSurfaceColor = onSurfaceColor,
+                            onValueChange = { emitHsv(hsv.copy(alpha = it), isAlphaAdjustment = true) },
                             testTag = "color_slider_alpha"
                         )
                     }
@@ -449,7 +480,7 @@ fun SubtitleColorPickerView(
                         Text(
                             text = "Selected Color",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White
+                            color = onSurfaceColor
                         )
                         Text(
                             text = "Alpha ${(hsv.alpha * 100f).roundToInt()}%",
@@ -460,7 +491,7 @@ fun SubtitleColorPickerView(
                     }
 
                     Surface(
-                        color = Color.Black.copy(alpha = 0.28f),
+                        color = inputContainerBg,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -483,8 +514,14 @@ fun SubtitleColorPickerView(
                                         hexError = false
                                         val nextHsv = SubtitleColorMath.argbToHsv(parsed, fallbackHue = preservedHue)
                                         preservedHue = nextHsv.hue
-                                        onUpdateStyle(
-                                            SubtitleColorMath.applyPropertyArgb(style, selectedProperty, parsed)
+                                        val hasExplicitAlpha = filtered.trim().removePrefix("#").length == 8
+                                        latestOnUpdateStyle(
+                                            SubtitleColorMath.applyPropertyColorPick(
+                                                style = latestStyle,
+                                                property = latestProperty,
+                                                argb = parsed,
+                                                isAlphaAdjustment = hasExplicitAlpha
+                                            )
                                         )
                                     } else {
                                         hexError = filtered.isNotBlank()
@@ -492,7 +529,7 @@ fun SubtitleColorPickerView(
                                 },
                                 singleLine = true,
                                 textStyle = TextStyle(
-                                    color = if (hexError) Color(0xFFFF8A80) else Color.White,
+                                    color = if (hexError) Color(0xFFFF8A80) else onSurfaceColor,
                                     fontSize = 13.sp,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.SemiBold
@@ -512,7 +549,7 @@ fun SubtitleColorPickerView(
                             Text(
                                 text = if (hexError) "Invalid" else "ARGB",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (hexError) Color(0xFFFF8A80) else Color.White.copy(alpha = 0.55f)
+                                color = if (hexError) Color(0xFFFF8A80) else onSurfaceColor.copy(alpha = 0.55f)
                             )
                         }
                     }
@@ -539,7 +576,7 @@ fun SubtitleColorPickerView(
                     Text(
                         text = "${selectedProperty.label} Transparency",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = Color.White
+                        color = onSurfaceColor
                     )
                     Text(
                         text = "${(hsv.alpha * 100f).roundToInt()}%",
@@ -551,13 +588,13 @@ fun SubtitleColorPickerView(
                 Slider(
                     value = hsv.alpha,
                     onValueChange = { nextAlpha ->
-                        emitHsv(hsv.copy(alpha = nextAlpha.coerceIn(0f, 1f)))
+                        emitHsv(hsv.copy(alpha = nextAlpha.coerceIn(0f, 1f)), isAlphaAdjustment = true)
                     },
                     valueRange = 0f..1f,
                     colors = SliderDefaults.colors(
                         thumbColor = primary,
                         activeTrackColor = primary,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                        inactiveTrackColor = onSurfaceColor.copy(alpha = 0.18f)
                     ),
                     modifier = Modifier.testTag("color_transparency_slider")
                 )
@@ -586,7 +623,7 @@ fun SubtitleColorPickerView(
                         Text(
                             text = "Shadow Intensity",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                            color = Color.White
+                            color = onSurfaceColor
                         )
                         Text(
                             text = "${(style.shadowIntensity * 100f).roundToInt()}%",
@@ -598,13 +635,13 @@ fun SubtitleColorPickerView(
                     Slider(
                         value = style.shadowIntensity.coerceIn(0f, 1f),
                         onValueChange = { nextIntensity ->
-                            val nextEdge = if (style.edgeStyle == SubtitleEdgeStyle.NONE && nextIntensity > 0.01f) {
+                            val nextEdge = if (latestStyle.edgeStyle == SubtitleEdgeStyle.NONE && nextIntensity > 0.01f) {
                                 SubtitleEdgeStyle.SHADOW
                             } else {
-                                style.edgeStyle
+                                latestStyle.edgeStyle
                             }
-                            onUpdateStyle(
-                                style.copy(
+                            latestOnUpdateStyle(
+                                latestStyle.copy(
                                     shadowIntensity = nextIntensity.coerceIn(0f, 1f),
                                     edgeStyle = nextEdge
                                 )
@@ -614,7 +651,7 @@ fun SubtitleColorPickerView(
                         colors = SliderDefaults.colors(
                             thumbColor = primary,
                             activeTrackColor = primary,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                            inactiveTrackColor = onSurfaceColor.copy(alpha = 0.18f)
                         ),
                         modifier = Modifier.testTag("shadow_intensity_slider")
                     )
@@ -631,6 +668,7 @@ private fun ColorPropertyToolbarButton(
     selected: Boolean,
     primary: Color,
     onPrimary: Color,
+    onSurfaceColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -648,12 +686,12 @@ private fun ColorPropertyToolbarButton(
             modifier = Modifier
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(if (selected) primary else Color.White.copy(alpha = 0.10f))
+                .background(if (selected) primary else onSurfaceColor.copy(alpha = 0.10f))
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (selected) onPrimary else Color.White.copy(alpha = 0.88f),
+                tint = if (selected) onPrimary else onSurfaceColor.copy(alpha = 0.88f),
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -663,7 +701,7 @@ private fun ColorPropertyToolbarButton(
                 fontSize = 10.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
             ),
-            color = if (selected) primary else Color.White.copy(alpha = 0.78f),
+            color = if (selected) primary else onSurfaceColor.copy(alpha = 0.78f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -952,6 +990,7 @@ private fun CompactColorSliderRow(
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     accent: Color,
+    onSurfaceColor: Color,
     onValueChange: (Float) -> Unit,
     testTag: String
 ) {
@@ -964,7 +1003,7 @@ private fun CompactColorSliderRow(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.85f)
+                color = onSurfaceColor.copy(alpha = 0.85f)
             )
             Text(
                 text = valueText,
@@ -979,7 +1018,7 @@ private fun CompactColorSliderRow(
             colors = SliderDefaults.colors(
                 thumbColor = accent,
                 activeTrackColor = accent,
-                inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                inactiveTrackColor = onSurfaceColor.copy(alpha = 0.16f)
             ),
             modifier = Modifier
                 .height(30.dp)

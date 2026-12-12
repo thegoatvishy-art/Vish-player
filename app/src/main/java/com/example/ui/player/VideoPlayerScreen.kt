@@ -682,6 +682,8 @@ fun VideoPlayerScreen(
             },
             customFontUri = uiState.preferences.selectedSubtitleFontUri,
             overrideAssSsa = uiState.preferences.overrideAssSsaSubtitles,
+            primaryAssStyle = uiState.primarySubtitleAssStyle,
+            secondaryAssStyle = uiState.secondarySubtitleAssStyle,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -1651,6 +1653,10 @@ fun VideoPlayerScreen(
             controlsVisuals = controlsVisuals,
             reducedMotion = controlsReducedMotion,
             embeddedTracks = uiState.embeddedSubtitleTracks,
+            downloadedSubtitles = uiState.downloadedSubtitles,
+            discoveredFonts = uiState.discoveredFonts,
+            overrideAssSsa = uiState.preferences.overrideAssSsaSubtitles,
+            duplicateSubtitlePrompt = uiState.duplicateSubtitlePrompt,
             primaryEnabled = uiState.primarySubtitleEnabled,
             primarySource = uiState.primarySubtitleSource,
             primaryDelayMs = uiState.primarySubtitleDelayMs,
@@ -1676,6 +1682,14 @@ fun VideoPlayerScreen(
                 playerViewModel.selectEmbeddedSubtitle(slot, track)
                 bumpInteraction()
             },
+            onSelectDownloaded = { slot, item ->
+                playerViewModel.selectDownloadedSubtitle(slot, item)
+                bumpInteraction()
+            },
+            onDeleteDownloaded = { id ->
+                playerViewModel.deleteDownloadedSubtitle(id)
+                bumpInteraction()
+            },
             onLoadExternal = { slot ->
                 pendingSubtitleSlot = slot
                 externalSubtitleLauncher.launch(
@@ -1691,6 +1705,10 @@ fun VideoPlayerScreen(
                 playerViewModel.adjustSubtitleDelay(slot, delta)
                 bumpInteraction()
             },
+            onSetDelay = { slot, delayMs ->
+                playerViewModel.setSubtitleDelay(slot, delayMs)
+                bumpInteraction()
+            },
             onResetDelay = { slot ->
                 playerViewModel.setSubtitleDelay(slot, 0L)
                 bumpInteraction()
@@ -1701,6 +1719,18 @@ fun VideoPlayerScreen(
             },
             onResetStyle = { slot ->
                 playerViewModel.resetSubtitleStyle(slot)
+                bumpInteraction()
+            },
+            onToggleOverrideAssSsa = { enabled ->
+                playerViewModel.setOverrideAssSsaSubtitles(enabled)
+                bumpInteraction()
+            },
+            onConfirmDuplicatePrompt = {
+                playerViewModel.confirmDuplicateSubtitleAssignment()
+                bumpInteraction()
+            },
+            onDismissDuplicatePrompt = {
+                playerViewModel.dismissDuplicateSubtitlePrompt()
                 bumpInteraction()
             },
             onUpdateOnlineQuery = { query ->

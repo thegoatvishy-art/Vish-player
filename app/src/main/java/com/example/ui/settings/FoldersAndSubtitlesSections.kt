@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -45,31 +47,51 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.PlayerPreferences
+import com.example.data.model.DiscoveredSubtitleFont
+import com.example.data.model.DownloadedSubtitleItem
 import com.example.data.model.MinFileSizeFilterPreset
+import com.example.data.model.SubtitleEdgeStyle
+import com.example.data.model.SubtitleFontWeight
 import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleSourceProvider
+import com.example.data.model.SubtitleStyleConfig
+import com.example.data.model.SubtitleTextAlignment
+import com.example.data.repository.SubtitleLibraryRepository
+import com.example.player.SubtitleFontScanner
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryUiState
 import com.example.ui.library.LibraryViewModel
+import com.example.ui.player.SubtitleColorMath
+import com.example.ui.player.SubtitleColorPickerView
+import com.example.ui.player.SubtitleColorProperty
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 // =========================================================================
@@ -408,7 +430,7 @@ fun FoldersSettingsSection(
 }
 
 // =========================================================================
-// 6. SUBTITLES SETTINGS SECTION
+// 6. SUBTITLES SETTINGS SECTION (5 Expandable Material 3 Expressive Groups)
 // =========================================================================
 
 private data class SubtitleLanguageOption(val code: String, val label: String)
@@ -425,17 +447,9 @@ private val PREFERRED_SUBTITLE_LANGUAGES = listOf(
     SubtitleLanguageOption("off", "Off")
 )
 
-private val SUBTITLE_COLOR_SWATCHES = listOf(
-    0xFFFFFFFFL, // Pure White
-    0xFFFFEB3BL, // Cinema Yellow
-    0xFF80DEEA,  // Ice Cyan
-    0xFFA5D6A7L, // Mint Sage
-    0xFFFFB74DL, // Warm Amber
-    0xFFFF8A80L, // Soft Coral
-    0xFFCE93D8L, // Lavender
-    0xFF90CAF9L, // Sky Blue
-    0xFFE0E0E0L, // Soft Silver
-    0xFF000000L  // Ink Black
+private data class ActiveSubtitleColorPickerRequest(
+    val slot: SubtitleSlot,
+    val initialProperty: SubtitleColorProperty
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -445,8 +459,15 @@ fun SubtitlesSettingsSection(
     viewModel: LibraryViewModel
 ) {
     val context = LocalContext.current
-    var showSourcesDialog by rememberSaveable { mutableStateOf(false) }
-    var colorPickerSlot by rememberSaveable { mutableStateOf<SubtitleSlot?>(null) }
+    val scope = rememberCoroutineScope()
+    val subtitleLibrary = remember(context) { SubtitleLibraryRepository.getInstance(context) }
+    val downloadedSubtitles by subtitleLibrary.allDownloadsFlow.collectAsState()
+    var discoveredFonts by remember { mutableStateOf<List<DiscoveredSubtitleFont>>(emptyList()) }
+    var colorPickerRequest by remember { mutableStateOf<ActiveSubtitleColorPickerRequest?>(null) }
+
+    LaunchedEffect(prefs.subtitleFontsFolderUri) {
+        discoveredFonts = SubtitleFontScanner.scanFontsFolder(context, prefs.subtitleFontsFolderUri)
+    }
 
     val fontsFolderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -465,44 +486,29 @@ fun SubtitlesSettingsSection(
         }
     }
 
-    // 1. Live Dual-Subtitle Preview
-    CompactSettingsGroupCard {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(94.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF10151F))
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = "Primary subtitle preview (${prefs.selectedSubtitleFontName})",
-                    color = Color(prefs.primarySubtitleStyle.textColorArgb),
-                    fontSize = (prefs.primarySubtitleStyle.fontSizeSp * 0.72f).coerceIn(12f, 22f).sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Secondary subtitle preview line",
-                    color = Color(prefs.secondarySubtitleStyle.textColorArgb),
-                    fontSize = (prefs.secondarySubtitleStyle.fontSizeSp * 0.72f).coerceIn(11f, 20f).sp,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
+    // Live Dual-Subtitle Preview Card
+    SubtitleSettingsLivePreviewCard(
+        primaryStyle = prefs.primarySubtitleStyle,
+        secondaryStyle = prefs.secondarySubtitleStyle,
+        globalFontUri = prefs.selectedSubtitleFontUri,
+        globalFontName = prefs.selectedSubtitleFontName ?: "Default",
+        primaryEnabled = prefs.defaultPrimarySubtitleEnabled,
+        secondaryEnabled = prefs.defaultSecondarySubtitleEnabled
+    )
 
-    // 2. Preferred Language (Defaults to English) + ASS/SSA Override
-    CompactSettingsGroupCard {
+    // ---------------------------------------------------------------------
+    // 1. General Subtitle Settings ↓
+    // ---------------------------------------------------------------------
+    ExpandableSettingsSection(
+        title = "General Subtitle Settings",
+        subtitle = "Language (${prefs.preferredSubtitleLanguage.uppercase()}), ASS/SSA override & fonts",
+        icon = VishIcons.Subtitles,
+        badgeText = if (discoveredFonts.isNotEmpty()) "${discoveredFonts.size} fonts" else null,
+        initiallyExpanded = true,
+        reducedMotion = prefs.reducedMotion,
+        headerTestTag = "subtitles_section_general",
+        contentTestTag = "subtitles_section_general_content"
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = "Preferred Language",
@@ -539,15 +545,15 @@ fun SubtitlesSettingsSection(
 
         CompactSettingsSwitchRow(
             title = "Override ASS/SSA Subtitles",
-            subtitle = "Force override ASS/SSA subtitle formatting.",
+            subtitle = "Force custom colors, weight, italic, and alignment over embedded ASS/SSA styles",
             checked = prefs.overrideAssSsaSubtitles,
             onCheckedChange = { viewModel.setOverrideAssSsaSubtitles(it) },
             testTag = "subtitles_override_ass_switch"
         )
-    }
 
-    // 3. Fonts Folder, Choose Fonts & Subtitle Sources Dialog
-    CompactSettingsGroupCard {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+        // Fonts Folder
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -559,20 +565,23 @@ fun SubtitlesSettingsSection(
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
                 )
                 Text(
-                    text = if (prefs.subtitleFontsFolderUri.isNullOrBlank()) {
-                        "No custom fonts directory selected"
-                    } else {
-                        "Custom fonts folder linked"
+                    text = when {
+                        prefs.subtitleFontsFolderUri.isNullOrBlank() -> "No custom fonts directory selected"
+                        discoveredFonts.isEmpty() -> "Folder linked • No .ttf/.otf fonts found"
+                        else -> "Folder linked • ${discoveredFonts.size} custom font(s) available"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (!prefs.subtitleFontsFolderUri.isNullOrBlank()) {
-                    IconButton(onClick = { viewModel.setSubtitleFontsFolderUri(null) }) {
+                    IconButton(
+                        onClick = { viewModel.setSubtitleFontsFolderUri(null) },
+                        modifier = Modifier.testTag("subtitles_clear_fonts_folder_button")
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Clear fonts folder",
@@ -592,6 +601,7 @@ fun SubtitlesSettingsSection(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
+        // Global Subtitle Font Picker
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -599,7 +609,7 @@ fun SubtitlesSettingsSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Choose Fonts",
+                    text = "Default Subtitle Font",
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
                 )
                 Text(
@@ -629,204 +639,639 @@ fun SubtitlesSettingsSection(
             }
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-
-        Surface(
-            color = settingsNestedContainerColor(),
-            shape = RoundedCornerShape(14.dp),
-            border = null,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .clickable { showSourcesDialog = true }
-                .testTag("subtitles_sources_button")
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Subtitle Sources",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
-                    )
-                    Text(
-                        text = "${prefs.enabledSubtitleSources.size} of ${SubtitleSourceProvider.entries.size} sources enabled",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Icon(
-                    imageVector = VishIcons.ChevronRight,
-                    contentDescription = "Open Subtitle Sources",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+        if (discoveredFonts.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Discovered Fonts Folder Fonts",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilterChip(
+                        selected = prefs.selectedSubtitleFontUri.isNullOrBlank(),
+                        onClick = { viewModel.setSelectedSubtitleFont(null, "Default") },
+                        label = { Text("System Default") },
+                        modifier = Modifier.testTag("subtitles_global_font_default")
+                    )
+                    discoveredFonts.forEach { font ->
+                        val isSelected = prefs.selectedSubtitleFontUri == font.uri
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                viewModel.setSelectedSubtitleFont(Uri.parse(font.uri), font.displayName)
+                            },
+                            label = {
+                                Text(
+                                    text = font.displayName,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            modifier = Modifier.testTag("subtitles_discovered_font_${font.displayName.lowercase().replace(' ', '_')}")
+                        )
+                    }
+                }
             }
         }
     }
 
-    // 4. Separate Default Subtitle Size & Color-Ball Selectors for Primary & Secondary
-    CompactSettingsGroupCard {
-        CompactSettingsSliderRow(
-            title = "Primary Subtitle Size",
-            valueLabel = "${prefs.primarySubtitleStyle.fontSizeSp.roundToInt()} sp",
-            value = prefs.primarySubtitleStyle.fontSizeSp.coerceIn(14f, 40f),
-            valueRange = 14f..40f,
-            onValueChange = { size ->
-                viewModel.setSubtitleStyle(
-                    SubtitleSlot.PRIMARY,
-                    prefs.primarySubtitleStyle.copy(fontSizeSp = size)
-                )
-            },
+    // ---------------------------------------------------------------------
+    // 2. Primary Subtitle ↓
+    // ---------------------------------------------------------------------
+    ExpandableSettingsSection(
+        title = "Primary Subtitle",
+        subtitle = "${prefs.primarySubtitleStyle.fontSizeSp.roundToInt()} sp • ${prefs.primarySubtitleStyle.fontWeight.label} • ${prefs.primarySubtitleStyle.textAlignment.label}",
+        icon = VishIcons.FormatColorText,
+        badgeText = if (prefs.defaultPrimarySubtitleEnabled) "On" else "Off",
+        initiallyExpanded = false,
+        reducedMotion = prefs.reducedMotion,
+        headerTestTag = "subtitles_section_primary",
+        contentTestTag = "subtitles_section_primary_content"
+    ) {
+        SubtitleSlotSettingsBody(
+            slot = SubtitleSlot.PRIMARY,
+            style = prefs.primarySubtitleStyle,
+            defaultEnabled = prefs.defaultPrimarySubtitleEnabled,
+            discoveredFonts = discoveredFonts,
             reducedMotion = prefs.reducedMotion,
-            sliderTestTag = "primary_subtitle_size_slider"
+            onDefaultEnabledChange = { viewModel.setDefaultSubtitleEnabled(SubtitleSlot.PRIMARY, it) },
+            onUpdateStyle = { viewModel.setSubtitleStyle(SubtitleSlot.PRIMARY, it) },
+            onOpenColorPicker = { property ->
+                colorPickerRequest = ActiveSubtitleColorPickerRequest(SubtitleSlot.PRIMARY, property)
+            },
+            onResetStyle = { viewModel.resetSubtitleStyle(SubtitleSlot.PRIMARY) }
+        )
+    }
+
+    // ---------------------------------------------------------------------
+    // 3. Secondary Subtitle ↓
+    // ---------------------------------------------------------------------
+    ExpandableSettingsSection(
+        title = "Secondary Subtitle",
+        subtitle = "${prefs.secondarySubtitleStyle.fontSizeSp.roundToInt()} sp • ${prefs.secondarySubtitleStyle.fontWeight.label} • ${prefs.secondarySubtitleStyle.textAlignment.label}",
+        icon = VishIcons.Layers,
+        badgeText = if (prefs.defaultSecondarySubtitleEnabled) "On" else "Off",
+        initiallyExpanded = false,
+        reducedMotion = prefs.reducedMotion,
+        headerTestTag = "subtitles_section_secondary",
+        contentTestTag = "subtitles_section_secondary_content"
+    ) {
+        SubtitleSlotSettingsBody(
+            slot = SubtitleSlot.SECONDARY,
+            style = prefs.secondarySubtitleStyle,
+            defaultEnabled = prefs.defaultSecondarySubtitleEnabled,
+            discoveredFonts = discoveredFonts,
+            reducedMotion = prefs.reducedMotion,
+            onDefaultEnabledChange = { viewModel.setDefaultSubtitleEnabled(SubtitleSlot.SECONDARY, it) },
+            onUpdateStyle = { viewModel.setSubtitleStyle(SubtitleSlot.SECONDARY, it) },
+            onOpenColorPicker = { property ->
+                colorPickerRequest = ActiveSubtitleColorPickerRequest(SubtitleSlot.SECONDARY, property)
+            },
+            onResetStyle = { viewModel.resetSubtitleStyle(SubtitleSlot.SECONDARY) }
+        )
+    }
+
+    // ---------------------------------------------------------------------
+    // 4. Subtitle Sources ↓
+    // ---------------------------------------------------------------------
+    ExpandableSettingsSection(
+        title = "Subtitle Sources",
+        subtitle = "${prefs.enabledSubtitleSources.size} providers active • ${downloadedSubtitles.size} downloaded",
+        icon = VishIcons.Public,
+        badgeText = "${downloadedSubtitles.size} saved",
+        initiallyExpanded = false,
+        reducedMotion = prefs.reducedMotion,
+        headerTestTag = "subtitles_section_sources",
+        contentTestTag = "subtitles_section_sources_content"
+    ) {
+        Text(
+            text = "Online & Local Providers",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = "Downloaded subtitles are stored once in a shared library and reusable for both Primary and Secondary tracks.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        CompactSettingsSliderRow(
-            title = "Secondary Subtitle Size",
-            valueLabel = "${prefs.secondarySubtitleStyle.fontSizeSp.roundToInt()} sp",
-            value = prefs.secondarySubtitleStyle.fontSizeSp.coerceIn(14f, 40f),
-            valueRange = 14f..40f,
-            onValueChange = { size ->
-                viewModel.setSubtitleStyle(
-                    SubtitleSlot.SECONDARY,
-                    prefs.secondarySubtitleStyle.copy(fontSizeSp = size)
-                )
-            },
-            reducedMotion = prefs.reducedMotion,
-            sliderTestTag = "secondary_subtitle_size_slider"
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            SubtitleSourceProvider.entries.forEach { provider ->
+                val enabled = provider in prefs.enabledSubtitleSources
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            val updated = if (enabled) {
+                                (prefs.enabledSubtitleSources - provider).ifEmpty {
+                                    listOf(SubtitleSourceProvider.EMBEDDED)
+                                }
+                            } else {
+                                (prefs.enabledSubtitleSources + provider).distinct()
+                            }
+                            viewModel.setEnabledSubtitleSources(updated)
+                        }
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .testTag("subtitle_source_${provider.name.lowercase()}")
+                ) {
+                    Checkbox(
+                        checked = enabled,
+                        onCheckedChange = { checked ->
+                            val updated = if (checked) {
+                                (prefs.enabledSubtitleSources + provider).distinct()
+                            } else {
+                                (prefs.enabledSubtitleSources - provider).ifEmpty {
+                                    listOf(SubtitleSourceProvider.EMBEDDED)
+                                }
+                            }
+                            viewModel.setEnabledSubtitleSources(updated)
+                        }
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = provider.label,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                        )
+                        Text(
+                            text = "${provider.host} • ${provider.description}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2
+                        )
+                    }
+                }
+            }
+        }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth()
         ) {
-            SubtitleColorBallCard(
-                label = "Primary Color",
-                colorArgb = prefs.primarySubtitleStyle.textColorArgb,
-                onClick = { colorPickerSlot = SubtitleSlot.PRIMARY },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("primary_subtitle_color_ball")
+            Text(
+                text = "Downloaded Subtitles (${downloadedSubtitles.size})",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
             )
-            SubtitleColorBallCard(
-                label = "Secondary Color",
-                colorArgb = prefs.secondarySubtitleStyle.textColorArgb,
-                onClick = { colorPickerSlot = SubtitleSlot.SECONDARY },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("secondary_subtitle_color_ball")
-            )
+            if (downloadedSubtitles.isNotEmpty()) {
+                TextButton(
+                    onClick = { scope.launch { subtitleLibrary.clearAllDownloads() } },
+                    modifier = Modifier.testTag("settings_clear_all_downloads_button")
+                ) {
+                    Text("Clear All")
+                }
+            }
+        }
+
+        if (downloadedSubtitles.isEmpty()) {
+            Surface(
+                color = settingsNestedContainerColor(),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "No downloaded subtitles yet. Search online from the video player to download subtitles once and reuse them across Primary and Secondary.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                downloadedSubtitles.forEach { item ->
+                    DownloadedSubtitleSettingsRow(
+                        item = item,
+                        onDelete = { scope.launch { subtitleLibrary.deleteDownload(item.id) } }
+                    )
+                }
+            }
         }
     }
 
-    // Subtitle Sources Dialog Popup
-    if (showSourcesDialog) {
-        AlertDialog(
-            onDismissRequest = { showSourcesDialog = false },
-            title = { Text("Subtitle Sources") },
-            text = {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 340.dp)
-                ) {
-                    items(SubtitleSourceProvider.entries, key = { it.name }) { provider ->
-                        val enabled = provider in prefs.enabledSubtitleSources
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    val updated = if (enabled) {
-                                        (prefs.enabledSubtitleSources - provider).ifEmpty {
-                                            listOf(SubtitleSourceProvider.EMBEDDED)
-                                        }
-                                    } else {
-                                        prefs.enabledSubtitleSources + provider
-                                    }
-                                    viewModel.setEnabledSubtitleSources(updated)
-                                }
-                                .padding(horizontal = 4.dp, vertical = 4.dp)
-                                .testTag("subtitle_source_${provider.name.lowercase()}")
-                        ) {
-                            Checkbox(
-                                checked = enabled,
-                                onCheckedChange = { checked ->
-                                    val updated = if (checked) {
-                                        (prefs.enabledSubtitleSources + provider).distinct()
-                                    } else {
-                                        (prefs.enabledSubtitleSources - provider).ifEmpty {
-                                            listOf(SubtitleSourceProvider.EMBEDDED)
-                                        }
-                                    }
-                                    viewModel.setEnabledSubtitleSources(updated)
-                                }
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = provider.label,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
-                                )
-                                Text(
-                                    text = "${provider.host} • ${provider.description}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { showSourcesDialog = false },
-                    modifier = Modifier.testTag("subtitle_sources_done_button")
-                ) {
-                    Text("Done")
-                }
-            }
+    // ---------------------------------------------------------------------
+    // 5. Subtitle Synchronization ↓
+    // ---------------------------------------------------------------------
+    ExpandableSettingsSection(
+        title = "Subtitle Synchronization",
+        subtitle = "Primary ${formatSubtitleSyncMs(prefs.defaultPrimarySubtitleDelayMs)} • Secondary ${formatSubtitleSyncMs(prefs.defaultSecondarySubtitleDelayMs)}",
+        icon = VishIcons.Tune,
+        initiallyExpanded = false,
+        reducedMotion = prefs.reducedMotion,
+        headerTestTag = "subtitles_section_sync",
+        contentTestTag = "subtitles_section_sync_content"
+    ) {
+        SubtitleSyncDefaultControlBlock(
+            title = "Default Primary Sync Offset",
+            delayMs = prefs.defaultPrimarySubtitleDelayMs,
+            reducedMotion = prefs.reducedMotion,
+            tagPrefix = "primary_default_sync",
+            onChangeDelay = { viewModel.setDefaultSubtitleDelayMs(SubtitleSlot.PRIMARY, it) }
+        )
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+        SubtitleSyncDefaultControlBlock(
+            title = "Default Secondary Sync Offset",
+            delayMs = prefs.defaultSecondarySubtitleDelayMs,
+            reducedMotion = prefs.reducedMotion,
+            tagPrefix = "secondary_default_sync",
+            onChangeDelay = { viewModel.setDefaultSubtitleDelayMs(SubtitleSlot.SECONDARY, it) }
         )
     }
 
-    // Proper Color Picker Dialog for Primary / Secondary Color-Ball Selector
-    val activeSlot = colorPickerSlot
-    if (activeSlot != null) {
-        val currentStyle = if (activeSlot == SubtitleSlot.PRIMARY) {
+    // Shared Full Subtitle Color Picker Modal (Wheel / Picker / Sliders + HEX + Transparency + Shadow Intensity)
+    val activePicker = colorPickerRequest
+    if (activePicker != null) {
+        val currentStyle = if (activePicker.slot == SubtitleSlot.PRIMARY) {
             prefs.primarySubtitleStyle
         } else {
             prefs.secondarySubtitleStyle
         }
-        SubtitleColorPickerDialog(
-            title = if (activeSlot == SubtitleSlot.PRIMARY) "Primary Subtitle Color" else "Secondary Subtitle Color",
-            initialColorArgb = currentStyle.textColorArgb,
-            onDismiss = { colorPickerSlot = null },
-            onSelectColor = { newArgb ->
-                viewModel.setSubtitleStyle(activeSlot, currentStyle.copy(textColorArgb = newArgb))
-                colorPickerSlot = null
-            }
+        SharedSubtitleColorPickerModal(
+            slot = activePicker.slot,
+            style = currentStyle,
+            initialProperty = activePicker.initialProperty,
+            globalFontUri = prefs.selectedSubtitleFontUri,
+            onUpdateStyle = { updated -> viewModel.setSubtitleStyle(activePicker.slot, updated) },
+            onDismiss = { colorPickerRequest = null }
         )
     }
 }
 
 @Composable
-private fun SubtitleColorBallCard(
+private fun SubtitleSettingsLivePreviewCard(
+    primaryStyle: SubtitleStyleConfig,
+    secondaryStyle: SubtitleStyleConfig,
+    globalFontUri: String?,
+    globalFontName: String,
+    primaryEnabled: Boolean,
+    secondaryEnabled: Boolean
+) {
+    val context = LocalContext.current
+    val primaryFontFamily = remember(primaryStyle.customFontUri, globalFontUri) {
+        val uri = primaryStyle.customFontUri?.takeIf { it.isNotBlank() } ?: globalFontUri
+        SubtitleFontScanner.loadTypeface(context, uri)?.let { FontFamily(it) } ?: FontFamily.SansSerif
+    }
+    val secondaryFontFamily = remember(secondaryStyle.customFontUri, globalFontUri) {
+        val uri = secondaryStyle.customFontUri?.takeIf { it.isNotBlank() } ?: globalFontUri
+        SubtitleFontScanner.loadTypeface(context, uri)?.let { FontFamily(it) } ?: FontFamily.SansSerif
+    }
+
+    CompactSettingsGroupCard {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 116.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF10151F))
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .testTag("subtitles_settings_live_preview")
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SubtitleSettingsPreviewLine(
+                    text = if (primaryEnabled) {
+                        "Primary preview (${primaryStyle.customFontName ?: globalFontName})"
+                    } else {
+                        "Primary subtitle (Off by default)"
+                    },
+                    style = primaryStyle,
+                    fontFamily = primaryFontFamily,
+                    dimmed = !primaryEnabled
+                )
+                SubtitleSettingsPreviewLine(
+                    text = if (secondaryEnabled) {
+                        "Secondary dual-subtitle preview line"
+                    } else {
+                        "Secondary subtitle (Off by default)"
+                    },
+                    style = secondaryStyle,
+                    fontFamily = secondaryFontFamily,
+                    dimmed = !secondaryEnabled
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubtitleSettingsPreviewLine(
+    text: String,
+    style: SubtitleStyleConfig,
+    fontFamily: FontFamily,
+    dimmed: Boolean
+) {
+    val bgAlpha = if (dimmed) 0.15f else style.backgroundOpacity.coerceIn(0f, 1f)
+    val bgColor = if (bgAlpha > 0.01f) {
+        Color(style.backgroundColorArgb).copy(alpha = bgAlpha)
+    } else {
+        Color.Transparent
+    }
+    val shadowIntensity = style.shadowIntensity.coerceIn(0f, 1f)
+    val shadow = if (style.edgeStyle != SubtitleEdgeStyle.NONE && shadowIntensity > 0.02f) {
+        Shadow(
+            color = Color(style.shadowColorArgb).copy(
+                alpha = (Color(style.shadowColorArgb).alpha * shadowIntensity).coerceIn(0f, 1f)
+            ),
+            offset = Offset(1.5f + shadowIntensity * 2f, 1.5f + shadowIntensity * 2f),
+            blurRadius = 2f + shadowIntensity * 6f
+        )
+    } else {
+        null
+    }
+    val textAlign = when (style.textAlignment) {
+        SubtitleTextAlignment.START -> TextAlign.Start
+        SubtitleTextAlignment.CENTER -> TextAlign.Center
+        SubtitleTextAlignment.END -> TextAlign.End
+    }
+    val fontWeight = when (style.fontWeight) {
+        SubtitleFontWeight.REGULAR -> FontWeight.Normal
+        SubtitleFontWeight.MEDIUM -> FontWeight.Medium
+        SubtitleFontWeight.SEMI_BOLD -> FontWeight.SemiBold
+        SubtitleFontWeight.BOLD -> FontWeight.Bold
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(bgColor)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = text,
+            color = Color(style.textColorArgb).let { if (dimmed) it.copy(alpha = 0.45f) else it },
+            fontSize = (style.fontSizeSp * 0.68f).coerceIn(11f, 24f).sp,
+            fontFamily = fontFamily,
+            fontWeight = fontWeight,
+            fontStyle = if (style.isItalic) FontStyle.Italic else FontStyle.Normal,
+            textAlign = textAlign,
+            style = TextStyle(shadow = shadow),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SubtitleSlotSettingsBody(
+    slot: SubtitleSlot,
+    style: SubtitleStyleConfig,
+    defaultEnabled: Boolean,
+    discoveredFonts: List<DiscoveredSubtitleFont>,
+    reducedMotion: Boolean,
+    onDefaultEnabledChange: (Boolean) -> Unit,
+    onUpdateStyle: (SubtitleStyleConfig) -> Unit,
+    onOpenColorPicker: (SubtitleColorProperty) -> Unit,
+    onResetStyle: () -> Unit
+) {
+    val slotPrefix = if (slot == SubtitleSlot.PRIMARY) "primary" else "secondary"
+    val slotLabel = if (slot == SubtitleSlot.PRIMARY) "Primary" else "Secondary"
+
+    CompactSettingsSwitchRow(
+        title = "Enable $slotLabel Subtitle by Default",
+        subtitle = if (slot == SubtitleSlot.PRIMARY) {
+            "Automatically activate Primary subtitles when opening a video"
+        } else {
+            "Automatically activate Secondary dual subtitles when available"
+        },
+        checked = defaultEnabled,
+        onCheckedChange = onDefaultEnabledChange,
+        testTag = "${slotPrefix}_subtitle_default_enabled_switch"
+    )
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+    CompactSettingsSliderRow(
+        title = "$slotLabel Font Size",
+        valueLabel = "${style.fontSizeSp.roundToInt()} sp",
+        value = style.fontSizeSp.coerceIn(SubtitleStyleConfig.MIN_FONT_SIZE_SP, SubtitleStyleConfig.MAX_FONT_SIZE_SP),
+        valueRange = SubtitleStyleConfig.MIN_FONT_SIZE_SP..SubtitleStyleConfig.MAX_FONT_SIZE_SP,
+        onValueChange = { size -> onUpdateStyle(style.copy(fontSizeSp = size)) },
+        reducedMotion = reducedMotion,
+        sliderTestTag = "${slotPrefix}_subtitle_size_slider"
+    )
+
+    // Independent Color & Transparency Pickers (Opens shared full SubtitleColorPickerView)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Colors & Transparency",
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            SubtitleColorPropertyTile(
+                label = "Text",
+                colorArgb = SubtitleColorMath.extractPropertyArgb(style, SubtitleColorProperty.TEXT),
+                onClick = { onOpenColorPicker(SubtitleColorProperty.TEXT) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("${slotPrefix}_subtitle_color_ball")
+            )
+            SubtitleColorPropertyTile(
+                label = "Shadow",
+                colorArgb = SubtitleColorMath.extractPropertyArgb(style, SubtitleColorProperty.SHADOW),
+                onClick = { onOpenColorPicker(SubtitleColorProperty.SHADOW) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("${slotPrefix}_subtitle_shadow_color_ball")
+            )
+            SubtitleColorPropertyTile(
+                label = "Background",
+                colorArgb = SubtitleColorMath.extractPropertyArgb(style, SubtitleColorProperty.BACKGROUND),
+                onClick = { onOpenColorPicker(SubtitleColorProperty.BACKGROUND) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("${slotPrefix}_subtitle_bg_color_ball")
+            )
+        }
+    }
+
+    CompactSettingsSliderRow(
+        title = "Shadow Intensity",
+        valueLabel = "${(style.shadowIntensity * 100f).roundToInt()}%",
+        value = style.shadowIntensity.coerceIn(0f, 1f),
+        valueRange = 0f..1f,
+        onValueChange = { intensity -> onUpdateStyle(style.copy(shadowIntensity = intensity)) },
+        reducedMotion = reducedMotion,
+        sliderTestTag = "${slotPrefix}_subtitle_shadow_intensity_slider"
+    )
+
+    // Font Weight
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "Font Weight",
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            SubtitleFontWeight.entries.forEach { weight ->
+                val selected = style.fontWeight == weight
+                FilterChip(
+                    selected = selected,
+                    onClick = { onUpdateStyle(style.copy(fontWeight = weight)) },
+                    label = { Text(weight.label) },
+                    modifier = Modifier.testTag("${slotPrefix}_subtitle_weight_${weight.name.lowercase()}")
+                )
+            }
+        }
+    }
+
+    CompactSettingsSwitchRow(
+        title = "Italic Style",
+        subtitle = "Render $slotLabel subtitle text in italic",
+        checked = style.isItalic,
+        onCheckedChange = { onUpdateStyle(style.copy(isItalic = it)) },
+        testTag = "${slotPrefix}_subtitle_italic_switch"
+    )
+
+    // Edge Style
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "Edge Style",
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            SubtitleEdgeStyle.entries.forEach { edge ->
+                val selected = style.edgeStyle == edge
+                FilterChip(
+                    selected = selected,
+                    onClick = { onUpdateStyle(style.copy(edgeStyle = edge)) },
+                    label = { Text(edge.label) },
+                    modifier = Modifier.testTag("${slotPrefix}_subtitle_edge_${edge.name.lowercase()}")
+                )
+            }
+        }
+    }
+
+    // Text Alignment
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "Text Alignment",
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            SubtitleTextAlignment.entries.forEach { alignment ->
+                val selected = style.textAlignment == alignment
+                FilterChip(
+                    selected = selected,
+                    onClick = { onUpdateStyle(style.copy(textAlignment = alignment)) },
+                    label = { Text(alignment.label) },
+                    modifier = Modifier.testTag("${slotPrefix}_subtitle_align_${alignment.name.lowercase()}")
+                )
+            }
+        }
+    }
+
+    CompactSettingsSliderRow(
+        title = "Vertical Position",
+        valueLabel = "${(style.verticalPositionFraction * 100f).roundToInt()}%",
+        value = style.verticalPositionFraction.coerceIn(0.05f, 0.95f),
+        valueRange = 0.05f..0.95f,
+        onValueChange = { fraction -> onUpdateStyle(style.copy(verticalPositionFraction = fraction)) },
+        reducedMotion = reducedMotion,
+        sliderTestTag = "${slotPrefix}_subtitle_position_slider"
+    )
+
+    // Independent Slot Font Selection (when Fonts Folder has custom fonts)
+    if (discoveredFonts.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "$slotLabel Font Override",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                FilterChip(
+                    selected = style.customFontUri.isNullOrBlank(),
+                    onClick = { onUpdateStyle(style.copy(customFontUri = null, customFontName = null)) },
+                    label = { Text("Use Default") },
+                    modifier = Modifier.testTag("${slotPrefix}_subtitle_font_default")
+                )
+                discoveredFonts.forEach { font ->
+                    FilterChip(
+                        selected = style.customFontUri == font.uri,
+                        onClick = {
+                            onUpdateStyle(
+                                style.copy(
+                                    customFontUri = font.uri,
+                                    customFontName = font.displayName
+                                )
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = font.displayName,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    Row(
+        horizontalArrangement = Arrangement.End,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        OutlinedButton(
+            onClick = onResetStyle,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.testTag("${slotPrefix}_subtitle_reset_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Reset $slotLabel Style")
+        }
+    }
+}
+
+@Composable
+private fun SubtitleColorPropertyTile(
     label: String,
     colorArgb: Long,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val alphaPercent = (((colorArgb ushr 24) and 0xFFL).toFloat() / 255f * 100f).roundToInt()
     Surface(
         color = settingsNestedContainerColor(),
         shape = RoundedCornerShape(14.dp),
@@ -835,163 +1280,226 @@ private fun SubtitleColorBallCard(
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
         ) {
             Box(
                 modifier = Modifier
                     .size(28.dp)
                     .clip(CircleShape)
                     .background(Color(colorArgb))
-                    .border(2.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                    .border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape)
             )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "$alphaPercent%",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun DownloadedSubtitleSettingsRow(
+    item: DownloadedSubtitleItem,
+    onDelete: () -> Unit
+) {
+    Surface(
+        color = settingsNestedContainerColor(),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_downloaded_item_${item.id}")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    text = item.displayName,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "#%06X".format(colorArgb and 0xFFFFFFL),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "${item.languageName} • ${item.providerName} • ${item.format.uppercase()} • ${item.cueCount} cues",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.testTag("settings_delete_download_${item.id}")
+            ) {
+                Icon(
+                    imageVector = VishIcons.DeleteOutline,
+                    contentDescription = "Delete downloaded subtitle",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SubtitleColorPickerDialog(
+private fun SubtitleSyncDefaultControlBlock(
     title: String,
-    initialColorArgb: Long,
-    onDismiss: () -> Unit,
-    onSelectColor: (Long) -> Unit
+    delayMs: Long,
+    reducedMotion: Boolean,
+    tagPrefix: String,
+    onChangeDelay: (Long) -> Unit
 ) {
-    val initialColor = remember(initialColorArgb) { Color(initialColorArgb) }
-    var red by remember(initialColorArgb) { mutableFloatStateOf(initialColor.red) }
-    var green by remember(initialColorArgb) { mutableFloatStateOf(initialColor.green) }
-    var blue by remember(initialColorArgb) { mutableFloatStateOf(initialColor.blue) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CompactSettingsSliderRow(
+            title = title,
+            valueLabel = formatSubtitleSyncMs(delayMs),
+            value = delayMs.coerceIn(-5000L, 5000L).toFloat(),
+            valueRange = -5000f..5000f,
+            onValueChange = { raw ->
+                val snapped = (raw / 50f).roundToInt() * 50L
+                onChangeDelay(snapped.coerceIn(-5000L, 5000L))
+            },
+            reducedMotion = reducedMotion,
+            sliderTestTag = "${tagPrefix}_slider"
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            listOf(-500L to "-0.5s", -100L to "-0.1s", 0L to "Reset", 100L to "+0.1s", 500L to "+0.5s").forEach { (delta, label) ->
+                OutlinedButton(
+                    onClick = {
+                        val next = if (delta == 0L) 0L else (delayMs + delta).coerceIn(-60_000L, 60_000L)
+                        onChangeDelay(next)
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("${tagPrefix}_btn_${delta}")
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
 
-    val previewColor = Color(red = red, green = green, blue = blue, alpha = 1f)
-    val previewArgb = previewColor.toArgb().toLong() and 0xFFFFFFFFL
+@Composable
+private fun SharedSubtitleColorPickerModal(
+    slot: SubtitleSlot,
+    style: SubtitleStyleConfig,
+    initialProperty: SubtitleColorProperty,
+    globalFontUri: String?,
+    onUpdateStyle: (SubtitleStyleConfig) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val slotTitle = if (slot == SubtitleSlot.PRIMARY) "Primary Subtitle Color" else "Secondary Subtitle Color"
+    val previewFontFamily = remember(style.customFontUri, globalFontUri) {
+        val uri = style.customFontUri?.takeIf { it.isNotBlank() } ?: globalFontUri
+        SubtitleFontScanner.loadTypeface(context, uri)?.let { FontFamily(it) } ?: FontFamily.SansSerif
+    }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // Live preview bar
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = settingsCardContainerColor(),
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .heightIn(max = 640.dp)
+                .testTag("settings_shared_color_picker_dialog")
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp)
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = slotTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("subtitle_color_apply_button")
+                    ) {
+                        Text("Done")
+                    }
+                }
+
+                // Live miniature preview bar above the shared picker
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xFF10151F))
-                        .padding(12.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(previewColor)
-                            .border(2.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                    SubtitleSettingsPreviewLine(
+                        text = "Live subtitle appearance preview",
+                        style = style,
+                        fontFamily = previewFontFamily,
+                        dimmed = false
                     )
-                    Column {
-                        Text(
-                            text = "Subtitle Sample Text",
-                            color = previewColor,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                        Text(
-                            text = "#%06X".format(previewArgb and 0xFFFFFFL),
-                            color = Color.White.copy(alpha = 0.7f),
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
                 }
 
-                // Curated color balls
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
                 ) {
-                    SUBTITLE_COLOR_SWATCHES.forEach { swatchArgb ->
-                        val swatchColor = Color(swatchArgb)
-                        val isMatch = (swatchArgb and 0xFFFFFFL) == (previewArgb and 0xFFFFFFL)
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(swatchColor)
-                                .border(
-                                    width = if (isMatch) 2.5.dp else 1.dp,
-                                    color = if (isMatch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                    shape = CircleShape
-                                )
-                                .clickable {
-                                    red = swatchColor.red
-                                    green = swatchColor.green
-                                    blue = swatchColor.blue
-                                }
-                                .testTag("color_swatch_${"%06X".format(swatchArgb and 0xFFFFFFL)}")
-                        ) {
-                            if (isMatch) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Selected color",
-                                    tint = if (swatchArgb == 0xFF000000L) Color.White else Color.Black,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
+                    SubtitleColorPickerView(
+                        slot = slot,
+                        style = style,
+                        initialProperty = initialProperty,
+                        sectionCardBg = settingsNestedContainerColor(),
+                        onUpdateStyle = onUpdateStyle,
+                        onSurfaceColor = MaterialTheme.colorScheme.onSurface,
+                        inputContainerBg = MaterialTheme.colorScheme.surfaceContainerHighest
+                    )
                 }
-
-                CompactSettingsSliderRow(
-                    title = "Red",
-                    valueLabel = "${(red * 255f).roundToInt()}",
-                    value = red,
-                    valueRange = 0f..1f,
-                    onValueChange = { red = it }
-                )
-                CompactSettingsSliderRow(
-                    title = "Green",
-                    valueLabel = "${(green * 255f).roundToInt()}",
-                    value = green,
-                    valueRange = 0f..1f,
-                    onValueChange = { green = it }
-                )
-                CompactSettingsSliderRow(
-                    title = "Blue",
-                    valueLabel = "${(blue * 255f).roundToInt()}",
-                    value = blue,
-                    valueRange = 0f..1f,
-                    onValueChange = { blue = it }
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSelectColor(previewArgb) },
-                modifier = Modifier.testTag("subtitle_color_apply_button")
-            ) {
-                Text("Apply")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
             }
         }
-    )
+    }
+}
+
+private fun formatSubtitleSyncMs(delayMs: Long): String {
+    if (delayMs == 0L) return "0 ms"
+    val sign = if (delayMs > 0L) "+" else ""
+    return "${sign}${delayMs} ms"
 }
 
 private fun resolveDocumentDisplayName(context: Context, uri: Uri): String {

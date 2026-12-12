@@ -47,8 +47,10 @@ import com.example.data.model.SettingsCardStylePreset
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.SubtitleEdgeStyle
+import com.example.data.model.SubtitleFontWeight
 import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleSourceProvider
+import com.example.data.model.SubtitleTextAlignment
 import com.example.data.model.VideoPlayerButtonConfig
 import com.example.data.model.VideoPlayerControlButtonId
 import com.example.data.model.VideoPlayerControlButtonsConfig
@@ -158,6 +160,10 @@ data class PlayerPreferences(
     val selectedSubtitleFontUri: String? = null,
     val selectedSubtitleFontName: String? = null,
     val enabledSubtitleSources: List<SubtitleSourceProvider> = SubtitleSourceProvider.entries,
+    val defaultPrimarySubtitleEnabled: Boolean = true,
+    val defaultSecondarySubtitleEnabled: Boolean = false,
+    val defaultPrimarySubtitleDelayMs: Long = 0L,
+    val defaultSecondarySubtitleDelayMs: Long = 0L,
     val includeDiagnosticsInFeedback: Boolean = false
 ) {
     companion object {
@@ -247,6 +253,11 @@ class PreferencesRepository(context: Context) {
         val SUB1_POS_Y = floatPreferencesKey("sub1_pos_y")
         val SUB1_SHADOW_COLOR = longPreferencesKey("sub1_shadow_color")
         val SUB1_SHADOW_INTENSITY = floatPreferencesKey("sub1_shadow_intensity")
+        val SUB1_FONT_WEIGHT = stringPreferencesKey("sub1_font_weight")
+        val SUB1_ITALIC = booleanPreferencesKey("sub1_italic")
+        val SUB1_ALIGNMENT = stringPreferencesKey("sub1_alignment")
+        val SUB1_FONT_URI = stringPreferencesKey("sub1_font_uri")
+        val SUB1_FONT_NAME = stringPreferencesKey("sub1_font_name")
 
         // Secondary subtitle style
         val SUB2_TEXT_COLOR = longPreferencesKey("sub2_text_color")
@@ -257,6 +268,11 @@ class PreferencesRepository(context: Context) {
         val SUB2_POS_Y = floatPreferencesKey("sub2_pos_y")
         val SUB2_SHADOW_COLOR = longPreferencesKey("sub2_shadow_color")
         val SUB2_SHADOW_INTENSITY = floatPreferencesKey("sub2_shadow_intensity")
+        val SUB2_FONT_WEIGHT = stringPreferencesKey("sub2_font_weight")
+        val SUB2_ITALIC = booleanPreferencesKey("sub2_italic")
+        val SUB2_ALIGNMENT = stringPreferencesKey("sub2_alignment")
+        val SUB2_FONT_URI = stringPreferencesKey("sub2_font_uri")
+        val SUB2_FONT_NAME = stringPreferencesKey("sub2_font_name")
 
         // Appearance & Motion
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -451,6 +467,10 @@ class PreferencesRepository(context: Context) {
         val SELECTED_SUBTITLE_FONT_URI = stringPreferencesKey("selected_subtitle_font_uri")
         val SELECTED_SUBTITLE_FONT_NAME = stringPreferencesKey("selected_subtitle_font_name")
         val ENABLED_SUBTITLE_SOURCES = stringPreferencesKey("enabled_subtitle_sources")
+        val DEFAULT_PRIMARY_SUB_ENABLED = booleanPreferencesKey("default_primary_sub_enabled")
+        val DEFAULT_SECONDARY_SUB_ENABLED = booleanPreferencesKey("default_secondary_sub_enabled")
+        val DEFAULT_PRIMARY_SUB_DELAY_MS = longPreferencesKey("default_primary_sub_delay_ms")
+        val DEFAULT_SECONDARY_SUB_DELAY_MS = longPreferencesKey("default_secondary_sub_delay_ms")
         val INCLUDE_DIAGNOSTICS_IN_FEEDBACK = booleanPreferencesKey("include_diagnostics_in_feedback")
     }
 
@@ -544,7 +564,10 @@ class PreferencesRepository(context: Context) {
             } ?: AudioDecoderMode.SW,
             primarySubtitleStyle = SubtitleStyleConfig(
                 textColorArgb = prefs[Keys.SUB1_TEXT_COLOR] ?: def1.textColorArgb,
-                fontSizeSp = (prefs[Keys.SUB1_FONT_SIZE] ?: def1.fontSizeSp).coerceIn(12f, 36f),
+                fontSizeSp = (prefs[Keys.SUB1_FONT_SIZE] ?: def1.fontSizeSp).coerceIn(
+                    SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+                    SubtitleStyleConfig.MAX_FONT_SIZE_SP
+                ),
                 backgroundColorArgb = prefs[Keys.SUB1_BG_COLOR] ?: def1.backgroundColorArgb,
                 backgroundOpacity = (prefs[Keys.SUB1_BG_OPACITY] ?: def1.backgroundOpacity).coerceIn(0f, 1f),
                 edgeStyle = prefs[Keys.SUB1_EDGE_STYLE]?.let { n ->
@@ -552,11 +575,23 @@ class PreferencesRepository(context: Context) {
                 } ?: def1.edgeStyle,
                 verticalPositionFraction = (prefs[Keys.SUB1_POS_Y] ?: def1.verticalPositionFraction).coerceIn(0.06f, 0.94f),
                 shadowColorArgb = prefs[Keys.SUB1_SHADOW_COLOR] ?: def1.shadowColorArgb,
-                shadowIntensity = (prefs[Keys.SUB1_SHADOW_INTENSITY] ?: def1.shadowIntensity).coerceIn(0f, 1f)
+                shadowIntensity = (prefs[Keys.SUB1_SHADOW_INTENSITY] ?: def1.shadowIntensity).coerceIn(0f, 1f),
+                fontWeight = prefs[Keys.SUB1_FONT_WEIGHT]?.let { n ->
+                    SubtitleFontWeight.entries.find { it.name == n }
+                } ?: def1.fontWeight,
+                isItalic = prefs[Keys.SUB1_ITALIC] ?: def1.isItalic,
+                textAlignment = prefs[Keys.SUB1_ALIGNMENT]?.let { n ->
+                    SubtitleTextAlignment.entries.find { it.name == n }
+                } ?: def1.textAlignment,
+                customFontUri = prefs[Keys.SUB1_FONT_URI]?.takeIf { it.isNotBlank() },
+                customFontName = prefs[Keys.SUB1_FONT_NAME]?.takeIf { it.isNotBlank() }
             ),
             secondarySubtitleStyle = SubtitleStyleConfig(
                 textColorArgb = prefs[Keys.SUB2_TEXT_COLOR] ?: def2.textColorArgb,
-                fontSizeSp = (prefs[Keys.SUB2_FONT_SIZE] ?: def2.fontSizeSp).coerceIn(12f, 36f),
+                fontSizeSp = (prefs[Keys.SUB2_FONT_SIZE] ?: def2.fontSizeSp).coerceIn(
+                    SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+                    SubtitleStyleConfig.MAX_FONT_SIZE_SP
+                ),
                 backgroundColorArgb = prefs[Keys.SUB2_BG_COLOR] ?: def2.backgroundColorArgb,
                 backgroundOpacity = (prefs[Keys.SUB2_BG_OPACITY] ?: def2.backgroundOpacity).coerceIn(0f, 1f),
                 edgeStyle = prefs[Keys.SUB2_EDGE_STYLE]?.let { n ->
@@ -564,7 +599,16 @@ class PreferencesRepository(context: Context) {
                 } ?: def2.edgeStyle,
                 verticalPositionFraction = (prefs[Keys.SUB2_POS_Y] ?: def2.verticalPositionFraction).coerceIn(0.06f, 0.94f),
                 shadowColorArgb = prefs[Keys.SUB2_SHADOW_COLOR] ?: def2.shadowColorArgb,
-                shadowIntensity = (prefs[Keys.SUB2_SHADOW_INTENSITY] ?: def2.shadowIntensity).coerceIn(0f, 1f)
+                shadowIntensity = (prefs[Keys.SUB2_SHADOW_INTENSITY] ?: def2.shadowIntensity).coerceIn(0f, 1f),
+                fontWeight = prefs[Keys.SUB2_FONT_WEIGHT]?.let { n ->
+                    SubtitleFontWeight.entries.find { it.name == n }
+                } ?: def2.fontWeight,
+                isItalic = prefs[Keys.SUB2_ITALIC] ?: def2.isItalic,
+                textAlignment = prefs[Keys.SUB2_ALIGNMENT]?.let { n ->
+                    SubtitleTextAlignment.entries.find { it.name == n }
+                } ?: def2.textAlignment,
+                customFontUri = prefs[Keys.SUB2_FONT_URI]?.takeIf { it.isNotBlank() },
+                customFontName = prefs[Keys.SUB2_FONT_NAME]?.takeIf { it.isNotBlank() }
             ),
             themeMode = prefs[Keys.THEME_MODE]?.let { n -> ThemeMode.entries.find { it.name == n } } ?: fallbackThemeMode,
             globalAppearanceMode = prefs[Keys.GLOBAL_APPEARANCE_MODE]?.let { n ->
@@ -877,6 +921,10 @@ class PreferencesRepository(context: Context) {
                         .ifEmpty { SubtitleSourceProvider.entries }
                 }
             } ?: SubtitleSourceProvider.entries,
+            defaultPrimarySubtitleEnabled = prefs[Keys.DEFAULT_PRIMARY_SUB_ENABLED] ?: true,
+            defaultSecondarySubtitleEnabled = prefs[Keys.DEFAULT_SECONDARY_SUB_ENABLED] ?: false,
+            defaultPrimarySubtitleDelayMs = (prefs[Keys.DEFAULT_PRIMARY_SUB_DELAY_MS] ?: 0L).coerceIn(-15_000L, 15_000L),
+            defaultSecondarySubtitleDelayMs = (prefs[Keys.DEFAULT_SECONDARY_SUB_DELAY_MS] ?: 0L).coerceIn(-15_000L, 15_000L),
             includeDiagnosticsInFeedback = prefs[Keys.INCLUDE_DIAGNOSTICS_IN_FEEDBACK] ?: false
         )
     }.onEach { cachedLatestPrefs = it }
@@ -916,22 +964,69 @@ class PreferencesRepository(context: Context) {
         context.vishDataStore.edit {
             if (slot == SubtitleSlot.PRIMARY) {
                 it[Keys.SUB1_TEXT_COLOR] = style.textColorArgb
-                it[Keys.SUB1_FONT_SIZE] = style.fontSizeSp.coerceIn(12f, 36f)
+                it[Keys.SUB1_FONT_SIZE] = style.fontSizeSp.coerceIn(
+                    SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+                    SubtitleStyleConfig.MAX_FONT_SIZE_SP
+                )
                 it[Keys.SUB1_BG_COLOR] = style.backgroundColorArgb
                 it[Keys.SUB1_BG_OPACITY] = style.backgroundOpacity.coerceIn(0f, 1f)
                 it[Keys.SUB1_EDGE_STYLE] = style.edgeStyle.name
                 it[Keys.SUB1_POS_Y] = style.verticalPositionFraction.coerceIn(0.06f, 0.94f)
                 it[Keys.SUB1_SHADOW_COLOR] = style.shadowColorArgb
                 it[Keys.SUB1_SHADOW_INTENSITY] = style.shadowIntensity.coerceIn(0f, 1f)
+                it[Keys.SUB1_FONT_WEIGHT] = style.fontWeight.name
+                it[Keys.SUB1_ITALIC] = style.isItalic
+                it[Keys.SUB1_ALIGNMENT] = style.textAlignment.name
+                if (style.customFontUri.isNullOrBlank()) {
+                    it.remove(Keys.SUB1_FONT_URI)
+                    it.remove(Keys.SUB1_FONT_NAME)
+                } else {
+                    it[Keys.SUB1_FONT_URI] = style.customFontUri.trim()
+                    it[Keys.SUB1_FONT_NAME] = style.customFontName?.trim().orEmpty().ifBlank { "Custom Font" }
+                }
             } else {
                 it[Keys.SUB2_TEXT_COLOR] = style.textColorArgb
-                it[Keys.SUB2_FONT_SIZE] = style.fontSizeSp.coerceIn(12f, 36f)
+                it[Keys.SUB2_FONT_SIZE] = style.fontSizeSp.coerceIn(
+                    SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+                    SubtitleStyleConfig.MAX_FONT_SIZE_SP
+                )
                 it[Keys.SUB2_BG_COLOR] = style.backgroundColorArgb
                 it[Keys.SUB2_BG_OPACITY] = style.backgroundOpacity.coerceIn(0f, 1f)
                 it[Keys.SUB2_EDGE_STYLE] = style.edgeStyle.name
                 it[Keys.SUB2_POS_Y] = style.verticalPositionFraction.coerceIn(0.06f, 0.94f)
                 it[Keys.SUB2_SHADOW_COLOR] = style.shadowColorArgb
                 it[Keys.SUB2_SHADOW_INTENSITY] = style.shadowIntensity.coerceIn(0f, 1f)
+                it[Keys.SUB2_FONT_WEIGHT] = style.fontWeight.name
+                it[Keys.SUB2_ITALIC] = style.isItalic
+                it[Keys.SUB2_ALIGNMENT] = style.textAlignment.name
+                if (style.customFontUri.isNullOrBlank()) {
+                    it.remove(Keys.SUB2_FONT_URI)
+                    it.remove(Keys.SUB2_FONT_NAME)
+                } else {
+                    it[Keys.SUB2_FONT_URI] = style.customFontUri.trim()
+                    it[Keys.SUB2_FONT_NAME] = style.customFontName?.trim().orEmpty().ifBlank { "Custom Font" }
+                }
+            }
+        }
+    }
+
+    suspend fun setDefaultSubtitleEnabled(slot: SubtitleSlot, enabled: Boolean) {
+        context.vishDataStore.edit {
+            if (slot == SubtitleSlot.PRIMARY) {
+                it[Keys.DEFAULT_PRIMARY_SUB_ENABLED] = enabled
+            } else {
+                it[Keys.DEFAULT_SECONDARY_SUB_ENABLED] = enabled
+            }
+        }
+    }
+
+    suspend fun setDefaultSubtitleDelayMs(slot: SubtitleSlot, delayMs: Long) {
+        val clamped = delayMs.coerceIn(-15_000L, 15_000L)
+        context.vishDataStore.edit {
+            if (slot == SubtitleSlot.PRIMARY) {
+                it[Keys.DEFAULT_PRIMARY_SUB_DELAY_MS] = clamped
+            } else {
+                it[Keys.DEFAULT_SECONDARY_SUB_DELAY_MS] = clamped
             }
         }
     }
@@ -1914,21 +2009,47 @@ class PreferencesRepository(context: Context) {
             prefs[Keys.DEFAULT_VIDEO_DECODER] = snapshot.defaultVideoDecoder.name
             prefs[Keys.DEFAULT_AUDIO_DECODER] = snapshot.defaultAudioDecoder.name
             prefs[Keys.SUB1_TEXT_COLOR] = snapshot.primarySubtitleStyle.textColorArgb
-            prefs[Keys.SUB1_FONT_SIZE] = snapshot.primarySubtitleStyle.fontSizeSp.coerceIn(12f, 36f)
+            prefs[Keys.SUB1_FONT_SIZE] = snapshot.primarySubtitleStyle.fontSizeSp.coerceIn(
+                SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+                SubtitleStyleConfig.MAX_FONT_SIZE_SP
+            )
             prefs[Keys.SUB1_BG_COLOR] = snapshot.primarySubtitleStyle.backgroundColorArgb
             prefs[Keys.SUB1_BG_OPACITY] = snapshot.primarySubtitleStyle.backgroundOpacity.coerceIn(0f, 1f)
             prefs[Keys.SUB1_EDGE_STYLE] = snapshot.primarySubtitleStyle.edgeStyle.name
             prefs[Keys.SUB1_POS_Y] = snapshot.primarySubtitleStyle.verticalPositionFraction.coerceIn(0.06f, 0.94f)
             prefs[Keys.SUB1_SHADOW_COLOR] = snapshot.primarySubtitleStyle.shadowColorArgb
             prefs[Keys.SUB1_SHADOW_INTENSITY] = snapshot.primarySubtitleStyle.shadowIntensity.coerceIn(0f, 1f)
+            prefs[Keys.SUB1_FONT_WEIGHT] = snapshot.primarySubtitleStyle.fontWeight.name
+            prefs[Keys.SUB1_ITALIC] = snapshot.primarySubtitleStyle.isItalic
+            prefs[Keys.SUB1_ALIGNMENT] = snapshot.primarySubtitleStyle.textAlignment.name
+            if (snapshot.primarySubtitleStyle.customFontUri.isNullOrBlank()) {
+                prefs.remove(Keys.SUB1_FONT_URI)
+                prefs.remove(Keys.SUB1_FONT_NAME)
+            } else {
+                prefs[Keys.SUB1_FONT_URI] = snapshot.primarySubtitleStyle.customFontUri
+                prefs[Keys.SUB1_FONT_NAME] = snapshot.primarySubtitleStyle.customFontName ?: "Custom Font"
+            }
             prefs[Keys.SUB2_TEXT_COLOR] = snapshot.secondarySubtitleStyle.textColorArgb
-            prefs[Keys.SUB2_FONT_SIZE] = snapshot.secondarySubtitleStyle.fontSizeSp.coerceIn(12f, 36f)
+            prefs[Keys.SUB2_FONT_SIZE] = snapshot.secondarySubtitleStyle.fontSizeSp.coerceIn(
+                SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+                SubtitleStyleConfig.MAX_FONT_SIZE_SP
+            )
             prefs[Keys.SUB2_BG_COLOR] = snapshot.secondarySubtitleStyle.backgroundColorArgb
             prefs[Keys.SUB2_BG_OPACITY] = snapshot.secondarySubtitleStyle.backgroundOpacity.coerceIn(0f, 1f)
             prefs[Keys.SUB2_EDGE_STYLE] = snapshot.secondarySubtitleStyle.edgeStyle.name
             prefs[Keys.SUB2_POS_Y] = snapshot.secondarySubtitleStyle.verticalPositionFraction.coerceIn(0.06f, 0.94f)
             prefs[Keys.SUB2_SHADOW_COLOR] = snapshot.secondarySubtitleStyle.shadowColorArgb
             prefs[Keys.SUB2_SHADOW_INTENSITY] = snapshot.secondarySubtitleStyle.shadowIntensity.coerceIn(0f, 1f)
+            prefs[Keys.SUB2_FONT_WEIGHT] = snapshot.secondarySubtitleStyle.fontWeight.name
+            prefs[Keys.SUB2_ITALIC] = snapshot.secondarySubtitleStyle.isItalic
+            prefs[Keys.SUB2_ALIGNMENT] = snapshot.secondarySubtitleStyle.textAlignment.name
+            if (snapshot.secondarySubtitleStyle.customFontUri.isNullOrBlank()) {
+                prefs.remove(Keys.SUB2_FONT_URI)
+                prefs.remove(Keys.SUB2_FONT_NAME)
+            } else {
+                prefs[Keys.SUB2_FONT_URI] = snapshot.secondarySubtitleStyle.customFontUri
+                prefs[Keys.SUB2_FONT_NAME] = snapshot.secondarySubtitleStyle.customFontName ?: "Custom Font"
+            }
             prefs[Keys.THEME_MODE] = snapshot.themeMode.name
             prefs[Keys.GLOBAL_APPEARANCE_MODE] = snapshot.globalAppearanceMode.name
             prefs[Keys.APP_LAUNCHER_ICON] = snapshot.launcherIcon.name
@@ -2157,6 +2278,10 @@ class PreferencesRepository(context: Context) {
             } else {
                 snapshot.enabledSubtitleSources.distinct().joinToString(",") { it.name }
             }
+            prefs[Keys.DEFAULT_PRIMARY_SUB_ENABLED] = snapshot.defaultPrimarySubtitleEnabled
+            prefs[Keys.DEFAULT_SECONDARY_SUB_ENABLED] = snapshot.defaultSecondarySubtitleEnabled
+            prefs[Keys.DEFAULT_PRIMARY_SUB_DELAY_MS] = snapshot.defaultPrimarySubtitleDelayMs.coerceIn(-15_000L, 15_000L)
+            prefs[Keys.DEFAULT_SECONDARY_SUB_DELAY_MS] = snapshot.defaultSecondarySubtitleDelayMs.coerceIn(-15_000L, 15_000L)
             prefs[Keys.INCLUDE_DIAGNOSTICS_IN_FEEDBACK] = snapshot.includeDiagnosticsInFeedback
             prefs[Keys.UPDATE_AUTO_CHECK] = snapshot.updatePreferences.autoCheckEnabled
         }

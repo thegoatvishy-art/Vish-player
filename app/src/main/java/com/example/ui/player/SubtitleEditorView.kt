@@ -3,6 +3,7 @@ package com.example.ui.player
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,16 +14,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
-import com.example.ui.icons.VishIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -34,30 +37,38 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.DiscoveredSubtitleFont
 import com.example.data.model.SubtitleEdgeStyle
+import com.example.data.model.SubtitleFontWeight
 import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleStyleConfig
+import com.example.data.model.SubtitleTextAlignment
+import com.example.ui.icons.VishIcons
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
  * Live Subtitle Editor hosted inside the Right-Side Floating Subtitle Window.
- * Edits either Primary or Secondary subtitle appearance and synchronization directly on
- * the actual playing video without closing the panel or restarting playback.
+ * Edits Primary or Secondary subtitle appearance, font, weight/italic, alignment,
+ * edge style, ASS/SSA override, and synchronization live over the playing video.
  */
 @Composable
 fun SubtitleEditorView(
     slot: SubtitleSlot,
     style: SubtitleStyleConfig,
     delayMs: Long,
-    customFontName: String?,
+    globalFontName: String?,
+    discoveredFonts: List<DiscoveredSubtitleFont>,
+    overrideAssSsa: Boolean,
     sectionCardBg: Color,
     onUpdateStyle: (SubtitleStyleConfig) -> Unit,
     onResetStyle: () -> Unit,
+    onToggleOverrideAssSsa: (Boolean) -> Unit,
     onAdjustDelay: (Long) -> Unit,
     onResetDelay: () -> Unit,
     onOpenColorPicker: (SubtitleColorProperty) -> Unit,
@@ -72,7 +83,7 @@ fun SubtitleEditorView(
             .fillMaxWidth()
             .testTag("subtitle_editor_page_${slot.name.lowercase()}")
     ) {
-        // Quick Color Summary Card (opens Advanced Color Picker directly to selected property)
+        // 1. Quick Color Summary Card (opens Advanced Color Picker directly to selected property)
         Surface(
             color = sectionCardBg,
             shape = RoundedCornerShape(14.dp),
@@ -150,7 +161,7 @@ fun SubtitleEditorView(
             }
         }
 
-        // Font Size & Vertical Position Card
+        // 2. Font Size (12..48 sp) & Vertical Position Card
         Surface(
             color = sectionCardBg,
             shape = RoundedCornerShape(14.dp),
@@ -175,13 +186,26 @@ fun SubtitleEditorView(
                     Text(
                         text = "${style.fontSizeSp.roundToInt()} sp",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = primary
+                        color = primary,
+                        modifier = Modifier.testTag("subtitle_editor_font_size_value")
                     )
                 }
                 Slider(
-                    value = style.fontSizeSp.coerceIn(12f, 36f),
-                    onValueChange = { onUpdateStyle(style.copy(fontSizeSp = it.coerceIn(12f, 36f))) },
-                    valueRange = 12f..36f,
+                    value = style.fontSizeSp.coerceIn(
+                        SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+                        SubtitleStyleConfig.MAX_FONT_SIZE_SP
+                    ),
+                    onValueChange = {
+                        onUpdateStyle(
+                            style.copy(
+                                fontSizeSp = it.coerceIn(
+                                    SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+                                    SubtitleStyleConfig.MAX_FONT_SIZE_SP
+                                )
+                            )
+                        )
+                    },
+                    valueRange = SubtitleStyleConfig.MIN_FONT_SIZE_SP..SubtitleStyleConfig.MAX_FONT_SIZE_SP,
                     colors = SliderDefaults.colors(
                         thumbColor = primary,
                         activeTrackColor = primary,
@@ -189,17 +213,6 @@ fun SubtitleEditorView(
                     ),
                     modifier = Modifier.testTag("subtitle_editor_font_size_slider")
                 )
-
-                if (!customFontName.isNullOrBlank()) {
-                    Text(
-                        text = "Active Font: $customFontName",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.62f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(4.dp))
-                }
 
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -233,7 +246,191 @@ fun SubtitleEditorView(
             }
         }
 
-        // Edge Style Selector
+        // 3. Typography: Font Weight, Italic, Alignment, and Folder Font Selector
+        Surface(
+            color = sectionCardBg,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Font Weight & Style",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = Color.White
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (style.isItalic) primary else Color.White.copy(alpha = 0.10f))
+                            .clickable(role = Role.Checkbox) {
+                                onUpdateStyle(style.copy(isItalic = !style.isItalic))
+                            }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("subtitle_editor_italic_toggle")
+                    ) {
+                        Text(
+                            text = "Italic",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontStyle = FontStyle.Italic,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = if (style.isItalic) onPrimary else Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    SubtitleFontWeight.entries.forEach { weight ->
+                        val selected = style.fontWeight == weight
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (selected) primary else Color.White.copy(alpha = 0.08f))
+                                .clickable(role = Role.RadioButton) {
+                                    onUpdateStyle(style.copy(fontWeight = weight))
+                                }
+                                .testTag("subtitle_weight_${weight.name.lowercase()}")
+                        ) {
+                            Text(
+                                text = when (weight) {
+                                    SubtitleFontWeight.REGULAR -> "Reg"
+                                    SubtitleFontWeight.MEDIUM -> "Med"
+                                    SubtitleFontWeight.SEMI_BOLD -> "Semi"
+                                    SubtitleFontWeight.BOLD -> "Bold"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = if (selected) onPrimary else Color.White.copy(alpha = 0.85f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Text Alignment",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                    color = Color.White
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    SubtitleTextAlignment.entries.forEach { align ->
+                        val selected = style.textAlignment == align
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (selected) primary else Color.White.copy(alpha = 0.08f))
+                                .clickable(role = Role.RadioButton) {
+                                    onUpdateStyle(style.copy(textAlignment = align))
+                                }
+                                .testTag("subtitle_align_${align.name.lowercase()}")
+                        ) {
+                            Text(
+                                text = align.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = if (selected) onPrimary else Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+                }
+
+                // Active Font + Fonts Folder quick picker
+                val activeFontDisplay = style.customFontName?.takeIf { it.isNotBlank() }
+                    ?: globalFontName?.takeIf { it.isNotBlank() }?.let { "$it (Global)" }
+                    ?: "System Default"
+                Text(
+                    text = "Font: $activeFontDisplay",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("subtitle_editor_active_font")
+                )
+                if (discoveredFonts.isNotEmpty()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        val isDefault = style.customFontUri.isNullOrBlank()
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (isDefault) primary else Color.White.copy(alpha = 0.08f))
+                                .clickable(role = Role.RadioButton) {
+                                    onUpdateStyle(style.copy(customFontUri = null, customFontName = null))
+                                }
+                                .padding(horizontal = 10.dp)
+                                .testTag("subtitle_editor_font_default")
+                        ) {
+                            Text(
+                                text = "Default",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isDefault) onPrimary else Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                        discoveredFonts.forEach { font ->
+                            val selected = style.customFontUri == font.uri
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) primary else Color.White.copy(alpha = 0.08f))
+                                    .clickable(role = Role.RadioButton) {
+                                        onUpdateStyle(
+                                            style.copy(
+                                                customFontUri = font.uri,
+                                                customFontName = font.displayName
+                                            )
+                                        )
+                                    }
+                                    .padding(horizontal = 10.dp)
+                            ) {
+                                Text(
+                                    text = font.displayName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) onPrimary else Color.White.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Edge Style Selector
         Surface(
             color = sectionCardBg,
             shape = RoundedCornerShape(14.dp),
@@ -281,7 +478,45 @@ fun SubtitleEditorView(
             }
         }
 
-        // Subtitle Synchronization Offset Card (preserves full existing sync functionality)
+        // 5. Override ASS/SSA Subtitles Toggle
+        Surface(
+            color = sectionCardBg,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Override ASS/SSA Styling",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = Color.White
+                    )
+                    Text(
+                        text = if (overrideAssSsa) "Forcing your font, color & size over ASS tags"
+                        else "Preserving native ASS/SSA track colors & styling",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = Color.White.copy(alpha = 0.65f)
+                    )
+                }
+                Switch(
+                    checked = overrideAssSsa,
+                    onCheckedChange = onToggleOverrideAssSsa,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = onPrimary,
+                        checkedTrackColor = primary
+                    ),
+                    modifier = Modifier.testTag("subtitle_editor_override_ass_switch")
+                )
+            }
+        }
+
+        // 6. Quick Sync Offset Card
         Surface(
             color = sectionCardBg,
             shape = RoundedCornerShape(14.dp),
@@ -332,7 +567,7 @@ fun SubtitleEditorView(
             }
         }
 
-        // Reset Slot Style Button
+        // 7. Reset Slot Style Button
         Surface(
             color = sectionCardBg,
             shape = RoundedCornerShape(14.dp),
@@ -417,7 +652,7 @@ private fun SubtitleQuickColorChip(
 }
 
 @Composable
-private fun SyncNudgePill(
+internal fun SyncNudgePill(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,

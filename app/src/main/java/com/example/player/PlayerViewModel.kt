@@ -15,18 +15,22 @@ import androidx.media3.common.util.UnstableApi
 import com.example.data.local.PlayerPreferences
 import com.example.data.local.PreferencesRepository
 import com.example.data.model.ActiveMediaInfo
+import com.example.data.model.ActiveSubtitleCueFrame
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.AudioDecoderMode
 import com.example.data.model.AudioTrackInfo
 import com.example.data.model.CustomSeekBarStyle
 import com.example.data.model.DecoderCapabilities
+import com.example.data.model.DiscoveredSubtitleFont
 import com.example.data.model.DockVisualStyle
+import com.example.data.model.DownloadedSubtitleItem
 import com.example.data.model.ParsedSubtitleCue
 import com.example.data.model.PlayerShortcutDefaults
 import com.example.data.model.PlayerShortcutId
 import com.example.data.model.PlaylistEntry
 import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SeekBarMath
+import com.example.data.model.SubtitleCueStyleMeta
 import com.example.data.model.SubtitleSlot
 import com.example.data.model.SubtitleSource
 import com.example.data.model.SubtitleStyleConfig
@@ -38,6 +42,7 @@ import com.example.data.model.ZoomMath
 import com.example.data.model.ZoomMode
 import com.example.data.model.ZoomState
 import com.example.data.repository.MediaLibraryRepository
+import com.example.data.repository.SubtitleLibraryRepository
 import com.example.util.FormatUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -91,13 +96,22 @@ data class PlayerUiState(
     val primarySubtitleSource: SubtitleSource = SubtitleSource.None,
     val primarySubtitleDelayMs: Long = 0L,
     val primarySubtitleText: String = "",
+    val primarySubtitleAssStyle: SubtitleCueStyleMeta? = null,
+    val primarySubtitleUsingNativeFallback: Boolean = false,
     val primarySubtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig.DefaultPrimary,
 
     val secondarySubtitleEnabled: Boolean = false,
     val secondarySubtitleSource: SubtitleSource = SubtitleSource.None,
     val secondarySubtitleDelayMs: Long = 0L,
     val secondarySubtitleText: String = "",
+    val secondarySubtitleAssStyle: SubtitleCueStyleMeta? = null,
+    val secondarySubtitleUsingNativeFallback: Boolean = false,
     val secondarySubtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig.DefaultSecondary,
+
+    // Shared Downloaded Subtitles Library & Discovered Fonts Folder entries
+    val downloadedSubtitles: List<DownloadedSubtitleItem> = emptyList(),
+    val discoveredFonts: List<DiscoveredSubtitleFont> = emptyList(),
+    val duplicateSubtitlePrompt: DuplicateSubtitleAssignmentPrompt? = null,
 
     // In-window Online Subtitle Search state
     val onlineSubtitleSearch: OnlineSubtitleSearchState = OnlineSubtitleSearchState(),
@@ -121,6 +135,14 @@ data class PlayerUiState(
             (secondarySubtitleEnabled && secondarySubtitleSource !is SubtitleSource.None)
 }
 
+data class DuplicateSubtitleAssignmentPrompt(
+    val targetSlot: SubtitleSlot,
+    val sourceLabel: String,
+    val embeddedTrack: SubtitleTrackInfo? = null,
+    val downloadedItem: DownloadedSubtitleItem? = null,
+    val onlineResult: OnlineSubtitleResult? = null
+)
+
 data class OnlineSubtitleSearchState(
     val query: String = "",
     val languageCode: String = "en",
@@ -143,6 +165,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private val appContext = application.applicationContext
     private val repository = MediaLibraryRepository.getInstance(appContext)
     private val prefsRepository = PreferencesRepository.getInstance(appContext)
+    private val subtitleLibrary = SubtitleLibraryRepository.getInstance(appContext)
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -158,6 +181,15 @@ class PlayerViewModel @JvmOverloads constructor(
 
     private var primaryExternalCues: List<ParsedSubtitleCue> = emptyList()
     private var secondaryExternalCues: List<ParsedSubtitleCue> = emptyList()
+    private var primaryEmbeddedExtractJob: Job? = null
+    private var secondaryEmbeddedExtractJob: Job? = null
+    private var primaryStylePersistJob: Job? = null
+    private var secondaryStylePersistJob: Job? = null
+    @Volatile
+    private var pendingPrimaryStyle: SubtitleStyleConfig? = null
+    @Volatile
+    private var pendingSecondaryStyle: SubtitleStyleConfig? = null
+    private var lastScannedFontsFolderUri: String? = null
 
     private var playlist: List<PlaylistEntry> = emptyList()
     private var currentPlaylistIdx: Int = 0
@@ -206,14 +238,44 @@ class PlayerViewModel @JvmOverloads constructor(
             _uiState.update { it.copy(decoderCapabilities = caps) }
         }
         viewModelScope.launch {
+            subtitleLibrary.allDownloadsFlow.collect {
+                val state = _uiState.value
+                val videoKey = subtitleLibrary.videoKeyFor(state.uri, state.title)
+                val ordered = subtitleLibrary.getDownloadsForVideo(videoKey)
+                _uiState.update { it.copy(downloadedSubtitles = ordered) }
+            }
+        }
+        viewModelScope.launch {
             prefsRepository.preferencesFlow.collect { prefs ->
                 val prevPrefs = _uiState.value.preferences
+                val pendingPri = pendingPrimaryStyle
+                val nextPrimaryStyle = if (pendingPri != null) {
+                    if (prefs.primarySubtitleStyle == pendingPri) {
+                        pendingPrimaryStyle = null
+                    }
+                    _uiState.value.primarySubtitleStyle
+                } else {
+                    prefs.primarySubtitleStyle
+                }
+                val pendingSec = pendingSecondaryStyle
+                val nextSecondaryStyle = if (pendingSec != null) {
+                    if (prefs.secondarySubtitleStyle == pendingSec) {
+                        pendingSecondaryStyle = null
+                    }
+                    _uiState.value.secondarySubtitleStyle
+                } else {
+                    prefs.secondarySubtitleStyle
+                }
                 _uiState.update {
                     it.copy(
                         preferences = prefs,
-                        primarySubtitleStyle = prefs.primarySubtitleStyle,
-                        secondarySubtitleStyle = prefs.secondarySubtitleStyle
+                        primarySubtitleStyle = nextPrimaryStyle,
+                        secondarySubtitleStyle = nextSecondaryStyle
                     )
+                }
+                if (prefs.subtitleFontsFolderUri != lastScannedFontsFolderUri) {
+                    lastScannedFontsFolderUri = prefs.subtitleFontsFolderUri
+                    refreshDiscoveredFonts(prefs.subtitleFontsFolderUri)
                 }
                 if (prevPrefs.handleAudioFocus != prefs.handleAudioFocus) {
                     _videoController?.setAudioFocusHandling(prefs.handleAudioFocus)
@@ -232,6 +294,13 @@ class PlayerViewModel @JvmOverloads constructor(
                     _videoController?.setVolumeBoostPercent(effectiveBoost)
                 }
             }
+        }
+    }
+
+    fun refreshDiscoveredFonts(folderUri: String? = _uiState.value.preferences.subtitleFontsFolderUri) {
+        viewModelScope.launch {
+            val fonts = SubtitleFontScanner.scanFontsFolder(appContext, folderUri)
+            _uiState.update { it.copy(discoveredFonts = fonts) }
         }
     }
 
@@ -300,6 +369,8 @@ class PlayerViewModel @JvmOverloads constructor(
         lastSafePlaybackPosMs = 0L
         primaryExternalCues = emptyList()
         secondaryExternalCues = emptyList()
+        primaryEmbeddedExtractJob?.cancel()
+        secondaryEmbeddedExtractJob?.cancel()
 
         loadVideoJob = viewModelScope.launch {
             val prefs = prefsRepository.preferencesFlow.first()
@@ -361,14 +432,22 @@ class PlayerViewModel @JvmOverloads constructor(
                     externalAudioName = null,
                     audioSyncOffsetMs = 0L,
                     embeddedSubtitleTracks = emptyList(),
-                    primarySubtitleEnabled = true,
+                    primarySubtitleEnabled = prefs.defaultPrimarySubtitleEnabled,
                     primarySubtitleSource = SubtitleSource.None,
-                    primarySubtitleDelayMs = 0L,
+                    primarySubtitleDelayMs = prefs.defaultPrimarySubtitleDelayMs,
                     primarySubtitleText = "",
-                    secondarySubtitleEnabled = false,
+                    primarySubtitleAssStyle = null,
+                    primarySubtitleUsingNativeFallback = false,
+                    secondarySubtitleEnabled = prefs.defaultSecondarySubtitleEnabled,
                     secondarySubtitleSource = SubtitleSource.None,
-                    secondarySubtitleDelayMs = 0L,
+                    secondarySubtitleDelayMs = prefs.defaultSecondarySubtitleDelayMs,
                     secondarySubtitleText = "",
+                    secondarySubtitleAssStyle = null,
+                    secondarySubtitleUsingNativeFallback = false,
+                    downloadedSubtitles = subtitleLibrary.getDownloadsForVideo(
+                        subtitleLibrary.videoKeyFor(uri, title)
+                    ),
+                    duplicateSubtitlePrompt = null,
                     playlistIndex = currentPlaylistIdx,
                     playlistSize = playlist.size.coerceAtLeast(1),
                     errorMessage = null,
@@ -662,18 +741,26 @@ class PlayerViewModel @JvmOverloads constructor(
                 }
                 val displayed = resolveDisplayedPosition(rawPos, compatState)
                 _uiState.update { state ->
-                    val nextPrimary = if (state.primarySubtitleEnabled && state.primarySubtitleSource is SubtitleSource.External) {
-                        SubtitleParser.getActiveTextAt(primaryExternalCues, displayed, state.primarySubtitleDelayMs)
-                    } else state.primarySubtitleText
-                    val nextSecondary = if (state.secondarySubtitleEnabled && state.secondarySubtitleSource is SubtitleSource.External) {
-                        SubtitleParser.getActiveTextAt(secondaryExternalCues, displayed, state.secondarySubtitleDelayMs)
-                    } else state.secondarySubtitleText
+                    val primaryFrame = computeActiveCueFrame(
+                        enabled = state.primarySubtitleEnabled,
+                        cues = primaryExternalCues,
+                        posMs = displayed,
+                        delayMs = state.primarySubtitleDelayMs
+                    )
+                    val secondaryFrame = computeActiveCueFrame(
+                        enabled = state.secondarySubtitleEnabled,
+                        cues = secondaryExternalCues,
+                        posMs = displayed,
+                        delayMs = state.secondarySubtitleDelayMs
+                    )
                     state.copy(
                         currentPositionMs = displayed,
                         durationMs = resolvedDur,
                         isSeekable = isSeekable,
-                        primarySubtitleText = nextPrimary,
-                        secondarySubtitleText = nextSecondary
+                        primarySubtitleText = primaryFrame.text,
+                        primarySubtitleAssStyle = primaryFrame.assStyle,
+                        secondarySubtitleText = secondaryFrame.text,
+                        secondarySubtitleAssStyle = secondaryFrame.assStyle
                     )
                 }
             }
@@ -726,20 +813,34 @@ class PlayerViewModel @JvmOverloads constructor(
                 val currentState = _uiState.value
                 val currentPrimary = currentState.primarySubtitleSource
                 val prefSubLang = currentState.preferences.preferredSubtitleLanguage
-                val autoPrimary = if (currentPrimary is SubtitleSource.None) {
+                var autoChosenTrack: SubtitleTrackInfo? = null
+                val autoPrimary = if (currentPrimary is SubtitleSource.None && currentState.primarySubtitleEnabled) {
                     val preferredTrack = if (!prefSubLang.equals("off", ignoreCase = true)) {
                         tracks.subtitleTracks.firstOrNull { t ->
                             matchesPreferredLanguage(t.language, t.label, prefSubLang)
                         }
                     } else null
-                    if (preferredTrack != null && !preferredTrack.isSelected) {
-                        _videoController?.selectSubtitleTrack(preferredTrack.trackIndex)
-                    }
                     val chosen = preferredTrack ?: tracks.subtitleTracks.firstOrNull { it.isSelected }
+                    autoChosenTrack = chosen
                     chosen?.let { t ->
-                        SubtitleSource.Embedded(t.groupIndex, t.trackIndex, t.label, t.language)
+                        SubtitleSource.Embedded(
+                            groupIndex = t.groupIndex,
+                            trackIndex = t.trackIndex,
+                            label = t.label,
+                            language = t.language,
+                            mimeType = t.mimeType,
+                            isAssSsa = t.isAssOrSsa,
+                            isBitmap = t.isBitmapSubtitle
+                        )
                     } ?: SubtitleSource.None
                 } else currentPrimary
+
+                if (!currentState.primarySubtitleEnabled &&
+                    currentState.primarySubtitleSource is SubtitleSource.None &&
+                    !(currentState.secondarySubtitleEnabled && currentState.secondarySubtitleSource is SubtitleSource.Embedded)
+                ) {
+                    _videoController?.disableSubtitleTrack()
+                }
 
                 _uiState.update { state ->
                     val nextW = if (tracks.videoWidth > 0) tracks.videoWidth else state.videoWidth
@@ -764,6 +865,10 @@ class PlayerViewModel @JvmOverloads constructor(
                             activeAudioDecoderName = tracks.activeAudioDecoderLabel
                         )
                     )
+                }
+
+                if (autoChosenTrack != null) {
+                    startEmbeddedTrackExtractionOrFallback(SubtitleSlot.PRIMARY, autoChosenTrack)
                 }
 
                 if (pendingExternalAudioAutoSelect && tracks.audioTracks.size > 1) {
@@ -926,39 +1031,30 @@ class PlayerViewModel @JvmOverloads constructor(
                     val dur = resolveEffectiveDurationMs(controller)
                     val seekable = controller.isSeekable
 
-                    val hasExternalSubs = (state.primarySubtitleEnabled && state.primarySubtitleSource is SubtitleSource.External) ||
-                        (state.secondarySubtitleEnabled && state.secondarySubtitleSource is SubtitleSource.External)
+                    val hasExternalSubs = (state.primarySubtitleEnabled && primaryExternalCues.isNotEmpty()) ||
+                        (state.secondarySubtitleEnabled && secondaryExternalCues.isNotEmpty())
 
-                    val nextPrimaryText = if (!state.primarySubtitleEnabled) {
-                        ""
-                    } else if (state.primarySubtitleSource is SubtitleSource.External) {
-                        SubtitleParser.getActiveTextAt(
-                            primaryExternalCues,
-                            pos,
-                            state.primarySubtitleDelayMs
-                        )
-                    } else {
-                        state.primarySubtitleText
-                    }
-
-                    val nextSecondaryText = if (!state.secondarySubtitleEnabled) {
-                        ""
-                    } else if (state.secondarySubtitleSource is SubtitleSource.External) {
-                        SubtitleParser.getActiveTextAt(
-                            secondaryExternalCues,
-                            pos,
-                            state.secondarySubtitleDelayMs
-                        )
-                    } else {
-                        state.secondarySubtitleText
-                    }
+                    val primaryFrame = computeActiveCueFrame(
+                        enabled = state.primarySubtitleEnabled,
+                        cues = primaryExternalCues,
+                        posMs = pos,
+                        delayMs = state.primarySubtitleDelayMs
+                    )
+                    val secondaryFrame = computeActiveCueFrame(
+                        enabled = state.secondarySubtitleEnabled,
+                        cues = secondaryExternalCues,
+                        posMs = pos,
+                        delayMs = state.secondarySubtitleDelayMs
+                    )
 
                     val changed = pos != state.currentPositionMs ||
                         buf != state.bufferedPositionMs ||
                         dur != state.durationMs ||
                         seekable != state.isSeekable ||
-                        nextPrimaryText != state.primarySubtitleText ||
-                        nextSecondaryText != state.secondarySubtitleText
+                        primaryFrame.text != state.primarySubtitleText ||
+                        primaryFrame.assStyle != state.primarySubtitleAssStyle ||
+                        secondaryFrame.text != state.secondarySubtitleText ||
+                        secondaryFrame.assStyle != state.secondarySubtitleAssStyle
 
                     if (changed) {
                         _uiState.update {
@@ -967,8 +1063,10 @@ class PlayerViewModel @JvmOverloads constructor(
                                 bufferedPositionMs = buf,
                                 durationMs = dur,
                                 isSeekable = seekable,
-                                primarySubtitleText = nextPrimaryText,
-                                secondarySubtitleText = nextSecondaryText
+                                primarySubtitleText = primaryFrame.text,
+                                primarySubtitleAssStyle = primaryFrame.assStyle,
+                                secondarySubtitleText = secondaryFrame.text,
+                                secondarySubtitleAssStyle = secondaryFrame.assStyle
                             )
                         }
                         syncSessionMetadataAndState(controller)
@@ -1507,130 +1605,319 @@ class PlayerViewModel @JvmOverloads constructor(
 
     // --- Dual Subtitle Management (Primary & Secondary Simultaneously) ---
 
-    fun setSubtitleEnabled(slot: SubtitleSlot, enabled: Boolean) {
-        if (slot == SubtitleSlot.PRIMARY) {
-            _uiState.update {
-                it.copy(
-                    primarySubtitleEnabled = enabled,
-                    primarySubtitleText = if (!enabled) "" else it.primarySubtitleText
-                )
+    private fun computeActiveCueFrame(
+        enabled: Boolean,
+        cues: List<ParsedSubtitleCue>,
+        posMs: Long,
+        delayMs: Long
+    ): ActiveSubtitleCueFrame {
+        if (!enabled || cues.isEmpty()) return ActiveSubtitleCueFrame.Empty
+        return SubtitleParser.getActiveCueAt(cues, posMs, delayMs)
+    }
+
+    private fun syncNativeSpuRouting() {
+        val state = _uiState.value
+        val priNeedsNative = state.primarySubtitleEnabled &&
+            state.primarySubtitleSource is SubtitleSource.Embedded &&
+            primaryExternalCues.isEmpty()
+        val secNeedsNative = state.secondarySubtitleEnabled &&
+            state.secondarySubtitleSource is SubtitleSource.Embedded &&
+            secondaryExternalCues.isEmpty()
+
+        when {
+            priNeedsNative -> {
+                val pri = state.primarySubtitleSource as SubtitleSource.Embedded
+                applyNativeEmbeddedSubtitle(pri.trackIndex, state.primarySubtitleDelayMs)
             }
-            val src = _uiState.value.primarySubtitleSource
-            if (!enabled) {
-                if (src is SubtitleSource.Embedded) {
-                    val sec = _uiState.value.secondarySubtitleSource
-                    if (_uiState.value.secondarySubtitleEnabled && sec is SubtitleSource.Embedded) {
-                        applyNativeEmbeddedSubtitle(sec.trackIndex, _uiState.value.secondarySubtitleDelayMs)
-                    } else {
-                        _videoController?.disableSubtitleTrack()
-                    }
-                }
-            } else {
-                when (src) {
-                    is SubtitleSource.Embedded -> applyNativeEmbeddedSubtitle(src.trackIndex, _uiState.value.primarySubtitleDelayMs)
-                    is SubtitleSource.External -> {
-                        val pos = _videoController?.currentPositionMs?.coerceAtLeast(0L) ?: _uiState.value.currentPositionMs
-                        val txt = SubtitleParser.getActiveTextAt(primaryExternalCues, pos, _uiState.value.primarySubtitleDelayMs)
-                        _uiState.update { it.copy(primarySubtitleText = txt) }
-                    }
-                    SubtitleSource.None -> Unit
-                }
+            secNeedsNative -> {
+                val sec = state.secondarySubtitleSource as SubtitleSource.Embedded
+                applyNativeEmbeddedSubtitle(sec.trackIndex, state.secondarySubtitleDelayMs)
             }
-        } else {
-            _uiState.update {
-                it.copy(
-                    secondarySubtitleEnabled = enabled,
-                    secondarySubtitleText = if (!enabled) "" else it.secondarySubtitleText
-                )
+            else -> {
+                _videoController?.disableSubtitleTrack()
             }
-            val src = _uiState.value.secondarySubtitleSource
-            if (!enabled) {
-                if (src is SubtitleSource.Embedded) {
-                    val pri = _uiState.value.primarySubtitleSource
-                    if (_uiState.value.primarySubtitleEnabled && pri is SubtitleSource.Embedded) {
-                        applyNativeEmbeddedSubtitle(pri.trackIndex, _uiState.value.primarySubtitleDelayMs)
-                    } else {
-                        _videoController?.disableSubtitleTrack()
-                    }
-                }
-            } else {
-                when (src) {
-                    is SubtitleSource.Embedded -> {
-                        val pri = _uiState.value.primarySubtitleSource
-                        if (!(_uiState.value.primarySubtitleEnabled && pri is SubtitleSource.Embedded)) {
-                            applyNativeEmbeddedSubtitle(src.trackIndex, _uiState.value.secondarySubtitleDelayMs)
-                        }
-                    }
-                    is SubtitleSource.External -> {
-                        val pos = _videoController?.currentPositionMs?.coerceAtLeast(0L) ?: _uiState.value.currentPositionMs
-                        val txt = SubtitleParser.getActiveTextAt(secondaryExternalCues, pos, _uiState.value.secondarySubtitleDelayMs)
-                        _uiState.update { it.copy(secondarySubtitleText = txt) }
-                    }
-                    SubtitleSource.None -> Unit
-                }
-            }
+        }
+        _uiState.update {
+            it.copy(
+                primarySubtitleUsingNativeFallback = priNeedsNative,
+                secondarySubtitleUsingNativeFallback = secNeedsNative && !priNeedsNative
+            )
         }
     }
 
-    fun selectEmbeddedSubtitle(slot: SubtitleSlot, track: SubtitleTrackInfo) {
+    private fun isDuplicateOfOppositeSlot(targetSlot: SubtitleSlot, identityKey: String): Boolean {
+        if (identityKey.isBlank()) return false
+        val state = _uiState.value
+        return if (targetSlot == SubtitleSlot.PRIMARY) {
+            state.secondarySubtitleEnabled &&
+                state.secondarySubtitleSource.stableIdentityKey() == identityKey
+        } else {
+            state.primarySubtitleEnabled &&
+                state.primarySubtitleSource.stableIdentityKey() == identityKey
+        }
+    }
+
+    fun dismissDuplicateSubtitlePrompt() {
+        _uiState.update { it.copy(duplicateSubtitlePrompt = null) }
+    }
+
+    fun confirmDuplicateSubtitleAssignment() {
+        val prompt = _uiState.value.duplicateSubtitlePrompt ?: return
+        _uiState.update { it.copy(duplicateSubtitlePrompt = null) }
+        when {
+            prompt.embeddedTrack != null ->
+                selectEmbeddedSubtitle(prompt.targetSlot, prompt.embeddedTrack, allowDuplicate = true)
+            prompt.downloadedItem != null ->
+                selectDownloadedSubtitle(prompt.targetSlot, prompt.downloadedItem, allowDuplicate = true)
+            prompt.onlineResult != null ->
+                downloadAndApplyOnlineSubtitle(prompt.onlineResult, prompt.targetSlot, allowDuplicate = true)
+        }
+    }
+
+    fun setSubtitleEnabled(slot: SubtitleSlot, enabled: Boolean) {
+        val pos = _videoController?.currentPositionMs?.coerceAtLeast(0L) ?: _uiState.value.currentPositionMs
+        if (slot == SubtitleSlot.PRIMARY) {
+            val frame = computeActiveCueFrame(enabled, primaryExternalCues, pos, _uiState.value.primarySubtitleDelayMs)
+            _uiState.update {
+                it.copy(
+                    primarySubtitleEnabled = enabled,
+                    primarySubtitleText = frame.text,
+                    primarySubtitleAssStyle = frame.assStyle
+                )
+            }
+        } else {
+            val frame = computeActiveCueFrame(enabled, secondaryExternalCues, pos, _uiState.value.secondarySubtitleDelayMs)
+            _uiState.update {
+                it.copy(
+                    secondarySubtitleEnabled = enabled,
+                    secondarySubtitleText = frame.text,
+                    secondarySubtitleAssStyle = frame.assStyle
+                )
+            }
+        }
+        syncNativeSpuRouting()
+    }
+
+    fun selectEmbeddedSubtitle(
+        slot: SubtitleSlot,
+        track: SubtitleTrackInfo,
+        allowDuplicate: Boolean = false
+    ) {
         val source = SubtitleSource.Embedded(
             groupIndex = track.groupIndex,
             trackIndex = track.trackIndex,
             label = track.label,
-            language = track.language
+            language = track.language,
+            mimeType = track.mimeType,
+            isAssSsa = track.isAssOrSsa,
+            isBitmap = track.isBitmapSubtitle
         )
+        if (!allowDuplicate && isDuplicateOfOppositeSlot(slot, source.stableIdentityKey())) {
+            _uiState.update {
+                it.copy(
+                    duplicateSubtitlePrompt = DuplicateSubtitleAssignmentPrompt(
+                        targetSlot = slot,
+                        sourceLabel = track.label,
+                        embeddedTrack = track
+                    )
+                )
+            }
+            return
+        }
+
         if (slot == SubtitleSlot.PRIMARY) {
+            primaryEmbeddedExtractJob?.cancel()
             primaryExternalCues = emptyList()
             _uiState.update { state ->
                 state.copy(
                     primarySubtitleEnabled = true,
                     primarySubtitleSource = source,
                     primarySubtitleText = "",
+                    primarySubtitleAssStyle = null,
+                    duplicateSubtitlePrompt = null,
                     embeddedSubtitleTracks = state.embeddedSubtitleTracks.map { t ->
                         t.copy(isSelected = t.trackIndex == track.trackIndex)
                     }
                 )
             }
-            applyNativeEmbeddedSubtitle(track.trackIndex, _uiState.value.primarySubtitleDelayMs)
             showStatusNotice("Primary Subtitle: ${track.label}")
         } else {
+            secondaryEmbeddedExtractJob?.cancel()
             secondaryExternalCues = emptyList()
-            val primaryEmbeddedActive = _uiState.value.primarySubtitleEnabled &&
-                _uiState.value.primarySubtitleSource is SubtitleSource.Embedded
             _uiState.update { state ->
                 state.copy(
                     secondarySubtitleEnabled = true,
                     secondarySubtitleSource = source,
-                    secondarySubtitleText = ""
+                    secondarySubtitleText = "",
+                    secondarySubtitleAssStyle = null,
+                    duplicateSubtitlePrompt = null
                 )
             }
-            if (!primaryEmbeddedActive) {
-                applyNativeEmbeddedSubtitle(track.trackIndex, _uiState.value.secondarySubtitleDelayMs)
-                showStatusNotice("Secondary Subtitle: ${track.label}")
-            } else {
-                // LibVLC SPU renders one native embedded track at a time; external SRT/VTT/ASS overlays
-                // in Primary or Secondary remain fully simultaneous.
-                applyNativeEmbeddedSubtitle(track.trackIndex, _uiState.value.secondarySubtitleDelayMs)
-                showStatusNotice("Embedded Subtitle: ${track.label} (use external file for simultaneous dual subtitles)")
+            showStatusNotice("Secondary Subtitle: ${track.label}")
+        }
+
+        startEmbeddedTrackExtractionOrFallback(slot, track)
+    }
+
+    private fun startEmbeddedTrackExtractionOrFallback(slot: SubtitleSlot, track: SubtitleTrackInfo) {
+        val mediaUri = _uiState.value.uri
+        val isOnline = _uiState.value.isOnline
+
+        // Immediately route native SPU as safe interim fallback (and permanent path for bitmap PGS/VobSub)
+        syncNativeSpuRouting()
+
+        if (track.isBitmapSubtitle || isOnline || mediaUri.isBlank()) {
+            if (track.isBitmapSubtitle) {
+                showStatusNotice("${track.label} is image-based (custom text styling unavailable)")
             }
+            return
+        }
+
+        val job = viewModelScope.launch {
+            val extracted = EmbeddedSubtitleExtractor.extractForTrack(
+                context = appContext,
+                mediaUri = mediaUri,
+                targetTrack = track,
+                isOnline = isOnline
+            )
+            if (extracted == null || extracted.cues.isEmpty()) {
+                // Keep native SPU fallback active
+                syncNativeSpuRouting()
+                return@launch
+            }
+            val currentState = _uiState.value
+            val expectedKey = "embedded:${track.trackIndex}"
+            val currentSlotSource = if (slot == SubtitleSlot.PRIMARY) {
+                currentState.primarySubtitleSource
+            } else {
+                currentState.secondarySubtitleSource
+            }
+            if (currentState.uri != mediaUri || currentSlotSource.stableIdentityKey() != expectedKey) {
+                return@launch
+            }
+
+            val pos = _videoController?.currentPositionMs?.coerceAtLeast(0L) ?: currentState.currentPositionMs
+            val updatedEmbeddedSource = (currentSlotSource as? SubtitleSource.Embedded)?.copy(
+                isAssSsa = currentSlotSource.isAssSsa || extracted.isAssSsa,
+                mimeType = currentSlotSource.mimeType.ifBlank { extracted.mimeType }
+            ) ?: currentSlotSource
+
+            if (slot == SubtitleSlot.PRIMARY) {
+                primaryExternalCues = extracted.cues
+                val frame = computeActiveCueFrame(
+                    currentState.primarySubtitleEnabled,
+                    extracted.cues,
+                    pos,
+                    currentState.primarySubtitleDelayMs
+                )
+                _uiState.update {
+                    it.copy(
+                        primarySubtitleSource = updatedEmbeddedSource,
+                        primarySubtitleText = frame.text,
+                        primarySubtitleAssStyle = frame.assStyle
+                    )
+                }
+            } else {
+                secondaryExternalCues = extracted.cues
+                val frame = computeActiveCueFrame(
+                    currentState.secondarySubtitleEnabled,
+                    extracted.cues,
+                    pos,
+                    currentState.secondarySubtitleDelayMs
+                )
+                _uiState.update {
+                    it.copy(
+                        secondarySubtitleSource = updatedEmbeddedSource,
+                        secondarySubtitleText = frame.text,
+                        secondarySubtitleAssStyle = frame.assStyle
+                    )
+                }
+            }
+            // Disable LibVLC native SPU so DualSubtitleOverlay renders the styled cues cleanly without overlap
+            syncNativeSpuRouting()
+        }
+
+        if (slot == SubtitleSlot.PRIMARY) {
+            primaryEmbeddedExtractJob = job
+        } else {
+            secondaryEmbeddedExtractJob = job
+        }
+    }
+
+    fun selectDownloadedSubtitle(
+        slot: SubtitleSlot,
+        item: DownloadedSubtitleItem,
+        allowDuplicate: Boolean = false
+    ) {
+        val identityKey = "downloaded:${item.id}"
+        if (!allowDuplicate && isDuplicateOfOppositeSlot(slot, identityKey)) {
+            _uiState.update {
+                it.copy(
+                    duplicateSubtitlePrompt = DuplicateSubtitleAssignmentPrompt(
+                        targetSlot = slot,
+                        sourceLabel = item.displayName,
+                        downloadedItem = item
+                    )
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            val rawText = subtitleLibrary.readSubtitleText(item)
+            if (rawText.isNullOrBlank()) {
+                showStatusNotice("Downloaded subtitle file missing (${item.displayName})")
+                return@launch
+            }
+            val cues = withContext(Dispatchers.Default) {
+                SubtitleParser.parse(rawText, item.displayName)
+            }
+            if (cues.isEmpty()) {
+                showStatusNotice("Could not parse subtitle (${item.displayName})")
+                return@launch
+            }
+            applyParsedExternalSubtitle(
+                slot = slot,
+                sourceUri = item.filePath,
+                label = item.displayName,
+                cues = cues,
+                downloadedId = item.id,
+                isAssSsa = item.isAssSsa || SubtitleParser.isAssOrSsaContent(rawText, item.displayName)
+            )
+        }
+    }
+
+    fun deleteDownloadedSubtitle(id: String) {
+        viewModelScope.launch {
+            val state = _uiState.value
+            if ((state.primarySubtitleSource as? SubtitleSource.External)?.downloadedId == id) {
+                clearSubtitleSlot(SubtitleSlot.PRIMARY)
+            }
+            if ((state.secondarySubtitleSource as? SubtitleSource.External)?.downloadedId == id) {
+                clearSubtitleSlot(SubtitleSlot.SECONDARY)
+            }
+            subtitleLibrary.deleteDownload(id)
+            showStatusNotice("Downloaded subtitle removed")
         }
     }
 
     fun loadExternalSubtitle(slot: SubtitleSlot, uri: Uri) {
         viewModelScope.launch {
             val fileName = queryDisplayName(uri) ?: "External Subtitle"
-            val cues = withContext(Dispatchers.IO) {
+            val parsedPair = withContext(Dispatchers.IO) {
                 try {
                     appContext.contentResolver.openInputStream(uri)?.use { stream ->
                         val text = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).readText()
-                        SubtitleParser.parse(text, fileName)
-                    } ?: emptyList()
+                        val cues = SubtitleParser.parse(text, fileName)
+                        val isAss = SubtitleParser.isAssOrSsaContent(text, fileName)
+                        cues to isAss
+                    } ?: (emptyList<ParsedSubtitleCue>() to false)
                 } catch (_: Exception) {
-                    emptyList()
+                    emptyList<ParsedSubtitleCue>() to false
                 }
             }
 
-            if (cues.isEmpty()) {
+            if (parsedPair.first.isEmpty()) {
                 showStatusNotice("Could not parse subtitle file ($fileName)")
                 return@launch
             }
@@ -1639,7 +1926,8 @@ class PlayerViewModel @JvmOverloads constructor(
                 slot = slot,
                 sourceUri = uri.toString(),
                 label = fileName,
-                cues = cues
+                cues = parsedPair.first,
+                isAssSsa = parsedPair.second
             )
         }
     }
@@ -1652,14 +1940,22 @@ class PlayerViewModel @JvmOverloads constructor(
         slot: SubtitleSlot,
         sourceId: String,
         label: String,
-        rawText: String
+        rawText: String,
+        downloadedId: String? = null
     ): Boolean {
         val cues = SubtitleParser.parse(rawText, label)
         if (cues.isEmpty()) {
             showStatusNotice("Could not parse subtitle ($label)")
             return false
         }
-        applyParsedExternalSubtitle(slot, sourceId, label, cues)
+        applyParsedExternalSubtitle(
+            slot = slot,
+            sourceUri = sourceId,
+            label = label,
+            cues = cues,
+            downloadedId = downloadedId,
+            isAssSsa = SubtitleParser.isAssOrSsaContent(rawText, label)
+        )
         return true
     }
 
@@ -1667,23 +1963,22 @@ class PlayerViewModel @JvmOverloads constructor(
         slot: SubtitleSlot,
         sourceUri: String,
         label: String,
-        cues: List<ParsedSubtitleCue>
+        cues: List<ParsedSubtitleCue>,
+        downloadedId: String? = null,
+        isAssSsa: Boolean = false
     ) {
         val source = SubtitleSource.External(
             uri = sourceUri,
             label = label,
-            cueCount = cues.size
+            cueCount = cues.size,
+            downloadedId = downloadedId,
+            isAssSsa = isAssSsa
         )
         val pos = _videoController?.currentPositionMs?.coerceAtLeast(0L) ?: _uiState.value.currentPositionMs
         if (slot == SubtitleSlot.PRIMARY) {
-            val sec = _uiState.value.secondarySubtitleSource
-            if (_uiState.value.secondarySubtitleEnabled && sec is SubtitleSource.Embedded) {
-                applyNativeEmbeddedSubtitle(sec.trackIndex, _uiState.value.secondarySubtitleDelayMs)
-            } else {
-                _videoController?.disableSubtitleTrack()
-            }
+            primaryEmbeddedExtractJob?.cancel()
             primaryExternalCues = cues
-            val nowText = SubtitleParser.getActiveTextAt(
+            val frame = SubtitleParser.getActiveCueAt(
                 cues,
                 pos,
                 _uiState.value.primarySubtitleDelayMs
@@ -1692,13 +1987,17 @@ class PlayerViewModel @JvmOverloads constructor(
                 it.copy(
                     primarySubtitleEnabled = true,
                     primarySubtitleSource = source,
-                    primarySubtitleText = nowText
+                    primarySubtitleText = frame.text,
+                    primarySubtitleAssStyle = frame.assStyle,
+                    duplicateSubtitlePrompt = null
                 )
             }
+            syncNativeSpuRouting()
             showStatusNotice("Primary Subtitle: $label (${cues.size} cues)")
         } else {
+            secondaryEmbeddedExtractJob?.cancel()
             secondaryExternalCues = cues
-            val nowText = SubtitleParser.getActiveTextAt(
+            val frame = SubtitleParser.getActiveCueAt(
                 cues,
                 pos,
                 _uiState.value.secondarySubtitleDelayMs
@@ -1707,9 +2006,12 @@ class PlayerViewModel @JvmOverloads constructor(
                 it.copy(
                     secondarySubtitleEnabled = true,
                     secondarySubtitleSource = source,
-                    secondarySubtitleText = nowText
+                    secondarySubtitleText = frame.text,
+                    secondarySubtitleAssStyle = frame.assStyle,
+                    duplicateSubtitlePrompt = null
                 )
             }
+            syncNativeSpuRouting()
             showStatusNotice("Secondary Subtitle: $label (${cues.size} cues)")
         }
     }
@@ -1778,11 +2080,40 @@ class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Downloads (or reuses from shared local library cache!) an online subtitle and assigns it
+     * to [targetSlot] (`PRIMARY` or `SECONDARY`). Checks for duplicate slot assignment unless
+     * [allowDuplicate] is true.
+     */
     fun downloadAndApplyOnlineSubtitle(
         result: OnlineSubtitleResult,
         targetSlot: SubtitleSlot,
+        allowDuplicate: Boolean = false,
         onApplied: () -> Unit = {}
     ) {
+        // 1. Check shared local download cache first (download-once reuse!)
+        val cached = subtitleLibrary.findByDownloadUrl(result.downloadUrl)
+        if (cached != null) {
+            val identityKey = "downloaded:${cached.id}"
+            if (!allowDuplicate && isDuplicateOfOppositeSlot(targetSlot, identityKey)) {
+                _uiState.update {
+                    it.copy(
+                        duplicateSubtitlePrompt = DuplicateSubtitleAssignmentPrompt(
+                            targetSlot = targetSlot,
+                            sourceLabel = cached.displayName,
+                            downloadedItem = cached,
+                            onlineResult = result
+                        )
+                    )
+                }
+                return
+            }
+            selectDownloadedSubtitle(targetSlot, cached, allowDuplicate = true)
+            onApplied()
+            return
+        }
+
+        // 2. Not yet cached — download once, validate parseable cues, store in shared library, then assign
         onlineSubtitleDownloadJob?.cancel()
         _uiState.update {
             it.copy(
@@ -1795,21 +2126,53 @@ class PlayerViewModel @JvmOverloads constructor(
         onlineSubtitleDownloadJob = viewModelScope.launch {
             val downloadResult = OnlineSubtitleClient.downloadSubtitleText(result)
             downloadResult.onSuccess { (fileName, rawText) ->
-                val applied = applyExternalSubtitleText(
+                val cues = withContext(Dispatchers.Default) {
+                    SubtitleParser.parse(rawText, fileName)
+                }
+                if (cues.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            onlineSubtitleSearch = it.onlineSubtitleSearch.copy(
+                                downloadingResultId = null,
+                                errorMessage = "Downloaded subtitle could not be parsed."
+                            )
+                        )
+                    }
+                    showStatusNotice("Downloaded subtitle could not be parsed ($fileName)")
+                    return@launch
+                }
+
+                val currentState = _uiState.value
+                val videoKey = subtitleLibrary.videoKeyFor(currentState.uri, currentState.title)
+                val savedItem = subtitleLibrary.saveDownloadedSubtitle(
+                    videoKey = videoKey,
+                    displayName = fileName,
+                    languageCode = result.languageCode,
+                    languageName = result.languageName,
+                    providerName = result.provider.label,
+                    releaseInfo = result.releaseInfo,
+                    format = result.format,
+                    downloadUrl = result.downloadUrl,
+                    rawText = rawText,
+                    cues = cues
+                )
+                applyParsedExternalSubtitle(
                     slot = targetSlot,
-                    sourceId = result.downloadUrl,
-                    label = fileName,
-                    rawText = rawText
+                    sourceUri = savedItem.filePath,
+                    label = savedItem.displayName,
+                    cues = cues,
+                    downloadedId = savedItem.id,
+                    isAssSsa = savedItem.isAssSsa
                 )
                 _uiState.update {
                     it.copy(
                         onlineSubtitleSearch = it.onlineSubtitleSearch.copy(
                             downloadingResultId = null,
-                            errorMessage = if (applied) null else "Downloaded subtitle could not be parsed."
+                            errorMessage = null
                         )
                     )
                 }
-                if (applied) onApplied()
+                onApplied()
             }.onFailure { err ->
                 val reason = err.message ?: "Failed to download subtitle."
                 _uiState.update {
@@ -1827,37 +2190,30 @@ class PlayerViewModel @JvmOverloads constructor(
 
     fun clearSubtitleSlot(slot: SubtitleSlot) {
         if (slot == SubtitleSlot.PRIMARY) {
+            primaryEmbeddedExtractJob?.cancel()
             primaryExternalCues = emptyList()
-            val sec = _uiState.value.secondarySubtitleSource
-            if (_uiState.value.secondarySubtitleEnabled && sec is SubtitleSource.Embedded) {
-                applyNativeEmbeddedSubtitle(sec.trackIndex, _uiState.value.secondarySubtitleDelayMs)
-            } else {
-                _videoController?.disableSubtitleTrack()
-            }
             _uiState.update {
                 it.copy(
                     primarySubtitleEnabled = false,
                     primarySubtitleSource = SubtitleSource.None,
                     primarySubtitleText = "",
+                    primarySubtitleAssStyle = null,
                     embeddedSubtitleTracks = it.embeddedSubtitleTracks.map { t -> t.copy(isSelected = false) }
                 )
             }
         } else {
+            secondaryEmbeddedExtractJob?.cancel()
             secondaryExternalCues = emptyList()
-            val pri = _uiState.value.primarySubtitleSource
-            if (_uiState.value.primarySubtitleEnabled && pri is SubtitleSource.Embedded) {
-                applyNativeEmbeddedSubtitle(pri.trackIndex, _uiState.value.primarySubtitleDelayMs)
-            } else if (_uiState.value.secondarySubtitleSource is SubtitleSource.Embedded) {
-                _videoController?.disableSubtitleTrack()
-            }
             _uiState.update {
                 it.copy(
                     secondarySubtitleEnabled = false,
                     secondarySubtitleSource = SubtitleSource.None,
-                    secondarySubtitleText = ""
+                    secondarySubtitleText = "",
+                    secondarySubtitleAssStyle = null
                 )
             }
         }
+        syncNativeSpuRouting()
     }
 
     fun adjustSubtitleDelay(slot: SubtitleSlot, deltaMs: Long) {
@@ -1873,50 +2229,69 @@ class PlayerViewModel @JvmOverloads constructor(
         val clamped = delayMs.coerceIn(-15_000L, 15_000L)
         val pos = _videoController?.currentPositionMs?.coerceAtLeast(0L) ?: _uiState.value.currentPositionMs
         if (slot == SubtitleSlot.PRIMARY) {
-            val src = _uiState.value.primarySubtitleSource
-            val updatedText = if (src is SubtitleSource.External && _uiState.value.primarySubtitleEnabled) {
-                SubtitleParser.getActiveTextAt(primaryExternalCues, pos, clamped)
-            } else _uiState.value.primarySubtitleText
+            val frame = computeActiveCueFrame(_uiState.value.primarySubtitleEnabled, primaryExternalCues, pos, clamped)
             _uiState.update {
                 it.copy(
                     primarySubtitleDelayMs = clamped,
-                    primarySubtitleText = updatedText
+                    primarySubtitleText = frame.text,
+                    primarySubtitleAssStyle = frame.assStyle
                 )
             }
-            if (src is SubtitleSource.Embedded && _uiState.value.primarySubtitleEnabled) {
+            if (_uiState.value.primarySubtitleUsingNativeFallback) {
                 _videoController?.setSubtitleDelayMs(clamped)
             }
         } else {
-            val src = _uiState.value.secondarySubtitleSource
-            val updatedText = if (src is SubtitleSource.External && _uiState.value.secondarySubtitleEnabled) {
-                SubtitleParser.getActiveTextAt(secondaryExternalCues, pos, clamped)
-            } else _uiState.value.secondarySubtitleText
+            val frame = computeActiveCueFrame(_uiState.value.secondarySubtitleEnabled, secondaryExternalCues, pos, clamped)
             _uiState.update {
                 it.copy(
                     secondarySubtitleDelayMs = clamped,
-                    secondarySubtitleText = updatedText
+                    secondarySubtitleText = frame.text,
+                    secondarySubtitleAssStyle = frame.assStyle
                 )
             }
-            if (src is SubtitleSource.Embedded && _uiState.value.secondarySubtitleEnabled) {
-                val primaryEmbedded = _uiState.value.primarySubtitleEnabled &&
-                    _uiState.value.primarySubtitleSource is SubtitleSource.Embedded
-                if (!primaryEmbedded) {
-                    _videoController?.setSubtitleDelayMs(clamped)
-                }
+            if (_uiState.value.secondarySubtitleUsingNativeFallback) {
+                _videoController?.setSubtitleDelayMs(clamped)
             }
         }
     }
 
-    fun updateSubtitleStyle(slot: SubtitleSlot, style: SubtitleStyleConfig) {
+    fun setOverrideAssSsaSubtitles(enabled: Boolean) {
         _uiState.update {
-            if (slot == SubtitleSlot.PRIMARY) {
-                it.copy(primarySubtitleStyle = style)
-            } else {
-                it.copy(secondarySubtitleStyle = style)
-            }
+            it.copy(preferences = it.preferences.copy(overrideAssSsaSubtitles = enabled))
         }
         viewModelScope.launch {
-            prefsRepository.setSubtitleStyle(slot, style)
+            prefsRepository.setOverrideAssSsaSubtitles(enabled)
+        }
+        showStatusNotice(
+            if (enabled) "ASS/SSA styling overridden with your settings"
+            else "Native ASS/SSA subtitle styling preserved"
+        )
+    }
+
+    fun updateSubtitleStyle(slot: SubtitleSlot, style: SubtitleStyleConfig) {
+        val normalized = style.copy(
+            fontSizeSp = style.fontSizeSp.coerceIn(
+                SubtitleStyleConfig.MIN_FONT_SIZE_SP,
+                SubtitleStyleConfig.MAX_FONT_SIZE_SP
+            ),
+            backgroundOpacity = style.backgroundOpacity.coerceIn(0f, 1f),
+            shadowIntensity = style.shadowIntensity.coerceIn(0f, 1f),
+            verticalPositionFraction = style.verticalPositionFraction.coerceIn(0.06f, 0.94f)
+        )
+        if (slot == SubtitleSlot.PRIMARY) {
+            pendingPrimaryStyle = normalized
+            _uiState.update { it.copy(primarySubtitleStyle = normalized) }
+            primaryStylePersistJob?.cancel()
+            primaryStylePersistJob = viewModelScope.launch {
+                prefsRepository.setSubtitleStyle(SubtitleSlot.PRIMARY, normalized)
+            }
+        } else {
+            pendingSecondaryStyle = normalized
+            _uiState.update { it.copy(secondarySubtitleStyle = normalized) }
+            secondaryStylePersistJob?.cancel()
+            secondaryStylePersistJob = viewModelScope.launch {
+                prefsRepository.setSubtitleStyle(SubtitleSlot.SECONDARY, normalized)
+            }
         }
     }
 

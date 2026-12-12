@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -24,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
-import com.example.ui.icons.VishIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,27 +47,35 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.DownloadedSubtitleItem
 import com.example.data.model.SubtitleSlot
+import com.example.data.model.SubtitleSource
 import com.example.player.OnlineSubtitleResult
 import com.example.player.OnlineSubtitleSearchState
 import com.example.player.SubtitleLanguageCatalog
+import com.example.ui.icons.VishIcons
 
 /**
- * In-window Online Subtitle Search page hosted inside the Right-Side Floating Subtitle Window.
- * Connects directly to real configured subtitle providers without leaving playback or faking results.
+ * Single Unified Online Subtitle Search page hosted inside the Right-Side Floating Subtitle Window.
+ *
+ * Users search ONCE across enabled providers (never prompted to choose Primary vs Secondary upfront)
+ * and assign any result directly to Primary, Secondary, or both slots — reusing locally downloaded
+ * subtitles automatically without duplicate network downloads.
  */
 @Composable
 fun SubtitleOnlineSearchView(
-    targetSlot: SubtitleSlot,
-    allowTargetSwitch: Boolean,
     searchState: OnlineSubtitleSearchState,
     defaultQuery: String,
+    downloadedSubtitles: List<DownloadedSubtitleItem>,
+    primaryEnabled: Boolean,
+    primarySource: SubtitleSource,
+    secondaryEnabled: Boolean,
+    secondarySource: SubtitleSource,
     sectionCardBg: Color,
-    onChangeTargetSlot: (SubtitleSlot) -> Unit,
     onQueryChange: (String) -> Unit,
     onSelectLanguage: (String) -> Unit,
     onTriggerSearch: (query: String, languageCode: String) -> Unit,
-    onSelectResult: (OnlineSubtitleResult) -> Unit,
+    onAssignResult: (OnlineSubtitleResult, SubtitleSlot) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val primary = MaterialTheme.colorScheme.primary
@@ -81,6 +87,9 @@ fun SubtitleOnlineSearchView(
     val selectedLang = remember(searchState.languageCode) {
         SubtitleLanguageCatalog.findByCode(searchState.languageCode)
     }
+    val downloadedByUrl = remember(downloadedSubtitles) {
+        downloadedSubtitles.associateBy { it.downloadUrl }
+    }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -88,46 +97,6 @@ fun SubtitleOnlineSearchView(
             .fillMaxWidth()
             .testTag("subtitle_online_search_page")
     ) {
-        // Target Slot Indicator (Primary vs Secondary)
-        if (allowTargetSwitch) {
-            Surface(
-                color = sectionCardBg,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp)
-                ) {
-                    SubtitleSlot.entries.forEach { slot ->
-                        val selected = targetSlot == slot
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(32.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(if (selected) primary else Color.Transparent)
-                                .clickable(role = Role.Tab) { onChangeTargetSlot(slot) }
-                                .testTag("online_search_target_${slot.name.lowercase()}")
-                        ) {
-                            Text(
-                                text = "For ${slot.label}",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                ),
-                                color = if (selected) onPrimary else Color.White.copy(alpha = 0.80f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // Search Input Field
         Surface(
             color = sectionCardBg,
@@ -374,96 +343,146 @@ fun SubtitleOnlineSearchView(
             }
         }
 
-        // Results List
+        // Unified Results List with independent Primary & Secondary assignment buttons
         if (!searchState.isSearching && searchState.results.isNotEmpty()) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("online_search_results_list")
             ) {
                 searchState.results.forEach { result ->
                     val isDownloading = searchState.downloadingResultId == result.id
+                    val cachedItem = downloadedByUrl[result.downloadUrl]
+                    val assignedToPrimary = primaryEnabled && cachedItem != null &&
+                        (primarySource as? SubtitleSource.External)?.downloadedId == cachedItem.id
+                    val assignedToSecondary = secondaryEnabled && cachedItem != null &&
+                        (secondarySource as? SubtitleSource.External)?.downloadedId == cachedItem.id
+
                     Surface(
                         color = sectionCardBg,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(
-                                enabled = searchState.downloadingResultId == null,
-                                role = Role.Button
-                            ) { onSelectResult(result) }
                             .testTag("online_result_${result.id}")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                                modifier = Modifier.weight(1f)
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = result.title,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
                                     Text(
-                                        text = result.languageName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = primary
-                                    )
-                                    Text(
-                                        text = "• ${result.provider.label}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.72f)
-                                    )
-                                    Text(
-                                        text = "• ${result.format.uppercase()}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.58f)
-                                    )
-                                }
-                                if (result.releaseInfo.isNotBlank() && result.releaseInfo != result.title) {
-                                    Text(
-                                        text = result.releaseInfo,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                        color = Color.White.copy(alpha = 0.56f),
-                                        maxLines = 1,
+                                        text = result.title,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color.White,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = result.languageName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = primary
+                                        )
+                                        Text(
+                                            text = "• ${result.provider.label}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.72f)
+                                        )
+                                        Text(
+                                            text = "• ${result.format.uppercase()}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.58f)
+                                        )
+                                    }
+                                    if (result.releaseInfo.isNotBlank() && result.releaseInfo != result.title) {
+                                        Text(
+                                            text = result.releaseInfo,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = Color.White.copy(alpha = 0.56f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                if (cachedItem != null) {
+                                    Surface(
+                                        color = primary.copy(alpha = 0.18f),
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier.testTag("online_result_${result.id}_downloaded_badge")
+                                    ) {
+                                        Text(
+                                            text = "Downloaded",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = primary,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        )
+                                    }
                                 }
                             }
 
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(primary.copy(alpha = 0.18f))
+                            // Independent Primary & Secondary assignment buttons
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 if (isDownloading) {
-                                    CircularProgressIndicator(
-                                        color = primary,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(vertical = 4.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = primary,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Downloading subtitle...",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.78f)
+                                        )
+                                    }
                                 } else {
-                                    Icon(
-                                        imageVector = VishIcons.CloudDownload,
-                                        contentDescription = "Download subtitle",
-                                        tint = primary,
-                                        modifier = Modifier.size(18.dp)
+                                    OnlineSlotAssignButton(
+                                        label = "Primary",
+                                        assigned = assignedToPrimary,
+                                        enabled = searchState.downloadingResultId == null,
+                                        primary = primary,
+                                        onPrimary = onPrimary,
+                                        onClick = { onAssignResult(result, SubtitleSlot.PRIMARY) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("online_result_${result.id}_assign_primary")
+                                    )
+                                    OnlineSlotAssignButton(
+                                        label = "Secondary",
+                                        assigned = assignedToSecondary,
+                                        enabled = searchState.downloadingResultId == null,
+                                        primary = primary,
+                                        onPrimary = onPrimary,
+                                        onClick = { onAssignResult(result, SubtitleSlot.SECONDARY) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("online_result_${result.id}_assign_secondary")
                                     )
                                 }
                             }
@@ -493,7 +512,7 @@ fun SubtitleOnlineSearchView(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Tap Search to query enabled subtitle providers for ${targetSlot.label} subtitles. Playback stays active in the background.",
+                    text = "Search once across enabled subtitle providers, then assign any result directly to Primary or Secondary. Downloaded subtitles are cached and reusable across both slots.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.72f),
                     modifier = Modifier.padding(12.dp)
@@ -535,5 +554,45 @@ fun SubtitleOnlineSearchView(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OnlineSlotAssignButton(
+    label: String,
+    assigned: Boolean,
+    enabled: Boolean,
+    primary: Color,
+    onPrimary: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (assigned) primary else Color.White.copy(alpha = 0.10f))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp)
+    ) {
+        Icon(
+            imageVector = if (assigned) Icons.Rounded.Check else VishIcons.CloudDownload,
+            contentDescription = null,
+            tint = if (assigned) onPrimary else primary,
+            modifier = Modifier.size(14.dp)
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.sp
+            ),
+            color = if (assigned) onPrimary else Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
