@@ -626,6 +626,7 @@ private fun InteractiveVideoPlayerLandscapePreview(
                     bufferedColor = Color.White.copy(alpha = 0.42f),
                     inactiveColor = Color.White.copy(alpha = 0.22f),
                     thumbColor = Color.White,
+                    isLiquidGlass = false,
                     height = 18.dp,
                     modifier = Modifier.weight(1f)
                 )

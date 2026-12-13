@@ -76,6 +76,7 @@ fun SubtitleEditorView(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
 
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -103,7 +104,7 @@ fun SubtitleEditorView(
                     Text(
                         text = "Colors & Transparency",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White
+                        color = panelInk.primaryText
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -181,7 +182,7 @@ fun SubtitleEditorView(
                     Text(
                         text = "Font Size",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = Color.White
+                        color = panelInk.primaryText
                     )
                     Text(
                         text = "${style.fontSizeSp.roundToInt()} sp",
@@ -209,7 +210,7 @@ fun SubtitleEditorView(
                     colors = SliderDefaults.colors(
                         thumbColor = primary,
                         activeTrackColor = primary,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                        inactiveTrackColor = panelInk.sliderInactiveTrack
                     ),
                     modifier = Modifier.testTag("subtitle_editor_font_size_slider")
                 )
@@ -222,7 +223,7 @@ fun SubtitleEditorView(
                     Text(
                         text = "Vertical Position",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = Color.White
+                        color = panelInk.primaryText
                     )
                     Text(
                         text = "${(style.verticalPositionFraction * 100f).roundToInt()}%",
@@ -239,7 +240,7 @@ fun SubtitleEditorView(
                     colors = SliderDefaults.colors(
                         thumbColor = primary,
                         activeTrackColor = primary,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                        inactiveTrackColor = panelInk.sliderInactiveTrack
                     ),
                     modifier = Modifier.testTag("subtitle_editor_position_slider")
                 )
@@ -266,13 +267,13 @@ fun SubtitleEditorView(
                     Text(
                         text = "Font Weight & Style",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = Color.White
+                        color = panelInk.primaryText
                     )
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(if (style.isItalic) primary else Color.White.copy(alpha = 0.10f))
+                            .background(if (style.isItalic) primary else panelInk.chipBg)
                             .clickable(role = Role.Checkbox) {
                                 onUpdateStyle(style.copy(isItalic = !style.isItalic))
                             }
@@ -285,7 +286,7 @@ fun SubtitleEditorView(
                                 fontStyle = FontStyle.Italic,
                                 fontWeight = FontWeight.SemiBold
                             ),
-                            color = if (style.isItalic) onPrimary else Color.White.copy(alpha = 0.85f)
+                            color = if (style.isItalic) onPrimary else panelInk.primaryText.copy(alpha = 0.85f)
                         )
                     }
                 }
@@ -302,7 +303,7 @@ fun SubtitleEditorView(
                                 .weight(1f)
                                 .height(32.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(if (selected) primary else Color.White.copy(alpha = 0.08f))
+                                .background(if (selected) primary else panelInk.chipBg)
                                 .clickable(role = Role.RadioButton) {
                                     onUpdateStyle(style.copy(fontWeight = weight))
                                 }
@@ -319,7 +320,7 @@ fun SubtitleEditorView(
                                     fontSize = 10.sp,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                 ),
-                                color = if (selected) onPrimary else Color.White.copy(alpha = 0.85f),
+                                color = if (selected) onPrimary else panelInk.primaryText.copy(alpha = 0.85f),
                                 maxLines = 1
                             )
                         }
@@ -329,7 +330,7 @@ fun SubtitleEditorView(
                 Text(
                     text = "Text Alignment",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                    color = Color.White
+                    color = panelInk.primaryText
                 )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -343,7 +344,7 @@ fun SubtitleEditorView(
                                 .weight(1f)
                                 .height(32.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(if (selected) primary else Color.White.copy(alpha = 0.08f))
+                                .background(if (selected) primary else panelInk.chipBg)
                                 .clickable(role = Role.RadioButton) {
                                     onUpdateStyle(style.copy(textAlignment = align))
                                 }
@@ -354,7 +355,7 @@ fun SubtitleEditorView(
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                 ),
-                                color = if (selected) onPrimary else Color.White.copy(alpha = 0.85f)
+                                color = if (selected) onPrimary else panelInk.primaryText.copy(alpha = 0.85f)
                             )
                         }
                     }
@@ -367,7 +368,7 @@ fun SubtitleEditorView(
                 Text(
                     text = "Font: $activeFontDisplay",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = panelInk.secondaryText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("subtitle_editor_active_font")
@@ -385,7 +386,7 @@ fun SubtitleEditorView(
                             modifier = Modifier
                                 .height(30.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(if (isDefault) primary else Color.White.copy(alpha = 0.08f))
+                                .background(if (isDefault) primary else panelInk.chipBg)
                                 .clickable(role = Role.RadioButton) {
                                     onUpdateStyle(style.copy(customFontUri = null, customFontName = null))
                                 }
@@ -395,7 +396,7 @@ fun SubtitleEditorView(
                             Text(
                                 text = "Default",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isDefault) onPrimary else Color.White.copy(alpha = 0.85f)
+                                color = if (isDefault) onPrimary else panelInk.primaryText.copy(alpha = 0.85f)
                             )
                         }
                         discoveredFonts.forEach { font ->
@@ -405,7 +406,7 @@ fun SubtitleEditorView(
                                 modifier = Modifier
                                     .height(30.dp)
                                     .clip(RoundedCornerShape(50))
-                                    .background(if (selected) primary else Color.White.copy(alpha = 0.08f))
+                                    .background(if (selected) primary else panelInk.chipBg)
                                     .clickable(role = Role.RadioButton) {
                                         onUpdateStyle(
                                             style.copy(
@@ -419,7 +420,7 @@ fun SubtitleEditorView(
                                 Text(
                                     text = font.displayName,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (selected) onPrimary else Color.White.copy(alpha = 0.85f),
+                                    color = if (selected) onPrimary else panelInk.primaryText.copy(alpha = 0.85f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -445,7 +446,7 @@ fun SubtitleEditorView(
                 Text(
                     text = "Edge Style",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                    color = Color.White
+                    color = panelInk.primaryText
                 )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -459,7 +460,7 @@ fun SubtitleEditorView(
                                 .weight(1f)
                                 .height(34.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(if (selected) primary else Color.White.copy(alpha = 0.08f))
+                                .background(if (selected) primary else panelInk.chipBg)
                                 .clickable(role = Role.RadioButton) {
                                     onUpdateStyle(style.copy(edgeStyle = edge))
                                 }
@@ -470,7 +471,7 @@ fun SubtitleEditorView(
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                 ),
-                                color = if (selected) onPrimary else Color.White.copy(alpha = 0.85f)
+                                color = if (selected) onPrimary else panelInk.primaryText.copy(alpha = 0.85f)
                             )
                         }
                     }
@@ -495,13 +496,13 @@ fun SubtitleEditorView(
                     Text(
                         text = "Override ASS/SSA Styling",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = Color.White
+                        color = panelInk.primaryText
                     )
                     Text(
                         text = if (overrideAssSsa) "Forcing your font, color & size over ASS tags"
                         else "Preserving native ASS/SSA track colors & styling",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = Color.White.copy(alpha = 0.65f)
+                        color = panelInk.secondaryText
                     )
                 }
                 Switch(
@@ -536,7 +537,7 @@ fun SubtitleEditorView(
                     Text(
                         text = "Sync Offset",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = Color.White
+                        color = panelInk.primaryText
                     )
                     Text(
                         text = if (delayMs >= 0L) "+${delayMs} ms" else "$delayMs ms",
@@ -608,12 +609,13 @@ private fun SubtitleQuickColorChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.06f))
+            .background(panelInk.chipBg.copy(alpha = panelInk.chipBg.alpha * 0.72f))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(vertical = 8.dp, horizontal = 4.dp)
     ) {
@@ -636,7 +638,7 @@ private fun SubtitleQuickColorChip(
             }
             drawCircle(color = Color(argb.toInt()), radius = min(size.width, size.height) / 2f)
             drawCircle(
-                color = Color.White.copy(alpha = 0.35f),
+                color = panelInk.primaryText.copy(alpha = 0.32f),
                 radius = min(size.width, size.height) / 2f - 1.dp.toPx(),
                 style = Stroke(width = 1.2.dp.toPx())
             )
@@ -644,7 +646,7 @@ private fun SubtitleQuickColorChip(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-            color = Color.White.copy(alpha = 0.84f),
+            color = panelInk.primaryText.copy(alpha = 0.84f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -659,18 +661,19 @@ internal fun SyncNudgePill(
     highlight: Boolean = false,
     primary: Color = MaterialTheme.colorScheme.primary
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .height(34.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (highlight) primary.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
+            .background(if (highlight) primary.copy(alpha = 0.20f) else panelInk.chipBg)
             .clickable(role = Role.Button, onClick = onClick)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = if (highlight) primary else Color.White.copy(alpha = 0.88f),
+            color = if (highlight) primary else panelInk.primaryText.copy(alpha = 0.88f),
             maxLines = 1
         )
     }

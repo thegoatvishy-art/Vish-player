@@ -64,6 +64,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -277,6 +278,7 @@ fun PlayerGestureOverlay(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
+    val hostView = LocalView.current
     val hapticsEnabled = LocalHapticsEnabled.current
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
     val latestSliderStyle by rememberUpdatedState(volumeBrightnessSliderStyle)
@@ -766,9 +768,11 @@ fun PlayerGestureOverlay(
                                                 fraction = startBrightness,
                                                 style = latestSliderStyle
                                             )
-                                            if (latestHapticsEnabled) {
-                                                runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                                            }
+                                            com.example.ui.components.performVolumeBrightnessStepHaptic(
+                                                view = hostView,
+                                                composeHaptics = haptics,
+                                                hapticsEnabled = latestHapticsEnabled
+                                            )
                                             showBrightnessIndicator = true
                                         } else {
                                             mode = ActiveGestureMode.VERTICAL_VOLUME
@@ -787,9 +791,11 @@ fun PlayerGestureOverlay(
                                                 effectivePercent = startEffectivePct,
                                                 style = latestSliderStyle
                                             )
-                                            if (latestHapticsEnabled) {
-                                                runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                                            }
+                                            com.example.ui.components.performVolumeBrightnessStepHaptic(
+                                                view = hostView,
+                                                composeHaptics = haptics,
+                                                hapticsEnabled = latestHapticsEnabled
+                                            )
                                             showVolumeIndicator = true
                                         }
                                     }
@@ -825,7 +831,11 @@ fun PlayerGestureOverlay(
                                             hapticsEnabled = latestHapticsEnabled
                                         )
                                     ) {
-                                        runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                        com.example.ui.components.performVolumeBrightnessStepHaptic(
+                                            view = hostView,
+                                            composeHaptics = haptics,
+                                            hapticsEnabled = latestHapticsEnabled
+                                        )
                                     }
                                     lastBrightnessHapticStep = nextStep
                                     change.consume()
@@ -872,7 +882,11 @@ fun PlayerGestureOverlay(
                                             hapticsEnabled = latestHapticsEnabled
                                         )
                                     ) {
-                                        runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                        com.example.ui.components.performVolumeBrightnessStepHaptic(
+                                            view = hostView,
+                                            composeHaptics = haptics,
+                                            hapticsEnabled = latestHapticsEnabled
+                                        )
                                     }
                                     lastVolumeHapticStep = nextStep
                                     change.consume()
@@ -904,15 +918,21 @@ fun PlayerGestureOverlay(
                                 showSeekIndicator = false
                             }
                             ActiveGestureMode.VERTICAL_BRIGHTNESS -> {
-                                if (latestHapticsEnabled) {
-                                    runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                                }
+                                com.example.ui.components.performVolumeBrightnessStepHaptic(
+                                    view = hostView,
+                                    composeHaptics = haptics,
+                                    hapticsEnabled = latestHapticsEnabled,
+                                    isBoundary = true
+                                )
                                 showBrightnessIndicator = false
                             }
                             ActiveGestureMode.VERTICAL_VOLUME -> {
-                                if (latestHapticsEnabled) {
-                                    runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                                }
+                                com.example.ui.components.performVolumeBrightnessStepHaptic(
+                                    view = hostView,
+                                    composeHaptics = haptics,
+                                    hapticsEnabled = latestHapticsEnabled,
+                                    isBoundary = true
+                                )
                                 showVolumeIndicator = false
                                 showExtendedVolumeBoostHud = false
                             }

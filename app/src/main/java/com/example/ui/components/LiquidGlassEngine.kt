@@ -1005,10 +1005,24 @@ internal fun LiquidGlassLiveBackdropSampler(
     var glassBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
     val sourceBounds = backdropState.sourceBoundsInRoot ?: return false
     val requestedBlurDp = (visuals.blurRadiusDp.value * s).coerceAtLeast(0f)
-    val calibratedBlurDp = computeAdaptiveOpticalBlurDp(
-        requestedBlurDp = requestedBlurDp,
-        renderTier = systemStatus.renderTier
-    )
+    val calibratedBlurDp = if (visuals.allowExtendedOpticalIntensity) {
+        if (requestedBlurDp < 0.5f || systemStatus.renderTier == GlassRenderTier.LOW_RAM_1GB) {
+            0f
+        } else {
+            val tierScale = when (systemStatus.renderTier) {
+                GlassRenderTier.LOW_RAM_1GB -> 0f
+                GlassRenderTier.LOW_RAM_2GB -> 0.55f
+                GlassRenderTier.MID_RANGE -> 0.80f
+                GlassRenderTier.HIGH_END -> 1.0f
+            }
+            (requestedBlurDp * 0.62f * tierScale).coerceIn(0f, 30f)
+        }
+    } else {
+        computeAdaptiveOpticalBlurDp(
+            requestedBlurDp = requestedBlurDp,
+            renderTier = systemStatus.renderTier
+        )
+    }
 
     val mode = resolveLiquidGlassBackdropMode(
         sdkInt = Build.VERSION.SDK_INT,
@@ -1076,8 +1090,9 @@ internal fun LiquidGlassLiveBackdropSampler(
             val dy = sourceBounds.top - currentGlassBounds.top
             val touchIntensity = if (interaction.isPressed && interaction.enabled) 1f else 0f
             val touchPosPx = interaction.pressPosition
-            val baseRefractionScale = (if (requestedBlurDp < 0.5f) 0.92f else ((requestedBlurDp / 12f).coerceIn(0.62f, 1.08f))) * s
-            val refractionScale = (baseRefractionScale * visuals.refractionStrength).coerceIn(0f, 1.75f)
+            val baseRefractionScale = (if (requestedBlurDp < 0.5f) 0.92f else ((requestedBlurDp / 12f).coerceIn(0.62f, 1.25f))) * s
+            val maxRefractionCap = if (visuals.allowExtendedOpticalIntensity) 3.0f else 1.75f
+            val refractionScale = (baseRefractionScale * visuals.refractionStrength).coerceIn(0f, maxRefractionCap)
             val effectiveMag = if (visuals.depthEffectEnabled) interaction.magnification else 1f
             val composeRenderEffect = remember(
                 cachedBlurEffect,
@@ -1473,9 +1488,19 @@ internal fun LiquidGlassOpticalFinishOverlay(
                     return@drawWithCache onDrawBehind {}
                 }
 
-                // 1. Crystal-clear oily liquid optical body veil (preserves live underlying video & color warmth)
+                val extended = visuals.allowExtendedOpticalIntensity
+                val maxBaseAlpha = if (extended) 0.90f else 0.46f
+                val maxSheenAlpha = if (extended) 0.84f else 0.46f
+                val maxDiagAlpha = if (extended) 0.74f else 0.42f
+                val maxCatchAlpha = if (extended) 0.68f else 0.30f
+
+                // 1. Optical liquid body veil + optional crystalline frost diffusion veil
                 val baseTint = if (isLiveBackdropActive) {
                     visuals.liveGlassTintColor
+                } else if (extended) {
+                    visuals.containerColor.copy(
+                        alpha = visuals.containerColor.alpha.coerceIn(0.03f, maxBaseAlpha)
+                    )
                 } else {
                     val depthMod = 0.74f + 0.26f * blurFraction
                     visuals.containerColor.copy(
@@ -1483,12 +1508,26 @@ internal fun LiquidGlassOpticalFinishOverlay(
                     )
                 }
                 val resolvedBaseTint = baseTint.copy(
-                    alpha = (baseTint.alpha * s * disabledScale).coerceIn(0f, 0.46f)
+                    alpha = (baseTint.alpha * s * disabledScale).coerceIn(0f, maxBaseAlpha)
                 )
+                val frostVeilAlpha = (visuals.frostVeilAlpha * s * disabledScale *
+                    if (isLiveBackdropActive) 0.68f else 1.0f).coerceIn(0f, 0.48f)
+                val frostVeilColor = if (frostVeilAlpha > 0.004f) {
+                    (if (visuals.isLightGlassSurface) Color(0xFFF4F7FC) else Color(0xFFDCE6F5))
+                        .copy(alpha = frostVeilAlpha)
+                } else {
+                    Color.Transparent
+                }
 
                 // 2. Volumetric liquid inner-edge depth pooling (gives genuine 3D convex oil-cushion thickness)
+                val liquidityNorm = (visuals.refractionStrength / 2.85f).coerceIn(0f, 1f)
                 val depthIntensity = if (visuals.depthEffectEnabled) {
-                    (0.10f + 0.10f * blurFraction) * s * disabledScale
+                    val rawDepth = if (extended) {
+                        0.08f + 0.28f * liquidityNorm + 0.08f * blurFraction
+                    } else {
+                        0.10f + 0.10f * blurFraction
+                    }
+                    rawDepth * s * disabledScale
                 } else {
                     0f
                 }
@@ -1496,8 +1535,8 @@ internal fun LiquidGlassOpticalFinishOverlay(
                     Brush.radialGradient(
                         colorStops = arrayOf(
                             0.0f to Color.Transparent,
-                            0.64f to Color.Transparent,
-                            0.90f to (if (visuals.isLightGlassSurface) Color(0xFF0F172A) else Color.Black).copy(alpha = depthIntensity * 0.65f),
+                            (if (extended) 0.56f else 0.64f) to Color.Transparent,
+                            0.88f to (if (visuals.isLightGlassSurface) Color(0xFF0F172A) else Color.Black).copy(alpha = depthIntensity * 0.65f),
                             1.0f to (if (visuals.isLightGlassSurface) Color(0xFF0F172A) else Color.Black).copy(alpha = depthIntensity)
                         ),
                         center = Offset(w * 0.5f, h * 0.5f),
@@ -1508,16 +1547,16 @@ internal fun LiquidGlassOpticalFinishOverlay(
                 }
 
                 // 3. Glossy oily diagonal sheen + upper/lower curved liquid reflections
-                val sheenScale = (if (isLiveBackdropActive) 0.78f else 0.90f) + liftBoost * 0.20f
+                val sheenScale = (if (isLiveBackdropActive) 0.84f else 0.96f) + liftBoost * 0.22f
                 val diagonalSheenBrush = Brush.linearGradient(
                     colorStops = arrayOf(
                         0.0f to visuals.glassDiagonalSheenColor.copy(
-                            alpha = (visuals.glassDiagonalSheenColor.alpha * sheenScale * s * disabledScale).coerceIn(0f, 0.42f)
+                            alpha = (visuals.glassDiagonalSheenColor.alpha * sheenScale * s * disabledScale).coerceIn(0f, maxDiagAlpha)
                         ),
-                        0.28f to Color.Transparent,
-                        0.76f to Color.Transparent,
+                        (if (extended) 0.34f else 0.28f) to Color.Transparent,
+                        0.72f to Color.Transparent,
                         1.0f to visuals.glassBottomCatchlightColor.copy(
-                            alpha = (visuals.glassBottomCatchlightColor.alpha * 0.55f * sheenScale * s * disabledScale).coerceIn(0f, 0.30f)
+                            alpha = (visuals.glassBottomCatchlightColor.alpha * (if (extended) 0.72f else 0.55f) * sheenScale * s * disabledScale).coerceIn(0f, maxCatchAlpha)
                         )
                     ),
                     start = Offset.Zero,
@@ -1526,14 +1565,14 @@ internal fun LiquidGlassOpticalFinishOverlay(
                 val meniscusBrush = Brush.verticalGradient(
                     colorStops = arrayOf(
                         0.0f to visuals.glassSheenTopColor.copy(
-                            alpha = (visuals.glassSheenTopColor.alpha * sheenScale * s * disabledScale).coerceIn(0f, 0.46f)
+                            alpha = (visuals.glassSheenTopColor.alpha * sheenScale * s * disabledScale).coerceIn(0f, maxSheenAlpha)
                         ),
-                        0.20f to Color.Transparent,
-                        0.80f to visuals.glassSheenBottomColor.copy(
-                            alpha = (visuals.glassSheenBottomColor.alpha * 0.55f * s * disabledScale).coerceIn(0f, 0.18f)
+                        (if (extended) 0.26f else 0.20f) to Color.Transparent,
+                        0.76f to visuals.glassSheenBottomColor.copy(
+                            alpha = (visuals.glassSheenBottomColor.alpha * (if (extended) 0.72f else 0.55f) * s * disabledScale).coerceIn(0f, if (extended) 0.38f else 0.18f)
                         ),
                         1.0f to visuals.glassBottomCatchlightColor.copy(
-                            alpha = (visuals.glassBottomCatchlightColor.alpha * 0.45f * s * disabledScale).coerceIn(0f, 0.28f)
+                            alpha = (visuals.glassBottomCatchlightColor.alpha * (if (extended) 0.64f else 0.45f) * s * disabledScale).coerceIn(0f, maxCatchAlpha)
                         )
                     )
                 )
@@ -1599,6 +1638,9 @@ internal fun LiquidGlassOpticalFinishOverlay(
 
                 onDrawBehind {
                     drawRect(color = resolvedBaseTint)
+                    if (frostVeilAlpha > 0.004f) {
+                        drawRect(color = frostVeilColor)
+                    }
                     if (volumetricDepthBrush != null) {
                         drawRect(brush = volumetricDepthBrush)
                     }

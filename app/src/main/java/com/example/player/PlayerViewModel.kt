@@ -197,6 +197,20 @@ class PlayerViewModel @JvmOverloads constructor(
     private var pendingSecondaryStyle: SubtitleStyleConfig? = null
     @Volatile
     private var pendingVolumeBoostPercent: Int? = null
+    private var pendingTopLeftControlScale: Float? = null
+    private var pendingTopRightControlScale: Float? = null
+    private var pendingBottomControlScale: Float? = null
+    private var pendingMaterialOpacity: Float? = null
+    private var pendingLiquidFrost: Float? = null
+    private var pendingLiquidTransparency: Float? = null
+    private var pendingLiquidEffect: Float? = null
+    private var topLeftScaleJob: Job? = null
+    private var topRightScaleJob: Job? = null
+    private var bottomScaleJob: Job? = null
+    private var materialOpacityJob: Job? = null
+    private var liquidFrostJob: Job? = null
+    private var liquidTransparencyJob: Job? = null
+    private var liquidEffectJob: Job? = null
     @Volatile
     private var pendingVolumeBoostWarningAck: Boolean? = null
     @Volatile
@@ -305,10 +319,71 @@ class PlayerViewModel @JvmOverloads constructor(
                 } else {
                     prefs.overrideAssSsaSubtitles
                 }
+                val pendingTopLeft = pendingTopLeftControlScale
+                val resolvedTopLeft = if (pendingTopLeft != null) {
+                    if (kotlin.math.abs(prefs.videoTopLeftControlScale - pendingTopLeft) < 0.001f) {
+                        pendingTopLeftControlScale = null
+                    }
+                    pendingTopLeft
+                } else {
+                    prefs.videoTopLeftControlScale
+                }
+                val pendingTopRight = pendingTopRightControlScale
+                val resolvedTopRight = if (pendingTopRight != null) {
+                    if (kotlin.math.abs(prefs.videoTopRightControlScale - pendingTopRight) < 0.001f) {
+                        pendingTopRightControlScale = null
+                    }
+                    pendingTopRight
+                } else {
+                    prefs.videoTopRightControlScale
+                }
+                val pendingBottom = pendingBottomControlScale
+                val resolvedBottom = if (pendingBottom != null) {
+                    if (kotlin.math.abs(prefs.videoBottomControlScale - pendingBottom) < 0.001f) {
+                        pendingBottomControlScale = null
+                    }
+                    pendingBottom
+                } else {
+                    prefs.videoBottomControlScale
+                }
+                val baseTuning = prefs.videoControlsAppearanceTuning
+                val resolvedMaterialOpacity = pendingMaterialOpacity?.let { p ->
+                    if (kotlin.math.abs(baseTuning.materialOpacity - p) < 0.001f) {
+                        pendingMaterialOpacity = null
+                    }
+                    p
+                } ?: baseTuning.materialOpacity
+                val resolvedLiquidFrost = pendingLiquidFrost?.let { p ->
+                    if (kotlin.math.abs(baseTuning.liquidFrost - p) < 0.001f) {
+                        pendingLiquidFrost = null
+                    }
+                    p
+                } ?: baseTuning.liquidFrost
+                val resolvedLiquidTransparency = pendingLiquidTransparency?.let { p ->
+                    if (kotlin.math.abs(baseTuning.liquidTransparency - p) < 0.001f) {
+                        pendingLiquidTransparency = null
+                    }
+                    p
+                } ?: baseTuning.liquidTransparency
+                val resolvedLiquidEffect = pendingLiquidEffect?.let { p ->
+                    if (kotlin.math.abs(baseTuning.liquidEffect - p) < 0.001f) {
+                        pendingLiquidEffect = null
+                    }
+                    p
+                } ?: baseTuning.liquidEffect
                 val reconciledPrefs = prefs.copy(
                     videoVolumeBoostWarningAcknowledged = resolvedAck,
                     videoVolumeBoostPercent = resolvedBoost,
-                    overrideAssSsaSubtitles = resolvedAssOverride
+                    overrideAssSsaSubtitles = resolvedAssOverride,
+                    videoTopLeftControlScale = resolvedTopLeft,
+                    videoTopRightControlScale = resolvedTopRight,
+                    videoBottomControlScale = resolvedBottom,
+                    videoControlsAppearanceTuning = baseTuning.copy(
+                        materialOpacity = resolvedMaterialOpacity,
+                        liquidFrost = resolvedLiquidFrost,
+                        liquidTransparency = resolvedLiquidTransparency,
+                        liquidEffect = resolvedLiquidEffect
+                    )
                 )
                 _uiState.update {
                     it.copy(
@@ -2812,6 +2887,7 @@ class PlayerViewModel @JvmOverloads constructor(
             VideoControlsAppearanceTuning.MIN_FRACTION,
             VideoControlsAppearanceTuning.MAX_FRACTION
         )
+        pendingMaterialOpacity = clamped
         _uiState.update {
             it.copy(
                 preferences = it.preferences.copy(
@@ -2821,7 +2897,8 @@ class PlayerViewModel @JvmOverloads constructor(
                 )
             )
         }
-        viewModelScope.launch {
+        materialOpacityJob?.cancel()
+        materialOpacityJob = viewModelScope.launch {
             prefsRepository.setVideoControlsMaterialOpacity(clamped)
         }
     }
@@ -2831,6 +2908,7 @@ class PlayerViewModel @JvmOverloads constructor(
             VideoControlsAppearanceTuning.MIN_FRACTION,
             VideoControlsAppearanceTuning.MAX_FRACTION
         )
+        pendingLiquidFrost = clamped
         _uiState.update {
             it.copy(
                 preferences = it.preferences.copy(
@@ -2840,7 +2918,8 @@ class PlayerViewModel @JvmOverloads constructor(
                 )
             )
         }
-        viewModelScope.launch {
+        liquidFrostJob?.cancel()
+        liquidFrostJob = viewModelScope.launch {
             prefsRepository.setVideoControlsLiquidFrost(clamped)
         }
     }
@@ -2850,6 +2929,7 @@ class PlayerViewModel @JvmOverloads constructor(
             VideoControlsAppearanceTuning.MIN_FRACTION,
             VideoControlsAppearanceTuning.MAX_FRACTION
         )
+        pendingLiquidTransparency = clamped
         _uiState.update {
             it.copy(
                 preferences = it.preferences.copy(
@@ -2859,7 +2939,8 @@ class PlayerViewModel @JvmOverloads constructor(
                 )
             )
         }
-        viewModelScope.launch {
+        liquidTransparencyJob?.cancel()
+        liquidTransparencyJob = viewModelScope.launch {
             prefsRepository.setVideoControlsLiquidTransparency(clamped)
         }
     }
@@ -2869,6 +2950,7 @@ class PlayerViewModel @JvmOverloads constructor(
             VideoControlsAppearanceTuning.MIN_FRACTION,
             VideoControlsAppearanceTuning.MAX_FRACTION
         )
+        pendingLiquidEffect = clamped
         _uiState.update {
             it.copy(
                 preferences = it.preferences.copy(
@@ -2878,7 +2960,8 @@ class PlayerViewModel @JvmOverloads constructor(
                 )
             )
         }
-        viewModelScope.launch {
+        liquidEffectJob?.cancel()
+        liquidEffectJob = viewModelScope.launch {
             prefsRepository.setVideoControlsLiquidEffect(clamped)
         }
     }
@@ -2942,8 +3025,10 @@ class PlayerViewModel @JvmOverloads constructor(
             PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
             PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
         )
+        pendingTopLeftControlScale = clamped
         _uiState.update { it.copy(preferences = it.preferences.copy(videoTopLeftControlScale = clamped)) }
-        viewModelScope.launch {
+        topLeftScaleJob?.cancel()
+        topLeftScaleJob = viewModelScope.launch {
             prefsRepository.setVideoTopLeftControlScale(clamped)
         }
     }
@@ -2953,8 +3038,10 @@ class PlayerViewModel @JvmOverloads constructor(
             PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
             PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
         )
+        pendingTopRightControlScale = clamped
         _uiState.update { it.copy(preferences = it.preferences.copy(videoTopRightControlScale = clamped)) }
-        viewModelScope.launch {
+        topRightScaleJob?.cancel()
+        topRightScaleJob = viewModelScope.launch {
             prefsRepository.setVideoTopRightControlScale(clamped)
         }
     }
@@ -2964,13 +3051,21 @@ class PlayerViewModel @JvmOverloads constructor(
             PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
             PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
         )
+        pendingBottomControlScale = clamped
         _uiState.update { it.copy(preferences = it.preferences.copy(videoBottomControlScale = clamped)) }
-        viewModelScope.launch {
+        bottomScaleJob?.cancel()
+        bottomScaleJob = viewModelScope.launch {
             prefsRepository.setVideoBottomControlScale(clamped)
         }
     }
 
     fun resetVideoControlSizes() {
+        pendingTopLeftControlScale = PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE
+        pendingTopRightControlScale = PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE
+        pendingBottomControlScale = PlayerPreferences.DEFAULT_VIDEO_CONTROL_SCALE
+        topLeftScaleJob?.cancel()
+        topRightScaleJob?.cancel()
+        bottomScaleJob?.cancel()
         _uiState.update {
             it.copy(
                 preferences = it.preferences.copy(

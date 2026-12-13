@@ -1036,6 +1036,7 @@ fun MusicNowPlayingSheet(
     val sheetScope = rememberCoroutineScope()
     val haptics = rememberVishPlayerHaptics(reducedMotion = reducedMotion)
     val rawHaptic = LocalHapticFeedback.current
+    val hostView = androidx.compose.ui.platform.LocalView.current
     val hapticsEnabled = com.example.ui.theme.LocalHapticsEnabled.current
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
     val latestVolumeSliderStyle by rememberUpdatedState(volumeBrightnessSliderStyle)
@@ -1202,6 +1203,10 @@ fun MusicNowPlayingSheet(
                         scaleY = 1f - shrink
                     }
                 }
+                .coverSeekOnly(
+                    seek = if (musicState.isLyricsExpanded) null else activeCoverSeek,
+                    effectStyle = interactionEffect
+                )
                 .pointerInput(
                     popupConfig.swipeDownCollapse,
                     reducedMotion,
@@ -1239,9 +1244,11 @@ fun MusicNowPlayingSheet(
                                             fraction = volumeStartFraction,
                                             style = latestVolumeSliderStyle
                                         )
-                                        if (latestHapticsEnabled) {
-                                            runCatching { rawHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                                        }
+                                        com.example.ui.components.performVolumeBrightnessStepHaptic(
+                                            view = hostView,
+                                            composeHaptics = rawHaptic,
+                                            hapticsEnabled = latestHapticsEnabled
+                                        )
                                         showMusicVolumeHud = true
                                     }
                                     dragTotalY > lockSlopPx && popupConfig.swipeDownCollapse -> {
@@ -1279,7 +1286,11 @@ fun MusicNowPlayingSheet(
                                             hapticsEnabled = latestHapticsEnabled
                                         )
                                     ) {
-                                        runCatching { rawHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                        com.example.ui.components.performVolumeBrightnessStepHaptic(
+                                            view = hostView,
+                                            composeHaptics = rawHaptic,
+                                            hapticsEnabled = latestHapticsEnabled
+                                        )
                                     }
                                     lastVolumeStep = nextStep
                                 }
@@ -1292,9 +1303,12 @@ fun MusicNowPlayingSheet(
                             dragTotalY = 0f
                             dragMode = 0
                             if (activeMode == 2) {
-                                if (latestHapticsEnabled) {
-                                    runCatching { rawHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                                }
+                                com.example.ui.components.performVolumeBrightnessStepHaptic(
+                                    view = hostView,
+                                    composeHaptics = rawHaptic,
+                                    hapticsEnabled = latestHapticsEnabled,
+                                    isBoundary = true
+                                )
                                 musicVolumeHideJob?.cancel()
                                 musicVolumeHideJob = sheetScope.launch {
                                     kotlinx.coroutines.delay(900L)
@@ -1671,7 +1685,6 @@ fun MusicNowPlayingSheet(
                                         }
                                     }
                                 }
-                                .coverSeekOnly(activeCoverSeek, effectStyle = interactionEffect)
                                 .swipeToSkip(
                                     swipeToSkip,
                                     enabled = !musicState.isLyricsExpanded && !musicState.isLongPressBoostActive

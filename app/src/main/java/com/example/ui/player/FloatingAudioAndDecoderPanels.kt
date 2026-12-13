@@ -86,6 +86,7 @@ fun FloatingAudioTracksPanel(
         modifier = modifier
     ) { isGlass, sectionCardBg ->
         val primary = MaterialTheme.colorScheme.primary
+        val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
 
         Column(
             modifier = Modifier
@@ -144,7 +145,7 @@ fun FloatingAudioTracksPanel(
                             Text(
                                 text = externalAudioName,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                color = Color.White,
+                                color = panelInk.primaryText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -156,7 +157,7 @@ fun FloatingAudioTracksPanel(
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Remove external audio",
-                                    tint = Color.White.copy(alpha = 0.8f),
+                                    tint = panelInk.mutedIconTint,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -173,7 +174,7 @@ fun FloatingAudioTracksPanel(
                         Text(
                             text = stringResource(R.string.sheet_audio_none),
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.72f),
+                            color = panelInk.secondaryText,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
                         )
                     }
@@ -211,7 +212,7 @@ fun FloatingAudioTracksPanel(
                                     Text(
                                         text = track.label,
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                                        color = if (supported) Color.White else Color.White.copy(alpha = 0.48f),
+                                        color = if (supported) panelInk.primaryText else panelInk.mutedText,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -261,13 +262,13 @@ fun FloatingAudioTracksPanel(
                         Icon(
                             imageVector = VishIcons.VolumeOff,
                             contentDescription = null,
-                            tint = if (isAudioDisabled) primary else Color.White.copy(alpha = 0.72f),
+                            tint = if (isAudioDisabled) primary else panelInk.mutedIconTint,
                             modifier = Modifier.size(17.dp)
                         )
                         Text(
                             text = stringResource(R.string.sheet_audio_disabled),
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (isAudioDisabled) Color.White else Color.White.copy(alpha = 0.84f)
+                            color = if (isAudioDisabled) panelInk.primaryText else panelInk.primaryText.copy(alpha = 0.84f)
                         )
                     }
                 }
@@ -291,7 +292,7 @@ fun FloatingAudioTracksPanel(
                             Text(
                                 text = "Audio Sync Offset",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                                color = Color.White
+                                color = panelInk.primaryText
                             )
                             Text(
                                 text = "${sign}${audioSyncOffsetMs} ms",
@@ -365,6 +366,7 @@ fun FloatingDecoderSelectionPanel(
         modifier = modifier
     ) { isGlass, sectionCardBg ->
         val primary = MaterialTheme.colorScheme.primary
+        val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
 
         Column(
             modifier = Modifier
@@ -401,7 +403,7 @@ fun FloatingDecoderSelectionPanel(
                         Text(
                             text = stringResource(R.string.decoder_video_section),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                            color = Color.White
+                            color = panelInk.primaryText
                         )
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -441,7 +443,7 @@ fun FloatingDecoderSelectionPanel(
                         Text(
                             text = stringResource(R.string.decoder_audio_section),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                            color = Color.White
+                            color = panelInk.primaryText
                         )
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -487,14 +489,14 @@ fun FloatingDecoderSelectionPanel(
                         Text(
                             text = "Video: ${activeMediaInfo.activeVideoDecoderName}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
+                            color = panelInk.primaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "Audio: ${activeMediaInfo.activeAudioDecoderName}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.78f),
+                            color = panelInk.secondaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -515,6 +517,7 @@ private fun FloatingSidePanelHeader(
     closeTestTag: String,
     trailingAction: (@Composable () -> Unit)? = null
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
@@ -530,14 +533,14 @@ private fun FloatingSidePanelHeader(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = Color.White,
+                color = panelInk.primaryText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.68f),
+                color = panelInk.secondaryText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -548,13 +551,13 @@ private fun FloatingSidePanelHeader(
             modifier = Modifier
                 .size(36.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.08f))
+                .background(panelInk.chipBg)
                 .testTag(closeTestTag)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
                 contentDescription = stringResource(R.string.action_close),
-                tint = Color.White,
+                tint = panelInk.iconTint,
                 modifier = Modifier.size(18.dp)
             )
         }
@@ -567,14 +570,15 @@ private fun FloatingPanelBadge(
     accent: Boolean,
     accentColor: Color = MaterialTheme.colorScheme.primary
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     Surface(
-        color = if (accent) accentColor.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f),
+        color = if (accent) accentColor.copy(alpha = 0.20f) else panelInk.chipBg,
         shape = RoundedCornerShape(6.dp)
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = if (accent) accentColor else Color.White.copy(alpha = 0.84f),
+            color = if (accent) accentColor else panelInk.primaryText.copy(alpha = 0.84f),
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }
@@ -588,8 +592,9 @@ private fun FloatingSyncPill(
     accent: Boolean = false,
     accentColor: Color = MaterialTheme.colorScheme.primary
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     Surface(
-        color = if (accent) accentColor.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+        color = if (accent) accentColor.copy(alpha = 0.20f) else panelInk.chipBg,
         shape = RoundedCornerShape(10.dp),
         border = if (accent) BorderStroke(1.dp, accentColor.copy(alpha = 0.7f)) else null,
         modifier = modifier
@@ -603,7 +608,7 @@ private fun FloatingSyncPill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (accent) Color.White else Color.White.copy(alpha = 0.88f)
+                color = if (accent) accentColor else panelInk.primaryText.copy(alpha = 0.88f)
             )
         }
     }
@@ -620,11 +625,12 @@ private fun FloatingDecoderOptionCard(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     Surface(
         color = when {
-            selected -> accentColor.copy(alpha = 0.26f)
-            !available -> Color.White.copy(alpha = 0.04f)
-            else -> Color.White.copy(alpha = 0.08f)
+            selected -> accentColor.copy(alpha = if (panelInk.isLightSurface) 0.16f else 0.26f)
+            !available -> panelInk.chipBg.copy(alpha = panelInk.chipBg.alpha * 0.45f)
+            else -> panelInk.chipBg
         },
         shape = RoundedCornerShape(12.dp),
         border = if (selected) BorderStroke(1.dp, accentColor.copy(alpha = 0.85f)) else null,
@@ -643,17 +649,17 @@ private fun FloatingDecoderOptionCard(
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = when {
                     selected -> accentColor
-                    !available -> Color.White.copy(alpha = 0.36f)
-                    else -> Color.White
+                    !available -> panelInk.mutedText
+                    else -> panelInk.primaryText
                 }
             )
             Text(
                 text = if (available) label else "N/A",
                 style = MaterialTheme.typography.labelSmall,
                 color = when {
-                    selected -> Color.White
-                    !available -> Color(0xFFFF6B6B).copy(alpha = 0.82f)
-                    else -> Color.White.copy(alpha = 0.72f)
+                    selected -> if (panelInk.isLightSurface) accentColor else Color.White
+                    !available -> Color(0xFFD32F2F).copy(alpha = 0.86f)
+                    else -> panelInk.secondaryText
                 },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

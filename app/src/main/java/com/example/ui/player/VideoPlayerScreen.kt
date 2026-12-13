@@ -1244,12 +1244,12 @@ fun VideoPlayerScreen(
                             },
                             valueRange = 0f..1f,
                             isOnDarkMediaBackdrop = true,
-                            forceGlass = controlsVisuals.isGlass,
+                            forceGlass = false,
                             reducedMotion = controlsReducedMotion,
                             bufferedFraction = bufferedFraction,
                             colors = com.example.ui.components.vishAdaptiveSliderColors(
                                 isOnDarkMediaBackdrop = true,
-                                isGlassOverride = controlsVisuals.isGlass
+                                isGlassOverride = false
                             ),
                             modifier = Modifier
                                 .weight(1f)

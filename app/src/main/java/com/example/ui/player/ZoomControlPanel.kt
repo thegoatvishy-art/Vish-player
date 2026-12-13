@@ -108,20 +108,12 @@ fun AdvancedZoomPanel(
         tuning = tuning,
         glassTintColor = MaterialTheme.colorScheme.primary
     )
+    val panelInk = com.example.ui.components.rememberVideoPanelInkColors(panelVisuals)
     val m3Alpha = panelVisuals.rawOpacity.coerceIn(0f, 1f)
-    val innerChipBg = if (panelVisuals.isGlass) {
-        Color.White.copy(alpha = 0.09f)
-    } else if (m3Alpha < 0.35f) {
-        lerp(
-            Color.White.copy(alpha = 0.07f),
-            Color(0xFF121418).copy(alpha = 0.36f),
-            1f - (m3Alpha / 0.35f)
-        )
-    } else {
-        Color.White.copy(alpha = 0.07f)
-    }
+    val innerChipBg = panelInk.sectionCardBg
     val contentBgScrim = if (!panelVisuals.isGlass && m3Alpha < 0.25f) {
-        Color(0xFF121418).copy(alpha = 0.26f * (1f - m3Alpha / 0.25f))
+        (if (panelInk.isLightSurface) Color.White else Color(0xFF121418))
+            .copy(alpha = (if (panelInk.isLightSurface) 0.55f else 0.26f) * (1f - m3Alpha / 0.25f))
     } else {
         Color.Transparent
     }
@@ -174,7 +166,7 @@ fun AdvancedZoomPanel(
                 Text(
                     text = "Preset Aspect Ratio",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.72f)
+                    color = panelInk.secondaryText
                 )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -195,7 +187,7 @@ fun AdvancedZoomPanel(
                             },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = innerChipBg,
-                                labelColor = Color.White.copy(alpha = 0.88f),
+                                labelColor = panelInk.primaryText.copy(alpha = 0.88f),
                                 selectedContainerColor = MaterialTheme.colorScheme.primary,
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                             ),
@@ -206,7 +198,7 @@ fun AdvancedZoomPanel(
                 }
             }
 
-            HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+            HorizontalDivider(color = panelInk.dividerColor)
 
             // Section 2: Custom Zoom Mode Switch (All Direction vs H/V Split)
             Row(
@@ -217,11 +209,12 @@ fun AdvancedZoomPanel(
                 Text(
                     text = "Custom Zoom",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White
+                    color = panelInk.primaryText
                 )
                 ZoomModeSegmentedToggle(
                     mode = zoomState.mode,
                     trackBg = innerChipBg,
+                    unselectedInk = panelInk.secondaryText,
                     onModeChange = onModeChange
                 )
             }
@@ -239,6 +232,8 @@ fun AdvancedZoomPanel(
                             percent = zoomState.uniformPercent,
                             scale = zoomState.uniformScale,
                             isGlass = panelVisuals.isGlass,
+                            isLightSurface = panelInk.isLightSurface,
+                            labelColor = panelInk.primaryText,
                             buttonBg = innerChipBg,
                             onPercentChange = onUniformPercentChange,
                             onDecrement = { onStepUniformPercent(-ZoomMath.PERCENT_STEP) },
@@ -256,6 +251,8 @@ fun AdvancedZoomPanel(
                                 percent = zoomState.splitPercentX,
                                 scale = zoomState.splitScaleX,
                                 isGlass = panelVisuals.isGlass,
+                                isLightSurface = panelInk.isLightSurface,
+                                labelColor = panelInk.primaryText,
                                 buttonBg = innerChipBg,
                                 onPercentChange = onHorizontalPercentChange,
                                 onDecrement = { onStepHorizontalPercent(-ZoomMath.PERCENT_STEP) },
@@ -270,6 +267,8 @@ fun AdvancedZoomPanel(
                                 percent = zoomState.splitPercentY,
                                 scale = zoomState.splitScaleY,
                                 isGlass = panelVisuals.isGlass,
+                                isLightSurface = panelInk.isLightSurface,
+                                labelColor = panelInk.primaryText,
                                 buttonBg = innerChipBg,
                                 onPercentChange = onVerticalPercentChange,
                                 onDecrement = { onStepVerticalPercent(-ZoomMath.PERCENT_STEP) },
@@ -294,13 +293,13 @@ fun AdvancedZoomPanel(
                     onClick = onResetZoom,
                     enabled = canReset,
                     colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = Color.White,
-                        disabledContentColor = Color.White.copy(alpha = 0.36f)
+                        contentColor = panelInk.primaryText,
+                        disabledContentColor = panelInk.mutedText
                     ),
                     border = BorderStroke(
                         1.dp,
-                        if (canReset) Color.White.copy(alpha = 0.32f)
-                        else Color.White.copy(alpha = 0.14f)
+                        if (canReset) panelInk.primaryText.copy(alpha = 0.30f)
+                        else panelInk.dividerColor
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -338,6 +337,7 @@ fun AdvancedZoomPanel(
 private fun ZoomModeSegmentedToggle(
     mode: ZoomMode,
     trackBg: Color,
+    unselectedInk: Color,
     onModeChange: (ZoomMode) -> Unit
 ) {
     Surface(
@@ -352,6 +352,7 @@ private fun ZoomModeSegmentedToggle(
                 label = "All Direction",
                 icon = VishIcons.ZoomOutMap,
                 selected = mode == ZoomMode.UNIFORM,
+                unselectedInk = unselectedInk,
                 onClick = { onModeChange(ZoomMode.UNIFORM) },
                 testTag = "zoom_mode_uniform_tab"
             )
@@ -359,6 +360,7 @@ private fun ZoomModeSegmentedToggle(
                 label = "H / V Split",
                 icon = VishIcons.AspectRatio,
                 selected = mode == ZoomMode.INDEPENDENT,
+                unselectedInk = unselectedInk,
                 onClick = { onModeChange(ZoomMode.INDEPENDENT) },
                 testTag = "zoom_mode_independent_tab"
             )
@@ -371,6 +373,7 @@ private fun ModePillItem(
     label: String,
     icon: ImageVector,
     selected: Boolean,
+    unselectedInk: Color,
     onClick: () -> Unit,
     testTag: String
 ) {
@@ -390,13 +393,13 @@ private fun ModePillItem(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.78f),
+                tint = if (selected) MaterialTheme.colorScheme.onPrimary else unselectedInk,
                 modifier = Modifier.size(14.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.78f)
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else unselectedInk
             )
         }
     }
@@ -409,6 +412,8 @@ private fun ZoomPercentAxisRow(
     percent: Float,
     scale: Float,
     isGlass: Boolean,
+    isLightSurface: Boolean,
+    labelColor: Color,
     buttonBg: Color,
     onPercentChange: (Float) -> Unit,
     onDecrement: () -> Unit,
@@ -437,7 +442,7 @@ private fun ZoomPercentAxisRow(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White
+                    color = labelColor
                 )
             }
             Text(
@@ -465,7 +470,7 @@ private fun ZoomPercentAxisRow(
                 onValueChange = onPercentChange,
                 valueRange = ZoomMath.MIN_PERCENT..ZoomMath.MAX_PERCENT,
                 colors = vishAdaptiveSliderColors(
-                    isOnDarkMediaBackdrop = true,
+                    isOnDarkMediaBackdrop = !isLightSurface,
                     isGlassOverride = isGlass
                 ),
                 modifier = Modifier

@@ -106,18 +106,8 @@ fun FloatingPlayerSidePanel(
             val panelCornerDp = controlsAppearance.cornerRadiusDp.coerceIn(18, 28).dp
             val panelShape = RoundedCornerShape(panelCornerDp)
             val isGlass = controlsVisuals.isGlass
-            val m3Alpha = controlsVisuals.rawOpacity.coerceIn(0f, 1f)
-            val sectionCardBg = if (isGlass) {
-                Color.White.copy(alpha = 0.09f)
-            } else if (m3Alpha < 0.35f) {
-                androidx.compose.ui.graphics.lerp(
-                    Color.White.copy(alpha = 0.06f),
-                    Color(0xFF121418).copy(alpha = 0.36f),
-                    1f - (m3Alpha / 0.35f)
-                )
-            } else {
-                Color.White.copy(alpha = 0.06f)
-            }
+            val panelInk = com.example.ui.components.rememberVideoPanelInkColors(controlsVisuals)
+            val sectionCardBg = panelInk.sectionCardBg
 
             Surface(
                 color = controlsVisuals.surfaceColor,
@@ -146,16 +136,20 @@ fun FloatingPlayerSidePanel(
                     }
                     .testTag(panelTestTag)
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    if (isGlass) {
-                        DockGlassBackdropLayer(
-                            visuals = controlsVisuals,
-                            shape = panelShape,
-                            reducedMotion = reducedMotion,
-                            modifier = Modifier.matchParentSize()
-                        )
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.example.ui.components.LocalVideoPanelInkColors provides panelInk
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (isGlass) {
+                            DockGlassBackdropLayer(
+                                visuals = controlsVisuals,
+                                shape = panelShape,
+                                reducedMotion = reducedMotion,
+                                modifier = Modifier.matchParentSize()
+                            )
+                        }
+                        content(isGlass, sectionCardBg)
                     }
-                    content(isGlass, sectionCardBg)
                 }
             }
         }

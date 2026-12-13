@@ -1609,6 +1609,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepository.setSettingsCardColorIntensity(intensity) }
     }
 
+    fun setSettingsBackgroundColorIntensity(intensity: Float) {
+        viewModelScope.launch { prefsRepository.setSettingsBackgroundColorIntensity(intensity) }
+    }
+
     fun resetSettingsCardsCustomization() {
         viewModelScope.launch { prefsRepository.resetSettingsCardsCustomization() }
     }

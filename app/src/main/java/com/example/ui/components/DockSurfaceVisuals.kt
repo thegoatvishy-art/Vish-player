@@ -52,8 +52,95 @@ val LocalVideoControlsAppearanceTuning = androidx.compose.runtime.compositionLoc
 }
 
 /**
+ * Adaptive ink/surface palette for Video Player floating panels (3-dot Controls Editor,
+ * Subtitle Window, Audio Track, Decoder Menu, Zoom Panel) so Lite (Light) mode uses crisp
+ * dark text & icons over white/frosted-white surfaces, while Dark/AMOLED uses white text & icons.
+ */
+@Immutable
+data class VideoPanelInkColors(
+    val isLightSurface: Boolean = false,
+    val primaryText: Color = Color.White,
+    val secondaryText: Color = Color.White.copy(alpha = 0.72f),
+    val mutedText: Color = Color.White.copy(alpha = 0.54f),
+    val iconTint: Color = Color.White,
+    val mutedIconTint: Color = Color.White.copy(alpha = 0.74f),
+    val sectionCardBg: Color = Color.White.copy(alpha = 0.08f),
+    val chipBg: Color = Color.White.copy(alpha = 0.10f),
+    val inputBg: Color = Color.Black.copy(alpha = 0.28f),
+    val dividerColor: Color = Color.White.copy(alpha = 0.14f),
+    val sliderInactiveTrack: Color = Color.White.copy(alpha = 0.22f)
+)
+
+val LocalVideoPanelInkColors = androidx.compose.runtime.compositionLocalOf {
+    VideoPanelInkColors()
+}
+
+@Composable
+fun rememberVideoPanelInkColors(
+    controlsVisuals: DockResolvedVisuals
+): VideoPanelInkColors {
+    val isLight = controlsVisuals.isLightGlassSurface
+    val isGlass = controlsVisuals.isGlass
+    val m3Alpha = controlsVisuals.rawOpacity.coerceIn(0f, 1f)
+    return remember(isLight, isGlass, (m3Alpha * 100f).toInt()) {
+        if (isLight) {
+            val ink = Color(0xFF14171E)
+            val cardBg = if (isGlass) {
+                Color(0xFF0F172A).copy(alpha = 0.08f)
+            } else if (m3Alpha < 0.35f) {
+                lerp(
+                    Color(0xFF0F172A).copy(alpha = 0.07f),
+                    Color.White.copy(alpha = 0.78f),
+                    1f - (m3Alpha / 0.35f)
+                )
+            } else {
+                Color(0xFF0F172A).copy(alpha = 0.06f)
+            }
+            VideoPanelInkColors(
+                isLightSurface = true,
+                primaryText = ink,
+                secondaryText = ink.copy(alpha = 0.72f),
+                mutedText = ink.copy(alpha = 0.54f),
+                iconTint = ink,
+                mutedIconTint = ink.copy(alpha = 0.74f),
+                sectionCardBg = cardBg,
+                chipBg = Color(0xFF0F172A).copy(alpha = 0.09f),
+                inputBg = Color(0xFF0F172A).copy(alpha = 0.07f),
+                dividerColor = Color(0xFF0F172A).copy(alpha = 0.12f),
+                sliderInactiveTrack = Color(0xFF0F172A).copy(alpha = 0.18f)
+            )
+        } else {
+            val cardBg = if (isGlass) {
+                Color.White.copy(alpha = 0.09f)
+            } else if (m3Alpha < 0.35f) {
+                lerp(
+                    Color.White.copy(alpha = 0.06f),
+                    Color(0xFF121418).copy(alpha = 0.36f),
+                    1f - (m3Alpha / 0.35f)
+                )
+            } else {
+                Color.White.copy(alpha = 0.06f)
+            }
+            VideoPanelInkColors(
+                isLightSurface = false,
+                primaryText = Color.White,
+                secondaryText = Color.White.copy(alpha = 0.72f),
+                mutedText = Color.White.copy(alpha = 0.54f),
+                iconTint = Color.White,
+                mutedIconTint = Color.White.copy(alpha = 0.74f),
+                sectionCardBg = cardBg,
+                chipBg = Color.White.copy(alpha = 0.10f),
+                inputBg = Color.Black.copy(alpha = 0.28f),
+                dividerColor = Color.White.copy(alpha = 0.14f),
+                sliderInactiveTrack = Color.White.copy(alpha = 0.22f)
+            )
+        }
+    }
+}
+
+/**
  * Resolves theme-aware icon/label tint for Video Player controls across both Material UI
- * and Liquid Glass modes — adapting to Monet/dynamic/custom palettes while preserving contrast.
+ * and Liquid Glass modes — adapting to Lite (Light), Dark, AMOLED, and Monet/dynamic palettes.
  */
 @Composable
 fun resolveVideoControlIconTint(
@@ -63,12 +150,22 @@ fun resolveVideoControlIconTint(
     surfaceBaseColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh
 ): Color {
     val scheme = MaterialTheme.colorScheme
+    val isAmoledBlack = LocalIsAmoledBlack.current
+    val isLightTheme = !isAmoledBlack && scheme.background.luminance() > 0.5f
     if (isActive) return scheme.primary
+    val useDarkInkOnLightMaterial = !isGlass &&
+        isLightTheme &&
+        materialOpacity >= 0.24f
+    val useDarkInkOnLightGlass = isGlass &&
+        isLightTheme &&
+        (LocalVideoControlsAppearanceTuning.current.liquidTransparency < 0.68f ||
+            LocalVideoControlsAppearanceTuning.current.liquidFrost > 0.45f)
     val useDarkInkOnBrightOpaqueMaterial = !isGlass &&
         materialOpacity >= 0.72f &&
         surfaceBaseColor.luminance() > 0.56f
     return when {
-        useDarkInkOnBrightOpaqueMaterial -> scheme.onSurface
+        useDarkInkOnLightMaterial || useDarkInkOnLightGlass || useDarkInkOnBrightOpaqueMaterial ->
+            lerp(Color(0xFF14171E), scheme.primary, 0.12f)
         isGlass -> lerp(Color.White, scheme.primary, 0.24f)
         else -> lerp(Color.White, scheme.primary, 0.18f)
     }
@@ -78,9 +175,10 @@ fun resolveVideoControlIconTint(
  * Computes live Video Player Material UI & Liquid Glass visuals honoring independent
  * [VideoControlsAppearanceTuning]:
  * - Material UI: `materialOpacity` spans `0%` (completely transparent, zero background)
- *   to `100%` (fully opaque Material Monet tonal surface), default `50%`, zero borders.
+ *   to `100%` (fully opaque Material Monet tonal surface; crisp white in Lite mode), zero borders.
  * - Liquid Glass: independent `liquidFrost`, `liquidTransparency`, and `liquidEffect`
- *   sliders update blur, surface clarity, and oily specular/refraction depth in real time.
+ *   sliders drive high-range blur/frost veil, wide opacity clarity, and bold glossy refraction
+ *   so 0% -> 100% produces unmistakable optical change on real devices.
  */
 @Composable
 fun rememberVideoPlayerControlsVisuals(
@@ -92,13 +190,13 @@ fun rememberVideoPlayerControlsVisuals(
     val safeTuning = tuning.normalized()
     val scheme = MaterialTheme.colorScheme
     val isAmoledBlack = LocalIsAmoledBlack.current
+    val isLightTheme = !isAmoledBlack && scheme.background.luminance() > 0.5f
 
     if (norm.style == DockVisualStyle.MATERIAL_3) {
         val m3Opacity = safeTuning.materialOpacity.coerceIn(0f, 1f)
         val monetTonalSurface = when {
             isAmoledBlack -> lerp(Color(0xFF121318), scheme.surfaceContainerHigh, 0.28f)
-            scheme.surfaceContainerHigh.luminance() > 0.55f ->
-                lerp(Color(0xFF1D1E24), scheme.surfaceContainerHigh, 0.36f)
+            isLightTheme -> lerp(Color.White, scheme.surfaceContainerLowest, 0.08f)
             else -> lerp(scheme.surfaceContainerHigh, scheme.surfaceContainerLowest, 0.22f)
         }
         return DockResolvedVisuals(
@@ -116,7 +214,7 @@ fun rememberVideoPlayerControlsVisuals(
             shadowElevation = 0.dp,
             tonalElevation = 0.dp,
             blurRadiusDp = 0.dp,
-            isLightGlassSurface = false,
+            isLightGlassSurface = isLightTheme,
             glassInnerBezelTopLeftColor = Color.Transparent,
             glassInnerBezelBottomRightColor = Color.Transparent,
             glassAmbientShadowColor = Color.Transparent,
@@ -125,33 +223,47 @@ fun rememberVideoPlayerControlsVisuals(
         )
     }
 
-    val frost = safeTuning.liquidFrost
-    val transparency = safeTuning.liquidTransparency
-    val liquidity = safeTuning.liquidEffect
+    val frost = safeTuning.liquidFrost.coerceIn(0f, 1f)
+    val transparency = safeTuning.liquidTransparency.coerceIn(0f, 1f)
+    val liquidity = safeTuning.liquidEffect.coerceIn(0f, 1f)
 
-    // Frost controls backdrop blur without turning into milky frosted fog
-    val blurDp = (frost * 22f).coerceIn(0f, 24f)
-    // Higher Transparency = clearer liquid surface keeping underlying video visible
+    // Frost: extended optical Gaussian sigma (0..46 dp) + crystalline frost diffusion veil
+    // so dragging Frost 0% -> 100% creates unmistakable icy frosted glass even on uniform frames.
+    val blurDp = (frost * 46f).coerceIn(0f, 48f)
+    val frostVeilAlpha = (frost * frost * 0.22f + frost * 0.24f).coerceIn(0f, 0.46f)
+
+    // Transparency: wide dynamic range from nearly crystal-clear (0.03f at 100% transparency)
+    // to dense translucent body (0.86f at 0% transparency).
     val densityFactor = (1f - transparency).coerceIn(0f, 1f)
-    val fallbackAlpha = (0.08f + 0.34f * densityFactor).coerceIn(0.06f, 0.44f)
-    val liveTintAlpha = (0.04f + 0.24f * densityFactor).coerceIn(0.03f, 0.30f)
+    val fallbackAlpha = (0.04f + 0.84f * densityFactor).coerceIn(0.03f, 0.88f)
+    val liveTintAlpha = (0.02f + 0.78f * densityFactor).coerceIn(0.02f, 0.82f)
 
-    // Liquidity Effect controls oily depth, reflective specular highlights & refraction intensity
-    val highlightScale = (0.20f + 1.18f * liquidity).coerceIn(0.15f, 1.45f)
-    val refractionStrength = (liquidity * 1.45f).coerceIn(0f, 1.5f)
-    val refractionEdgeWidth = (0.12f + liquidity * 0.34f).coerceIn(0.12f, 0.48f)
-    val glassBase = lerp(Color(0xFF17181E), glassTintColor, 0.08f + 0.08f * liquidity)
+    // Liquidity Effect: high-gain refraction, thick convex edge distortion, specular sheen & depth
+    val highlightScale = (0.12f + 1.95f * liquidity).coerceIn(0.10f, 2.15f)
+    val refractionStrength = (liquidity * 2.85f).coerceIn(0f, 2.95f)
+    val refractionEdgeWidth = (0.14f + liquidity * 0.56f).coerceIn(0.14f, 0.72f)
+    val glassBase = if (isLightTheme) {
+        lerp(Color(0xFFFAFBFD), glassTintColor, 0.04f + 0.12f * liquidity)
+    } else {
+        lerp(Color(0xFF14161D), glassTintColor, 0.08f + 0.16f * liquidity)
+    }
 
     return DockResolvedVisuals(
         isGlass = true,
         containerColor = glassBase.copy(alpha = fallbackAlpha),
-        glassSheenTopColor = Color.White.copy(alpha = (0.14f + 0.20f * liquidity).coerceIn(0f, 0.42f)),
-        glassSheenBottomColor = Color.Black.copy(alpha = (0.06f + 0.12f * densityFactor).coerceIn(0.04f, 0.22f)),
-        glassAmbientTintColor = lerp(Color.White, glassTintColor, 0.28f)
-            .copy(alpha = (0.03f + 0.06f * liquidity).coerceIn(0f, 0.12f)),
-        glassDiagonalSheenColor = Color.White.copy(alpha = (0.10f + 0.20f * liquidity).coerceIn(0f, 0.34f)),
-        glassBottomCatchlightColor = lerp(Color.White, glassTintColor, 0.18f)
-            .copy(alpha = (0.12f + 0.22f * liquidity).coerceIn(0f, 0.38f)),
+        glassSheenTopColor = Color.White.copy(
+            alpha = ((if (isLightTheme) 0.22f else 0.12f) + 0.62f * liquidity).coerceIn(0f, 0.80f)
+        ),
+        glassSheenBottomColor = (if (isLightTheme) Color(0xFF0F172A) else Color.Black).copy(
+            alpha = (0.05f + 0.28f * densityFactor + 0.14f * liquidity).coerceIn(0.03f, 0.44f)
+        ),
+        glassAmbientTintColor = lerp(Color.White, glassTintColor, if (isLightTheme) 0.18f else 0.30f)
+            .copy(alpha = (0.03f + 0.22f * liquidity).coerceIn(0f, 0.28f)),
+        glassDiagonalSheenColor = Color.White.copy(
+            alpha = (0.08f + 0.58f * liquidity).coerceIn(0f, 0.70f)
+        ),
+        glassBottomCatchlightColor = lerp(Color.White, glassTintColor, 0.22f)
+            .copy(alpha = (0.10f + 0.58f * liquidity).coerceIn(0f, 0.72f)),
         glassRimTopColor = Color.Transparent,
         glassRimMidColor = Color.Transparent,
         glassRimBottomColor = Color.Transparent,
@@ -159,22 +271,27 @@ fun rememberVideoPlayerControlsVisuals(
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         blurRadiusDp = blurDp.dp,
-        isLightGlassSurface = false,
-        glassInnerBezelTopLeftColor = Color.White.copy(alpha = (0.68f * highlightScale).coerceIn(0f, 0.96f)),
-        glassInnerBezelBottomRightColor = lerp(Color.White, glassTintColor, 0.22f)
-            .copy(alpha = (0.52f * highlightScale).coerceIn(0f, 0.88f)),
-        glassAmbientShadowColor = if (liquidity > 0.05f) {
-            Color.Black.copy(alpha = (0.14f + 0.18f * liquidity).coerceIn(0f, 0.34f))
+        isLightGlassSurface = isLightTheme,
+        glassInnerBezelTopLeftColor = Color.White.copy(alpha = (0.64f * highlightScale).coerceIn(0f, 1.0f)),
+        glassInnerBezelBottomRightColor = lerp(
+            if (isLightTheme) Color(0xFF334155) else Color.White,
+            glassTintColor,
+            0.28f
+        ).copy(alpha = (0.54f * highlightScale).coerceIn(0f, 0.96f)),
+        glassAmbientShadowColor = if (liquidity > 0.04f) {
+            Color.Black.copy(alpha = (0.14f + 0.34f * liquidity).coerceIn(0f, 0.50f))
         } else {
             Color.Transparent
         },
         liveGlassTintColor = glassBase.copy(alpha = liveTintAlpha),
-        rawOpacity = (1f - transparency * 0.65f).coerceIn(0.25f, 1f),
+        rawOpacity = (1f - transparency * 0.78f).coerceIn(0.12f, 1f),
         refractionEdgeWidth = refractionEdgeWidth,
         refractionStrength = refractionStrength,
-        depthEffectEnabled = liquidity > 0.05f,
-        chromaticAberrationEnabled = liquidity > 0.30f,
-        glassGlowEnabled = liquidity > 0.05f
+        depthEffectEnabled = liquidity > 0.04f,
+        chromaticAberrationEnabled = liquidity > 0.22f,
+        glassGlowEnabled = liquidity > 0.04f,
+        frostVeilAlpha = frostVeilAlpha,
+        allowExtendedOpticalIntensity = true
     )
 }
 
@@ -204,7 +321,9 @@ data class DockResolvedVisuals(
     val refractionStrength: Float = LiquidGlassConfig.DEFAULT_REFRACTION_STRENGTH,
     val depthEffectEnabled: Boolean = true,
     val chromaticAberrationEnabled: Boolean = true,
-    val glassGlowEnabled: Boolean = true
+    val glassGlowEnabled: Boolean = true,
+    val frostVeilAlpha: Float = 0f,
+    val allowExtendedOpticalIntensity: Boolean = false
 ) {
     /**
      * Surface fill passed to Compose `Surface(color = ...)`.

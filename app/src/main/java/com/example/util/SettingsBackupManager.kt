@@ -103,6 +103,7 @@ data class SettingsBackupData(
     val settingsCardHeightScale: Float = PlayerPreferences.DEFAULT_SETTINGS_CARD_HEIGHT_SCALE,
     val settingsCardWidthScale: Float = PlayerPreferences.DEFAULT_SETTINGS_CARD_WIDTH_SCALE,
     val settingsCardColorIntensity: Float = PlayerPreferences.DEFAULT_SETTINGS_CARD_COLOR_INTENSITY,
+    val settingsBackgroundColorIntensity: Float = PlayerPreferences.DEFAULT_SETTINGS_BACKGROUND_COLOR_INTENSITY,
     val customSeekBarStyle: String = CustomSeekBarStyle.WAVY_SEEKBAR.name,
     val playerInteractionEffect: String = PlayerInteractionEffect.RIPPLE.name,
     val overallCornerRadiusDp: Int = PlayerPreferences.DEFAULT_OVERALL_CORNER_RADIUS_DP,
@@ -434,6 +435,7 @@ object SettingsBackupManager {
         settingsCardHeightScale = settingsCardHeightScale,
         settingsCardWidthScale = settingsCardWidthScale,
         settingsCardColorIntensity = settingsCardColorIntensity,
+        settingsBackgroundColorIntensity = settingsBackgroundColorIntensity,
         customSeekBarStyle = customSeekBarStyle.name,
         overallCornerRadiusDp = overallCornerRadiusDp,
         overallSurfaceOpacity = overallSurfaceOpacity,
@@ -599,6 +601,10 @@ object SettingsBackupManager {
         settingsCardColorIntensity = settingsCardColorIntensity.coerceIn(
             PlayerPreferences.MIN_SETTINGS_CARD_COLOR_INTENSITY,
             PlayerPreferences.MAX_SETTINGS_CARD_COLOR_INTENSITY
+        ),
+        settingsBackgroundColorIntensity = settingsBackgroundColorIntensity.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_BACKGROUND_COLOR_INTENSITY,
+            PlayerPreferences.MAX_SETTINGS_BACKGROUND_COLOR_INTENSITY
         ),
         customSeekBarStyle = CustomSeekBarStyle.entries.find { it.name == customSeekBarStyle }
             ?: base.customSeekBarStyle,

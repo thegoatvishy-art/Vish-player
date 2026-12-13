@@ -84,10 +84,18 @@ fun CustomizationSettingsSection(
             headerTestTag = "customization_seekbar_header",
             contentTestTag = "customization_seekbar_content"
         ) {
-            // Interactive Live Preview Panel (dark high-contrast showcase matching Reference Image 2)
+            // Interactive Live Preview Panel (clean theme-adaptive surface without black box)
+            val isLightTheme = MaterialTheme.colorScheme.background.red * 0.299f +
+                MaterialTheme.colorScheme.background.green * 0.587f +
+                MaterialTheme.colorScheme.background.blue * 0.114f > 0.5f
+            val previewThumbColor = if (isLightTheme) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                Color.White
+            }
             Surface(
                 shape = RoundedCornerShape(18.dp),
-                color = VishSeekBarPreviewPalette.PreviewSurface,
+                color = settingsNestedContainerColor(),
                 border = null,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -107,12 +115,11 @@ fun CustomizationSettingsSection(
                         Text(
                             text = "Live Seekbar Preview",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White.copy(alpha = 0.92f)
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         val themeAccent = MaterialTheme.colorScheme.primary
-                        val isGlassMode = prefs.globalAppearanceMode == com.example.data.model.GlobalAppearanceMode.GLASS
                         Surface(
-                            color = themeAccent.copy(alpha = 0.18f),
+                            color = themeAccent.copy(alpha = 0.16f),
                             shape = RoundedCornerShape(50)
                         ) {
                             Text(
@@ -125,7 +132,6 @@ fun CustomizationSettingsSection(
                     }
 
                     val liveAccent = MaterialTheme.colorScheme.primary
-                    val liveIsGlass = prefs.globalAppearanceMode == com.example.data.model.GlobalAppearanceMode.GLASS
                     VishCustomSeekBar(
                         value = livePreviewFraction,
                         onValueChange = { livePreviewFraction = it },
@@ -134,10 +140,10 @@ fun CustomizationSettingsSection(
                         isPlaying = true,
                         reducedMotion = reducedMotion,
                         activeColor = liveAccent,
-                        bufferedColor = liveAccent.copy(alpha = 0.44f),
-                        inactiveColor = Color.White.copy(alpha = 0.22f),
-                        thumbColor = VishSeekBarPreviewPalette.RoundedThumbWhite,
-                        isLiquidGlass = liveIsGlass,
+                        bufferedColor = liveAccent.copy(alpha = 0.38f),
+                        inactiveColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                        thumbColor = previewThumbColor,
+                        isLiquidGlass = false,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("custom_seekbar_live_interactive")
@@ -152,17 +158,17 @@ fun CustomizationSettingsSection(
                         Text(
                             text = FormatUtils.formatDuration((livePreviewFraction * previewDurationMs).toLong()),
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.72f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
                             text = "Drag to test • Video & Music Players",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.55f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
                         )
                         Text(
                             text = FormatUtils.formatDuration(previewDurationMs),
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.72f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -560,23 +566,26 @@ private fun CustomSeekBarStyleOptionCard(
                 }
             }
 
-            // Crisp dark preview strip matching Reference Image 2
+            // Clean borderless preview strip with no black background
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(VishSeekBarPreviewPalette.PreviewSurface)
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                    .padding(horizontal = 4.dp, vertical = 6.dp)
             ) {
                 val dynamicAccent = MaterialTheme.colorScheme.primary
+                val isLightTheme = MaterialTheme.colorScheme.background.red * 0.299f +
+                    MaterialTheme.colorScheme.background.green * 0.587f +
+                    MaterialTheme.colorScheme.background.blue * 0.114f > 0.5f
                 VishCustomSeekBarPreviewTrack(
                     style = style,
                     fraction = previewFraction,
                     bufferedFraction = previewBuffered,
                     activeColor = dynamicAccent,
-                    bufferedColor = dynamicAccent.copy(alpha = 0.44f),
-                    inactiveColor = Color.White.copy(alpha = 0.22f),
+                    bufferedColor = dynamicAccent.copy(alpha = 0.38f),
+                    inactiveColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                    thumbColor = if (isLightTheme) MaterialTheme.colorScheme.onSurface else Color.White,
+                    isLiquidGlass = false,
                     height = 24.dp
                 )
             }

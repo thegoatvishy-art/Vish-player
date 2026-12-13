@@ -333,7 +333,7 @@ fun Modifier.coverSeekFeedback(
         val half = size.width / 2f
         val left = if (seek.side < 0) 0f else half
 
-        // Smooth tap-centered interaction effect (no full-height dark rectangle scrim)
+        // Smooth tap-centered interaction effect across full screen with zero tall gray/white box or center seam
         if (rippleP < 0.999f && effectStyle != PlayerInteractionEffect.NONE) {
             val savedOrigin = seek.lastTapOrigin
             val originX = (savedOrigin?.x ?: (left + half * 0.5f)).coerceIn(0f, size.width)
@@ -343,24 +343,16 @@ fun Modifier.coverSeekFeedback(
                 size.height * 0.5f
             }
             val origin = Offset(originX, originY)
-            val maxR = kotlin.math.hypot(half, size.height * 0.72f).coerceAtLeast(80f)
-            val clipRight = if (seek.side < 0) half else size.width
+            val maxR = kotlin.math.min(size.width, size.height).coerceAtLeast(180f) * 0.56f
 
-            clipRect(
-                left = left,
-                top = 0f,
-                right = clipRight,
-                bottom = size.height
-            ) {
-                drawPlayerInteractionEffectPulse(
-                    effectStyle = effectStyle,
-                    progress = rippleP,
-                    origin = origin,
-                    accentColor = accent,
-                    isLiquidGlass = isGlass,
-                    maxSpanRadius = maxR
-                )
-            }
+            drawPlayerInteractionEffectPulse(
+                effectStyle = effectStyle,
+                progress = rippleP,
+                origin = origin,
+                accentColor = accent,
+                isLiquidGlass = isGlass,
+                maxSpanRadius = maxR
+            )
         }
 
         if (alpha > 0f) {
@@ -373,10 +365,15 @@ fun Modifier.coverSeekFeedback(
             val padX = 14.dp.toPx()
             val padY = 6.dp.toPx()
             val pillSize = Size(layout.size.width + padX * 2f, layout.size.height + padY * 2f)
-            val pillTopLeft = Offset(
-                left + (half - pillSize.width) / 2f,
+            val savedOrigin = seek.lastTapOrigin
+            val targetY = if (savedOrigin != null && savedOrigin.y >= 0f) {
+                (savedOrigin.y - pillSize.height * 0.5f).coerceIn(size.height * 0.16f, (size.height * 0.78f - pillSize.height).coerceAtLeast(size.height * 0.16f))
+            } else {
                 (size.height - pillSize.height) / 2f
-            )
+            }
+            val targetX = (left + (half - pillSize.width) / 2f)
+                .coerceIn(16.dp.toPx(), (size.width - pillSize.width - 16.dp.toPx()).coerceAtLeast(16.dp.toPx()))
+            val pillTopLeft = Offset(targetX, targetY)
             drawRoundRect(
                 color = pill.copy(alpha = alpha),
                 topLeft = pillTopLeft,

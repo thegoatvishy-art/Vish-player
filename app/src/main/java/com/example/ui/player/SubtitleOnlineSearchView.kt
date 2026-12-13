@@ -80,6 +80,7 @@ fun SubtitleOnlineSearchView(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     val focusManager = LocalFocusManager.current
 
     var showLanguagePicker by remember { mutableStateOf(false) }
@@ -112,7 +113,7 @@ fun SubtitleOnlineSearchView(
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.65f),
+                    tint = panelInk.mutedIconTint,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(8.dp))
@@ -121,7 +122,7 @@ fun SubtitleOnlineSearchView(
                         Text(
                             text = defaultQuery.ifBlank { "Movie or episode title..." },
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.48f),
+                            color = panelInk.mutedText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -131,7 +132,7 @@ fun SubtitleOnlineSearchView(
                         onValueChange = onQueryChange,
                         singleLine = true,
                         textStyle = TextStyle(
-                            color = Color.White,
+                            color = panelInk.primaryText,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium
                         ),
@@ -181,7 +182,7 @@ fun SubtitleOnlineSearchView(
                     Text(
                         text = "${selectedLang.label} (${selectedLang.iso2.uppercase()})",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = Color.White,
+                        color = panelInk.primaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -262,13 +263,13 @@ fun SubtitleOnlineSearchView(
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                                 ),
-                                color = if (isSelected) primary else Color.White,
+                                color = if (isSelected) primary else panelInk.primaryText,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
                                 text = lang.iso2.uppercase(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.55f)
+                                color = panelInk.mutedText
                             )
                             if (isSelected) {
                                 Spacer(Modifier.width(6.dp))
@@ -307,7 +308,7 @@ fun SubtitleOnlineSearchView(
                     Text(
                         text = "Searching enabled subtitle providers...",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.85f)
+                        color = panelInk.primaryText.copy(alpha = 0.85f)
                     )
                 }
             }
@@ -316,7 +317,7 @@ fun SubtitleOnlineSearchView(
         // Error State
         searchState.errorMessage?.let { err ->
             Surface(
-                color = Color(0x33FF5252),
+                color = Color(0x28FF5252),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -330,13 +331,13 @@ fun SubtitleOnlineSearchView(
                     Icon(
                         imageVector = VishIcons.ErrorOutline,
                         contentDescription = null,
-                        tint = Color(0xFFFF8A80),
+                        tint = if (panelInk.isLightSurface) Color(0xFFC62828) else Color(0xFFFF8A80),
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = err,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.92f),
+                        color = panelInk.primaryText.copy(alpha = 0.92f),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -384,7 +385,7 @@ fun SubtitleOnlineSearchView(
                                     Text(
                                         text = result.title,
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White,
+                                        color = panelInk.primaryText,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -400,19 +401,19 @@ fun SubtitleOnlineSearchView(
                                         Text(
                                             text = "• ${result.provider.label}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.72f)
+                                            color = panelInk.secondaryText
                                         )
                                         Text(
                                             text = "• ${result.format.uppercase()}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.58f)
+                                            color = panelInk.mutedText
                                         )
                                     }
                                     if (result.releaseInfo.isNotBlank() && result.releaseInfo != result.title) {
                                         Text(
                                             text = result.releaseInfo,
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                            color = Color.White.copy(alpha = 0.56f),
+                                            color = panelInk.mutedText,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -458,7 +459,7 @@ fun SubtitleOnlineSearchView(
                                         Text(
                                             text = "Downloading subtitle...",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White.copy(alpha = 0.78f)
+                                            color = panelInk.secondaryText
                                         )
                                     }
                                 } else {
@@ -501,7 +502,7 @@ fun SubtitleOnlineSearchView(
                 Text(
                     text = "No matching ${selectedLang.label} subtitles found. Try editing the title or switching language.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.74f),
+                    color = panelInk.secondaryText,
                     modifier = Modifier.padding(12.dp)
                 )
             }
@@ -514,7 +515,7 @@ fun SubtitleOnlineSearchView(
                 Text(
                     text = "Search once across enabled subtitle providers, then assign any result directly to Primary or Secondary. Downloaded subtitles are cached and reusable across both slots.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = panelInk.secondaryText,
                     modifier = Modifier.padding(12.dp)
                 )
             }
@@ -541,13 +542,13 @@ fun SubtitleOnlineSearchView(
                             Icon(
                                 imageVector = Icons.Rounded.Info,
                                 contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.60f),
+                                tint = panelInk.mutedIconTint,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = note,
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = Color.White.copy(alpha = 0.68f)
+                                color = panelInk.secondaryText
                             )
                         }
                     }
@@ -567,13 +568,14 @@ private fun OnlineSlotAssignButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
         modifier = modifier
             .height(34.dp)
             .clip(RoundedCornerShape(50))
-            .background(if (assigned) primary else Color.White.copy(alpha = 0.10f))
+            .background(if (assigned) primary else panelInk.chipBg)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp)
     ) {
@@ -590,7 +592,7 @@ private fun OnlineSlotAssignButton(
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 11.sp
             ),
-            color = if (assigned) onPrimary else Color.White,
+            color = if (assigned) onPrimary else panelInk.primaryText,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

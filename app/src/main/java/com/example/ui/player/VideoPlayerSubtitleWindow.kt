@@ -402,12 +402,15 @@ fun VideoPlayerSubtitleWindow(
                             } else {
                                 secondaryStyle
                             }
+                            val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
                             SubtitleColorPickerView(
                                 slot = page.slot,
                                 style = activeStyle,
                                 initialProperty = page.initialProperty,
                                 sectionCardBg = sectionCardBg,
-                                onUpdateStyle = { updated -> onUpdateStyle(page.slot, updated) }
+                                onUpdateStyle = { updated -> onUpdateStyle(page.slot, updated) },
+                                onSurfaceColor = panelInk.primaryText,
+                                inputContainerBg = panelInk.inputBg
                             )
                         }
                     }
@@ -427,6 +430,7 @@ private fun DuplicateSubtitleAssignmentBanner(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     Surface(
         color = primary.copy(alpha = 0.16f),
         shape = RoundedCornerShape(14.dp),
@@ -448,7 +452,7 @@ private fun DuplicateSubtitleAssignmentBanner(
             Text(
                 text = "\"${prompt.sourceLabel}\" is already selected in the opposite subtitle slot. Assign it to ${prompt.targetSlot.label} as well?",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.88f)
+                color = panelInk.primaryText.copy(alpha = 0.88f)
             )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -460,14 +464,14 @@ private fun DuplicateSubtitleAssignmentBanner(
                         .weight(1f)
                         .height(34.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.12f))
+                        .background(panelInk.chipBg)
                         .clickable(role = Role.Button, onClick = onDismiss)
                         .testTag("duplicate_subtitle_cancel")
                 ) {
                     Text(
                         text = "Cancel",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White
+                        color = panelInk.primaryText
                     )
                 }
                 Box(
@@ -499,6 +503,7 @@ private fun SubtitleWindowHeader(
     onOpenColorPicker: (SubtitleSlot, SubtitleRootTab) -> Unit,
     onClose: () -> Unit
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
@@ -513,7 +518,7 @@ private fun SubtitleWindowHeader(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Back",
-                    tint = Color.White,
+                    tint = panelInk.iconTint,
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -541,7 +546,7 @@ private fun SubtitleWindowHeader(
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp
                 ),
-                color = Color.White,
+                color = panelInk.primaryText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -602,7 +607,7 @@ private fun SubtitleWindowHeader(
             Icon(
                 imageVector = Icons.Rounded.Close,
                 contentDescription = "Close Subtitles",
-                tint = Color.White.copy(alpha = 0.85f),
+                tint = panelInk.mutedIconTint,
                 modifier = Modifier.size(19.dp)
             )
         }
@@ -617,6 +622,7 @@ private fun SubtitleThreePillNavigation(
     onPrimary: Color,
     onSelectTab: (SubtitleRootTab) -> Unit
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     Surface(
         color = sectionCardBg,
         shape = RoundedCornerShape(50),
@@ -650,7 +656,7 @@ private fun SubtitleThreePillNavigation(
                             fontSize = 11.5.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                         ),
-                        color = if (selected) onPrimary else Color.White.copy(alpha = 0.82f),
+                        color = if (selected) onPrimary else panelInk.primaryText.copy(alpha = 0.82f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -682,6 +688,7 @@ private fun SubtitleTrackManagementPage(
     onOpenSearchOnline: () -> Unit,
     onOpenEditor: () -> Unit
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     val slotKey = slot.name.lowercase()
     val isDisabled = !enabled || source is SubtitleSource.None
     val oppositeIdentity = if (oppositeEnabled) oppositeSource.stableIdentityKey() else ""
@@ -715,7 +722,7 @@ private fun SubtitleTrackManagementPage(
                         Icon(
                             imageVector = VishIcons.SubtitlesOff,
                             contentDescription = null,
-                            tint = if (isDisabled) primary else Color.White.copy(alpha = 0.64f),
+                            tint = if (isDisabled) primary else panelInk.mutedIconTint,
                             modifier = Modifier.size(17.dp)
                         )
                     },
@@ -739,14 +746,14 @@ private fun SubtitleTrackManagementPage(
                             Text(
                                 text = source.label,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (isExternalActive) primary else Color.White,
+                                color = if (isExternalActive) primary else panelInk.primaryText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "External • ${source.cueCount} cues${if (source.isAssSsa) " • ASS/SSA" else ""}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = Color.White.copy(alpha = 0.65f)
+                                color = panelInk.secondaryText
                             )
                         }
                         if (isExternalActive) {
@@ -767,7 +774,7 @@ private fun SubtitleTrackManagementPage(
                             Icon(
                                 imageVector = VishIcons.DeleteOutline,
                                 contentDescription = "Remove external subtitle",
-                                tint = Color.White.copy(alpha = 0.72f),
+                                tint = panelInk.mutedIconTint,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -782,7 +789,7 @@ private fun SubtitleTrackManagementPage(
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = Color.White.copy(alpha = 0.50f),
+                        color = panelInk.mutedText,
                         modifier = Modifier.padding(start = 10.dp, top = 6.dp, bottom = 2.dp)
                     )
                     embeddedTracks.forEach { track ->
@@ -821,7 +828,7 @@ private fun SubtitleTrackManagementPage(
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = Color.White.copy(alpha = 0.50f),
+                        color = panelInk.mutedText,
                         modifier = Modifier.padding(start = 10.dp, top = 6.dp, bottom = 2.dp)
                     )
                     downloadedSubtitles.forEach { item ->
@@ -849,13 +856,13 @@ private fun SubtitleTrackManagementPage(
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = if (isItemSelected) FontWeight.SemiBold else FontWeight.Medium
                                         ),
-                                        color = if (isItemSelected) primary else Color.White,
+                                        color = if (isItemSelected) primary else panelInk.primaryText,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
                                     Surface(
-                                        color = if (isItemSelected) primary.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.12f),
+                                        color = if (isItemSelected) primary.copy(alpha = 0.24f) else panelInk.chipBg,
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
                                         Text(
@@ -864,19 +871,19 @@ private fun SubtitleTrackManagementPage(
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             ),
-                                            color = if (isItemSelected) primary else Color.White.copy(alpha = 0.85f),
+                                            color = if (isItemSelected) primary else panelInk.primaryText.copy(alpha = 0.85f),
                                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                         )
                                     }
                                     if (inOpposite) {
                                         Surface(
-                                            color = Color.White.copy(alpha = 0.12f),
+                                            color = panelInk.chipBg,
                                             shape = RoundedCornerShape(6.dp)
                                         ) {
                                             Text(
                                                 text = "In $oppositeSlotLabel",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                                color = Color.White.copy(alpha = 0.78f),
+                                                color = panelInk.secondaryText,
                                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                             )
                                         }
@@ -885,7 +892,7 @@ private fun SubtitleTrackManagementPage(
                                 Text(
                                     text = "${item.providerName} • ${item.format.uppercase()} • ${item.cueCount} cues",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    color = Color.White.copy(alpha = 0.62f),
+                                    color = panelInk.secondaryText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -907,7 +914,7 @@ private fun SubtitleTrackManagementPage(
                                 Icon(
                                     imageVector = VishIcons.DeleteOutline,
                                     contentDescription = "Delete downloaded subtitle",
-                                    tint = Color.White.copy(alpha = 0.62f),
+                                    tint = panelInk.mutedIconTint,
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
@@ -919,7 +926,7 @@ private fun SubtitleTrackManagementPage(
                     Text(
                         text = "No embedded or downloaded subtitles yet. Add an external file or tap Search Online below.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.62f),
+                        color = panelInk.secondaryText,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                     )
                 }
@@ -975,14 +982,14 @@ private fun SubtitleTrackManagementPage(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.10f))
+                        .background(panelInk.chipBg)
                         .clickable(role = Role.Button, onClick = onOpenSearchOnline)
                         .testTag("subtitle_${slotKey}_action_search_online")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = "Search Online Subtitles",
-                        tint = Color.White,
+                        tint = panelInk.iconTint,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -1068,6 +1075,7 @@ private fun SubtitleSlotSyncCard(
     onSetDelay: (Long) -> Unit,
     onResetDelay: () -> Unit
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     val slotKey = slot.name.lowercase()
     val trackSummary = when {
         !enabled || source is SubtitleSource.None -> "Inactive"
@@ -1098,12 +1106,12 @@ private fun SubtitleSlotSyncCard(
                     Text(
                         text = "${slot.label} Sync",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White
+                        color = panelInk.primaryText
                     )
                     Text(
                         text = trackSummary,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = Color.White.copy(alpha = 0.62f),
+                        color = panelInk.secondaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1126,7 +1134,7 @@ private fun SubtitleSlotSyncCard(
                 colors = SliderDefaults.colors(
                     thumbColor = primary,
                     activeTrackColor = primary,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                    inactiveTrackColor = panelInk.sliderInactiveTrack
                 ),
                 modifier = Modifier.testTag("subtitle_sync_slider_$slotKey")
             )
@@ -1189,6 +1197,7 @@ private fun SubtitleTrackOptionRow(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1213,14 +1222,14 @@ private fun SubtitleTrackOptionRow(
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                     ),
-                    color = if (selected) primary else Color.White,
+                    color = if (selected) primary else panelInk.primaryText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 if (!languageBadge.isNullOrBlank()) {
                     Surface(
-                        color = if (selected) primary.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.12f),
+                        color = if (selected) primary.copy(alpha = 0.24f) else panelInk.chipBg,
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
@@ -1229,20 +1238,20 @@ private fun SubtitleTrackOptionRow(
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.SemiBold
                             ),
-                            color = if (selected) primary else Color.White.copy(alpha = 0.85f),
+                            color = if (selected) primary else panelInk.primaryText.copy(alpha = 0.85f),
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                         )
                     }
                 }
                 if (!secondaryTag.isNullOrBlank()) {
                     Surface(
-                        color = Color.White.copy(alpha = 0.12f),
+                        color = panelInk.chipBg,
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
                             text = secondaryTag,
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                            color = Color.White.copy(alpha = 0.78f),
+                            color = panelInk.secondaryText,
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                         )
                     }
@@ -1251,7 +1260,7 @@ private fun SubtitleTrackOptionRow(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                color = Color.White.copy(alpha = 0.62f),
+                color = panelInk.secondaryText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

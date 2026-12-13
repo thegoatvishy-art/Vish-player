@@ -18,13 +18,16 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,8 +84,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
@@ -628,13 +635,12 @@ fun LibraryScreen(
                                 },
                                 title = {
                                     Column {
-                                        Text(
-                                            text = stringResource(R.string.brand_title),
-                                            style = MaterialTheme.typography.titleLarge.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                letterSpacing = 1.6.sp
-                                            ),
-                                            color = MaterialTheme.colorScheme.primary
+                                        SwipeableBrandTitleThemeSwitcher(
+                                            currentThemeMode = uiState.preferences.themeMode,
+                                            reducedMotion = reducedMotion,
+                                            onSelectThemeMode = { nextMode ->
+                                                viewModel.setThemeMode(nextMode)
+                                            }
                                         )
                                         if (isUnifiedSearchOpen) {
                                             Text(
@@ -1577,3 +1583,135 @@ private fun MinimalLibraryEmptyState(
         }
     }
 }
+
+/**
+ * Cycles [com.example.data.model.ThemeMode] forward (swipe left) or backward (swipe right)
+ * across all available app themes (System, Light, Dark, AMOLED Black).
+ */
+fun cycleThemeMode(
+    current: com.example.data.model.ThemeMode,
+    swipeLeft: Boolean
+): com.example.data.model.ThemeMode {
+    val entries = com.example.data.model.ThemeMode.entries
+    val idx = entries.indexOf(current).coerceAtLeast(0)
+    val delta = if (swipeLeft) 1 else -1
+    val nextIdx = (idx + delta + entries.size) % entries.size
+    return entries[nextIdx]
+}
+
+@Composable
+fun SwipeableBrandTitleThemeSwitcher(
+    currentThemeMode: com.example.data.model.ThemeMode,
+    reducedMotion: Boolean,
+    onSelectThemeMode: (com.example.data.model.ThemeMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    val hostView = LocalView.current
+    val hapticsEnabled = com.example.ui.theme.LocalHapticsEnabled.current
+    var liveDragOffsetPx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var lastSwipeDirection by remember { androidx.compose.runtime.mutableIntStateOf(1) }
+    var activeTransitionLabel by remember { mutableStateOf<String?>(null) }
+    var transitionSeq by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val latestTheme by androidx.compose.runtime.rememberUpdatedState(currentThemeMode)
+    val latestHapticsEnabled by androidx.compose.runtime.rememberUpdatedState(hapticsEnabled)
+    val latestOnSelect by androidx.compose.runtime.rememberUpdatedState(onSelectThemeMode)
+
+    LaunchedEffect(transitionSeq) {
+        if (transitionSeq > 0) {
+            kotlinx.coroutines.delay(1100L)
+            activeTransitionLabel = null
+        }
+    }
+
+    val displayText = activeTransitionLabel ?: stringResource(R.string.brand_title)
+
+    Box(
+        contentAlignment = Alignment.CenterStart,
+        modifier = modifier
+            .widthIn(min = 120.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .testTag("brand_title_theme_switcher")
+            .pointerInput(Unit) {
+                val thresholdPx = 16.dp.toPx()
+                val flickEndThresholdPx = 10.dp.toPx()
+                var accumX = 0f
+                var triggeredInGesture = false
+                fun commitSwipe(swipeLeft: Boolean) {
+                    triggeredInGesture = true
+                    lastSwipeDirection = if (swipeLeft) 1 else -1
+                    val nextMode = cycleThemeMode(latestTheme, swipeLeft = swipeLeft)
+                    activeTransitionLabel = nextMode.label
+                    transitionSeq += 1
+                    com.example.ui.components.performVolumeBrightnessStepHaptic(
+                        view = hostView,
+                        composeHaptics = haptics,
+                        hapticsEnabled = latestHapticsEnabled,
+                        isBoundary = true
+                    )
+                    latestOnSelect(nextMode)
+                    liveDragOffsetPx = 0f
+                }
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        accumX = 0f
+                        triggeredInGesture = false
+                        liveDragOffsetPx = 0f
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        accumX += dragAmount
+                        liveDragOffsetPx = (accumX * 0.30f).coerceIn(-22f, 22f)
+                        if (!triggeredInGesture && kotlin.math.abs(accumX) >= thresholdPx) {
+                            commitSwipe(swipeLeft = accumX < 0f)
+                        }
+                    },
+                    onDragEnd = {
+                        if (!triggeredInGesture && kotlin.math.abs(accumX) >= flickEndThresholdPx) {
+                            commitSwipe(swipeLeft = accumX < 0f)
+                        }
+                        liveDragOffsetPx = 0f
+                    },
+                    onDragCancel = {
+                        liveDragOffsetPx = 0f
+                    }
+                )
+            }
+            .graphicsLayer {
+                translationX = liveDragOffsetPx
+            }
+            .padding(vertical = 6.dp, horizontal = 4.dp)
+    ) {
+        AnimatedContent(
+            targetState = displayText to transitionSeq,
+            transitionSpec = {
+                if (reducedMotion) {
+                    fadeIn(snap()) togetherWith fadeOut(snap())
+                } else {
+                    val dir = lastSwipeDirection
+                    (slideInHorizontally(
+                        animationSpec = tween(durationMillis = 240)
+                    ) { fullWidth -> dir * (fullWidth / 2).coerceAtLeast(36) } +
+                        fadeIn(animationSpec = tween(durationMillis = 200))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = tween(durationMillis = 200)
+                        ) { fullWidth -> -dir * (fullWidth / 2).coerceAtLeast(36) } +
+                            fadeOut(animationSpec = tween(durationMillis = 160)))
+                }
+            },
+            label = "brand_title_theme_slide"
+        ) { (label, _) ->
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.6.sp
+                ),
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -46,16 +47,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
@@ -98,15 +103,21 @@ fun SettingsScreen(
         PlayerPreferences.MIN_SETTINGS_CARD_WIDTH_SCALE,
         PlayerPreferences.MAX_SETTINGS_CARD_WIDTH_SCALE
     )
-    val colorIntensity = prefs.settingsCardColorIntensity.coerceIn(
+    val cardColorIntensity = prefs.settingsCardColorIntensity.coerceIn(
         PlayerPreferences.MIN_SETTINGS_CARD_COLOR_INTENSITY,
         PlayerPreferences.MAX_SETTINGS_CARD_COLOR_INTENSITY
+    )
+    val backgroundColorIntensity = prefs.settingsBackgroundColorIntensity.coerceIn(
+        PlayerPreferences.MIN_SETTINGS_BACKGROUND_COLOR_INTENSITY,
+        PlayerPreferences.MAX_SETTINGS_BACKGROUND_COLOR_INTENSITY
     )
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showCardsCustomizer by rememberSaveable { mutableStateOf(false) }
     val searchResults = remember(searchQuery) { SettingsSearchIndex.search(searchQuery) }
     val isSearching = searchQuery.isNotBlank()
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     BackHandler(enabled = isSearching) {
         searchQuery = ""
@@ -121,32 +132,64 @@ fun SettingsScreen(
         }
     }
 
-    // Derived live tile geometry matching Look 1 compact proportions at default (BENTO, 1.0x)
+    // Boosted live tile geometry: full 50%..100% height & width intensity responsiveness
     val compactFactor = if (stylePreset == SettingsCardStylePreset.COMPACT) 0.86f else 1.0f
     val tileGapDp: Dp = if (stylePreset == SettingsCardStylePreset.COMPACT) 8.dp else 10.dp
-    val stackedHeightDp: Dp = (86f * compactFactor * heightScale).dp.coerceIn(68.dp, 142.dp)
+    val stackedHeightDp: Dp = (98f * compactFactor * heightScale).dp.coerceIn(60.dp, 200.dp)
     val heroHeightDp: Dp = (stackedHeightDp * 2) + tileGapDp
-    val wideBannerHeightDp: Dp = (70f * compactFactor * heightScale).dp.coerceIn(58.dp, 120.dp)
+    val wideBannerHeightDp: Dp = (84f * compactFactor * heightScale).dp.coerceIn(58.dp, 178.dp)
     val pairedHeightDp: Dp = when (stylePreset) {
-        SettingsCardStylePreset.SQUARE -> (138f * heightScale).dp.coerceIn(100.dp, 204.dp)
-        SettingsCardStylePreset.RECTANGLE -> (74f * heightScale).dp.coerceIn(62.dp, 120.dp)
-        SettingsCardStylePreset.COMPACT -> (80f * heightScale).dp.coerceIn(66.dp, 126.dp)
-        SettingsCardStylePreset.BENTO -> (90f * heightScale).dp.coerceIn(70.dp, 146.dp)
+        SettingsCardStylePreset.SQUARE -> (150f * heightScale).dp.coerceIn(92.dp, 280.dp)
+        SettingsCardStylePreset.RECTANGLE -> (86f * heightScale).dp.coerceIn(58.dp, 172.dp)
+        SettingsCardStylePreset.COMPACT -> (92f * heightScale).dp.coerceIn(62.dp, 184.dp)
+        SettingsCardStylePreset.BENTO -> (104f * heightScale).dp.coerceIn(66.dp, 208.dp)
     }
-    val capsuleHeightDp: Dp = (54f * compactFactor * heightScale).dp.coerceIn(48.dp, 88.dp)
+    val capsuleHeightDp: Dp = (62f * compactFactor * heightScale).dp.coerceIn(48.dp, 126.dp)
     val tileBadgeDp: Dp = if (stylePreset == SettingsCardStylePreset.COMPACT) 36.dp else 40.dp
     val tileIconDp: Dp = if (stylePreset == SettingsCardStylePreset.COMPACT) 17.dp else 19.dp
+    val widthProgress = ((widthScale - PlayerPreferences.MIN_SETTINGS_CARD_WIDTH_SCALE) /
+        (PlayerPreferences.MAX_SETTINGS_CARD_WIDTH_SCALE - PlayerPreferences.MIN_SETTINGS_CARD_WIDTH_SCALE))
+        .coerceIn(0f, 1f)
+    val listHorizontalPadding: Dp = lerpDp(22.dp, 6.dp, widthProgress)
 
-    val canvasColor = rememberLook1CanvasColor(colorIntensity)
-    val heroCardColors = rememberLook1HeroTileColors(colorIntensity)
-    val standardCardColors = rememberLook1StandardTileColors(colorIntensity)
-    val featuredBannerColors = rememberLook1FeaturedBannerColors(colorIntensity)
+    // Strictly decoupled: background intensity ONLY tints canvas; card color intensity ONLY tints cards
+    val canvasColor = rememberLook1CanvasColor(backgroundColorIntensity)
+    val heroCardColors = rememberLook1HeroTileColors(cardColorIntensity)
+    val standardCardColors = rememberLook1StandardTileColors(cardColorIntensity)
+    val featuredBannerColors = rememberLook1FeaturedBannerColors(cardColorIntensity)
     val updateHighlightColors = rememberLook1HighlightBannerColors()
 
     ProvideSettingsSurfaceStyleMetrics(preferences = prefs) {
         Scaffold(
             containerColor = canvasColor,
-            contentWindowInsets = WindowInsets.safeDrawing
+            contentWindowInsets = WindowInsets.safeDrawing,
+            bottomBar = {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    SettingsBottomAppleDockBar(
+                        query = searchQuery,
+                        showCardsCustomizer = showCardsCustomizer,
+                        containerColor = standardCardColors.containerTop,
+                        focusRequester = searchFocusRequester,
+                        onOpenCustomizer = { showCardsCustomizer = true },
+                        onQueryChange = { searchQuery = it },
+                        onClear = { searchQuery = "" },
+                        onFocusSearch = {
+                            searchFocusRequester.requestFocus()
+                            keyboardController?.show()
+                        },
+                        modifier = Modifier
+                            .widthIn(max = 600.dp)
+                            .fillMaxWidth()
+                    )
+                }
+            }
         ) { innerPadding ->
             Box(
                 contentAlignment = Alignment.TopCenter,
@@ -156,92 +199,49 @@ fun SettingsScreen(
             ) {
                 LazyColumn(
                     contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
+                        start = listHorizontalPadding,
+                        end = listHorizontalPadding,
                         top = 8.dp,
-                        bottom = 32.dp
+                        bottom = 20.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(tileGapDp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxSize()
                         .widthIn(max = 660.dp)
-                        .navigationBarsPadding()
                         .testTag("settings_home_list")
                 ) {
-                    // Top bar: Back arrow + bold Outfit "Settings" on left, Cards Settings tune button on right
+                    // Clean top bar: Back arrow + bold Outfit "Settings" (search & customization moved to bottom dock)
                     item(key = "settings_header") {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = (16.dp - listHorizontalPadding).coerceAtLeast(0.dp))
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("settings_back_button")
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    IconButton(
-                                        onClick = onBack,
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("settings_back_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                            contentDescription = stringResource(R.string.action_back),
-                                            tint = MaterialTheme.colorScheme.onBackground,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                    }
-
-                                    Text(
-                                        text = stringResource(R.string.settings_title),
-                                        fontFamily = OutfitFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 27.sp,
-                                        lineHeight = 32.sp,
-                                        letterSpacing = (-0.4).sp,
-                                        color = MaterialTheme.colorScheme.onBackground
-                                    )
-                                }
-
-                                Surface(
-                                    onClick = { showCardsCustomizer = true },
-                                    shape = CircleShape,
-                                    color = if (showCardsCustomizer) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        standardCardColors.containerTop
-                                    },
-                                    border = null,
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .testTag("settings_cards_customizer_button")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = VishIcons.Tune,
-                                            contentDescription = "Cards settings",
-                                            tint = if (showCardsCustomizer) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            },
-                                            modifier = Modifier.size(21.dp)
-                                        )
-                                    }
-                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = stringResource(R.string.action_back),
+                                    tint = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.size(24.dp)
+                                )
                             }
 
-                            SettingsSearchBar(
-                                query = searchQuery,
-                                containerColor = standardCardColors.containerTop,
-                                onQueryChange = { searchQuery = it },
-                                onClear = { searchQuery = "" }
+                            Text(
+                                text = stringResource(R.string.settings_title),
+                                fontFamily = OutfitFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 27.sp,
+                                lineHeight = 32.sp,
+                                letterSpacing = (-0.4).sp,
+                                color = MaterialTheme.colorScheme.onBackground
                             )
                         }
                     }
@@ -734,6 +734,7 @@ fun SettingsScreen(
                 onWidthScaleChange = { viewModel.setSettingsCardWidthScale(it) },
                 onCornerRadiusChange = { viewModel.setSettingsCardsCornerRadiusDp(it) },
                 onColorIntensityChange = { viewModel.setSettingsCardColorIntensity(it) },
+                onBackgroundColorIntensityChange = { viewModel.setSettingsBackgroundColorIntensity(it) },
                 onReset = { viewModel.resetSettingsCardsCustomization() }
             )
         }
@@ -742,20 +743,21 @@ fun SettingsScreen(
 
 /**
  * Canvas color tuned to always maintain unmistakable contrast behind tile cards across
- * Light Mode, Dark Mode, AMOLED Black, and any user-selected background color intensity (0..1).
+ * Light Mode, Dark Mode, AMOLED Black, driven strictly by [backgroundColorIntensity] (0..1)
+ * without ever altering the Settings cards themselves.
  */
 @Composable
-private fun rememberLook1CanvasColor(colorIntensity: Float): Color {
+private fun rememberLook1CanvasColor(backgroundColorIntensity: Float): Color {
     val scheme = MaterialTheme.colorScheme
     val isAmoled = LocalIsAmoledBlack.current
     if (isAmoled) return Color.Black
     val isDark = scheme.background.luminance() < 0.35f
     return if (isDark) {
-        lerp(scheme.surfaceContainerLowest, Color.Black, 0.42f).copy(alpha = 1f)
+        val baseDark = lerp(scheme.surfaceContainerLowest, Color.Black, 0.42f)
+        lerp(baseDark, scheme.primaryContainer, backgroundColorIntensity * 0.36f).copy(alpha = 1f)
     } else {
-        // In Light Mode, deepen canvas softly as card tint intensity rises so cards NEVER merge
-        val baseTint = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.26f + colorIntensity * 0.24f)
-        val extraDepth = if (colorIntensity > 0.55f) ((colorIntensity - 0.55f) / 0.45f) * 0.12f else 0.06f
+        val baseTint = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.12f + backgroundColorIntensity * 0.56f)
+        val extraDepth = backgroundColorIntensity * 0.14f
         lerp(baseTint, scheme.primary, extraDepth).copy(alpha = 1f)
     }
 }
@@ -786,8 +788,7 @@ private fun rememberLook1HeroTileColors(colorIntensity: Float): ExpressiveTileCo
             borderColor = Color.Transparent
         )
         else -> {
-            // Crisp white at 0..45% intensity (exact Look 1 Light), rich pastel tint above 45%
-            val cardTint = ((colorIntensity - 0.45f).coerceAtLeast(0f) / 0.55f) * 0.34f
+            val cardTint = (colorIntensity * 0.68f).coerceIn(0f, 0.72f)
             val fill = lerp(Color.White, scheme.primaryContainer, cardTint).copy(alpha = 1f)
             ExpressiveTileColors(
                 containerTop = fill,
@@ -828,7 +829,7 @@ private fun rememberLook1StandardTileColors(colorIntensity: Float): ExpressiveTi
             borderColor = Color.Transparent
         )
         else -> {
-            val cardTint = ((colorIntensity - 0.45f).coerceAtLeast(0f) / 0.55f) * 0.30f
+            val cardTint = (colorIntensity * 0.62f).coerceIn(0f, 0.68f)
             val fill = lerp(Color.White, scheme.primaryContainer, cardTint).copy(alpha = 1f)
             ExpressiveTileColors(
                 containerTop = fill,
@@ -914,69 +915,141 @@ private fun rememberLook1HighlightBannerColors(): ExpressiveTileColors {
 }
 
 @Composable
-private fun SettingsSearchBar(
+private fun SettingsBottomAppleDockBar(
     query: String,
+    showCardsCustomizer: Boolean,
     containerColor: Color,
+    focusRequester: FocusRequester,
+    onOpenCustomizer: () -> Unit,
     onQueryChange: (String) -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    onFocusSearch: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = containerColor,
-        border = null,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .testTag("settings_search_bar")
+    val dockSurfaceColor = containerColor.copy(alpha = 0.96f)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier.testTag("settings_bottom_dock_bar")
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        // Left circular customization icon (Tune)
+        Surface(
+            onClick = onOpenCustomizer,
+            shape = CircleShape,
+            color = if (showCardsCustomizer) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                dockSurfaceColor
+            },
+            shadowElevation = 6.dp,
+            tonalElevation = 2.dp,
+            border = null,
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp)
+                .size(48.dp)
+                .testTag("settings_cards_customizer_button")
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp)
-            )
-            Box(modifier = Modifier.weight(1f)) {
-                if (query.isEmpty()) {
-                    Text(
-                        text = "Search settings...",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_search_input")
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = VishIcons.Tune,
+                    contentDescription = "Cards settings",
+                    tint = if (showCardsCustomizer) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier.size(21.dp)
                 )
             }
-            AnimatedVisibility(visible = query.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
-                IconButton(
-                    onClick = onClear,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag("settings_search_clear")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Clear search",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+        }
+
+        // Center floating search bar pill
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = dockSurfaceColor,
+            shadowElevation = 6.dp,
+            tonalElevation = 2.dp,
+            border = null,
+            modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .testTag("settings_search_bar")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp)
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Search settings...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                            .testTag("settings_search_input")
                     )
                 }
+                AnimatedVisibility(visible = query.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
+                    IconButton(
+                        onClick = onClear,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("settings_search_clear")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Right circular search icon button
+        Surface(
+            onClick = onFocusSearch,
+            shape = CircleShape,
+            color = if (query.isNotEmpty()) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                dockSurfaceColor
+            },
+            shadowElevation = 6.dp,
+            tonalElevation = 2.dp,
+            border = null,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("settings_bottom_search_button")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = "Search settings",
+                    tint = if (query.isNotEmpty()) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier.size(21.dp)
+                )
             }
         }
     }

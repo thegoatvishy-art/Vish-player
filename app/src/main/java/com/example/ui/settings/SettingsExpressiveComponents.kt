@@ -558,18 +558,21 @@ fun IndependentCornerRadiusControlsContent(
     onMusicPlayerRadiusChange: (Int) -> Unit,
     onMiniPlayerRadiusChange: (Int) -> Unit,
     onVideoPlayerControlsRadiusChange: (Int) -> Unit,
-    reducedMotion: Boolean = false
+    reducedMotion: Boolean = false,
+    includeSettingsCardsRadius: Boolean = true
 ) {
-    CompactSettingsSliderRow(
-        title = "Settings Cards Radius",
-        subtitle = "Adjusts ONLY the Settings home category cards",
-        valueLabel = "${preferences.settingsCardsCornerRadiusDp} dp",
-        value = preferences.settingsCardsCornerRadiusDp.toFloat(),
-        valueRange = PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP.toFloat()..PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP.toFloat(),
-        onValueChange = { onSettingsCardsRadiusChange(it.roundToInt()) },
-        reducedMotion = reducedMotion,
-        sliderTestTag = "settings_cards_radius_slider"
-    )
+    if (includeSettingsCardsRadius) {
+        CompactSettingsSliderRow(
+            title = "Settings Cards Radius",
+            subtitle = "Adjusts ONLY the Settings home category cards",
+            valueLabel = "${preferences.settingsCardsCornerRadiusDp} dp",
+            value = preferences.settingsCardsCornerRadiusDp.toFloat(),
+            valueRange = PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP.toFloat()..PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP.toFloat(),
+            onValueChange = { onSettingsCardsRadiusChange(it.roundToInt()) },
+            reducedMotion = reducedMotion,
+            sliderTestTag = "settings_cards_radius_slider"
+        )
+    }
 
     CompactSettingsSliderRow(
         title = "Settings Layout Radius",

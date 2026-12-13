@@ -501,7 +501,7 @@ fun VishCustomSeekBarPreviewTrack(
     bufferedColor: Color = activeColor.copy(alpha = 0.45f),
     inactiveColor: Color = Color.White.copy(alpha = 0.22f),
     thumbColor: Color = VishSeekBarPreviewPalette.RoundedThumbWhite,
-    isLiquidGlass: Boolean = LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS,
+    isLiquidGlass: Boolean = false,
     height: Dp = 28.dp,
     modifier: Modifier = Modifier
 ) {
@@ -548,7 +548,7 @@ fun VishCustomSeekBar(
     bufferedColor: Color = activeColor.copy(alpha = 0.42f),
     inactiveColor: Color = activeColor.copy(alpha = 0.22f),
     thumbColor: Color = Color.White,
-    isLiquidGlass: Boolean = LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS,
+    isLiquidGlass: Boolean = false,
     onValueChangeStarted: (() -> Unit)? = null,
     onValueChangeFinished: (() -> Unit)? = null,
     onValueChangeCancelled: (() -> Unit)? = null,

@@ -163,7 +163,7 @@ fun VishLiquidGlassSlider(
             bufferedColor = bufferedTrackColor,
             inactiveColor = inactiveTrackColor,
             thumbColor = Color.White,
-            isLiquidGlass = isGlass,
+            isLiquidGlass = false,
             onValueChangeStarted = onValueChangeStarted,
             onValueChangeFinished = onValueChangeFinished,
             onValueChangeCancelled = onValueChangeCancelled,

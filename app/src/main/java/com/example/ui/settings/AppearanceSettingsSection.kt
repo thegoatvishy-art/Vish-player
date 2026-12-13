@@ -331,7 +331,7 @@ fun AppearanceSettingsSection(
         // 4. Independent Corner Radius Controls ↓
         ExpandableSettingsSection(
             title = "Corner Radius",
-            subtitle = "Cards ${prefs.settingsCardsCornerRadiusDp}dp • Layout ${prefs.settingsLayoutCornerRadiusDp}dp • Dock ${prefs.mainDockAppearance.cornerRadiusDp}dp",
+            subtitle = "Layout ${prefs.settingsLayoutCornerRadiusDp}dp • Dock ${prefs.mainDockAppearance.cornerRadiusDp}dp",
             icon = VishIcons.DockView,
             initiallyExpanded = false,
             reducedMotion = reducedMotion,
@@ -346,7 +346,8 @@ fun AppearanceSettingsSection(
                 onMusicPlayerRadiusChange = { viewModel.setMusicPlayerCornerRadiusDp(it) },
                 onMiniPlayerRadiusChange = { viewModel.setMiniPlayerCornerRadiusDp(it) },
                 onVideoPlayerControlsRadiusChange = { viewModel.setVideoPlayerControlsCornerRadiusDp(it) },
-                reducedMotion = reducedMotion
+                reducedMotion = reducedMotion,
+                includeSettingsCardsRadius = false
             )
         }
 

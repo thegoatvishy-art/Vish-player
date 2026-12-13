@@ -49,6 +49,7 @@ fun SettingsCardsCustomizerSheet(
     onWidthScaleChange: (Float) -> Unit,
     onCornerRadiusChange: (Int) -> Unit,
     onColorIntensityChange: (Float) -> Unit,
+    onBackgroundColorIntensityChange: (Float) -> Unit = {},
     onReset: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -117,7 +118,7 @@ fun SettingsCardsCustomizerSheet(
                 )
             }
 
-            // 2. Vertical Resize (Card Height)
+            // 2. Vertical Resize (Card Height) — boosted full-range height scaling
             CompactSettingsSliderRow(
                 title = "Card Height",
                 subtitle = "Resize tiles taller or shorter",
@@ -129,7 +130,7 @@ fun SettingsCardsCustomizerSheet(
                 sliderTestTag = "settings_card_height_slider"
             )
 
-            // 3. Horizontal Resize (Card Width)
+            // 3. Horizontal Resize (Card Width) — boosted full-range width scaling
             CompactSettingsSliderRow(
                 title = "Card Width",
                 subtitle = "Adjust tile width horizontally",
@@ -153,10 +154,22 @@ fun SettingsCardsCustomizerSheet(
                 sliderTestTag = "settings_card_customizer_radius_slider"
             )
 
-            // 5. Background Color Intensity (All Settings tile cards)
+            // 5. Background Color Intensity (Settings screen canvas ONLY — never applies to cards)
             CompactSettingsSliderRow(
                 title = "Background Color Intensity",
-                subtitle = "Accent color richness for all Settings cards",
+                subtitle = "Accent color richness for the Settings background only",
+                valueLabel = "${(preferences.settingsBackgroundColorIntensity * 100).roundToInt()}%",
+                value = preferences.settingsBackgroundColorIntensity,
+                valueRange = PlayerPreferences.MIN_SETTINGS_BACKGROUND_COLOR_INTENSITY..PlayerPreferences.MAX_SETTINGS_BACKGROUND_COLOR_INTENSITY,
+                onValueChange = onBackgroundColorIntensityChange,
+                reducedMotion = reducedMotion,
+                sliderTestTag = "settings_background_color_intensity_slider"
+            )
+
+            // 6. Setting Card Color Intensity (Independent tint strictly for Setting cards)
+            CompactSettingsSliderRow(
+                title = "Setting Card Color Intensity",
+                subtitle = "Accent color richness for Settings cards only",
                 valueLabel = "${(preferences.settingsCardColorIntensity * 100).roundToInt()}%",
                 value = preferences.settingsCardColorIntensity,
                 valueRange = PlayerPreferences.MIN_SETTINGS_CARD_COLOR_INTENSITY..PlayerPreferences.MAX_SETTINGS_CARD_COLOR_INTENSITY,

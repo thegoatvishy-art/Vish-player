@@ -809,25 +809,9 @@ fun WavySeekBar(
                 thumbColor = effectiveThumbColor,
                 wavePhase = wavePhaseState.value,
                 dragProgress = bloom,
-                horizontalPaddingPx = pad
+                horizontalPaddingPx = pad,
+                isLiquidGlass = false
             )
-
-            // Liquid Glass localized optical halo tracking the active thumb while scrubbing
-            if (isGlassMode && bloom > 0.02f) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.36f * bloom),
-                            activeColor.copy(alpha = 0.24f * bloom),
-                            Color.Transparent
-                        ),
-                        center = Offset(thumbX, midY),
-                        radius = (26.dp + 12.dp * bloom).toPx()
-                    ),
-                    radius = (26.dp + 12.dp * bloom).toPx(),
-                    center = Offset(thumbX, midY)
-                )
-            }
 
             // Scrub return-point marker (Koda ExpressiveScrubber)
             val markerOrigin = returnPoint?.markerOrigin

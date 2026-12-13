@@ -158,6 +158,7 @@ fun VideoPlayerControlsEditorPanel(
                 .fillMaxSize()
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
+                        val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
                         // Compact Header Row
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -176,14 +177,14 @@ fun VideoPlayerControlsEditorPanel(
                                     style = MaterialTheme.typography.titleSmall.copy(
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = Color.White,
+                                    color = panelInk.primaryText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = if (isGlass) "Liquid Glass • Live preview" else "Material UI • Live preview",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.68f),
+                                    color = panelInk.secondaryText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -193,13 +194,13 @@ fun VideoPlayerControlsEditorPanel(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .background(panelInk.chipBg)
                                     .testTag("video_controls_editor_close")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Close video controls editor",
-                                    tint = Color.White,
+                                    tint = panelInk.iconTint,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -234,7 +235,7 @@ fun VideoPlayerControlsEditorPanel(
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     // Single horizontal row: [ Material UI | Liquid Glass ]
                                     Surface(
-                                        color = Color.White.copy(alpha = 0.07f),
+                                        color = panelInk.chipBg,
                                         shape = RoundedCornerShape(14.dp),
                                         border = null,
                                         shadowElevation = 0.dp,
@@ -317,7 +318,7 @@ fun VideoPlayerControlsEditorPanel(
                                             style = MaterialTheme.typography.labelMedium.copy(
                                                 fontWeight = FontWeight.Medium
                                             ),
-                                            color = Color.White.copy(alpha = 0.88f)
+                                            color = panelInk.primaryText.copy(alpha = 0.90f)
                                         )
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -332,9 +333,9 @@ fun VideoPlayerControlsEditorPanel(
                                                 }
                                                 Surface(
                                                     color = if (selected) {
-                                                        primary.copy(alpha = 0.28f)
+                                                        primary.copy(alpha = if (panelInk.isLightSurface) 0.18f else 0.28f)
                                                     } else {
-                                                        Color.White.copy(alpha = 0.06f)
+                                                        panelInk.chipBg
                                                     },
                                                     shape = RoundedCornerShape(12.dp),
                                                     border = null,
@@ -359,7 +360,7 @@ fun VideoPlayerControlsEditorPanel(
                                                             style = MaterialTheme.typography.labelSmall.copy(
                                                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                                             ),
-                                                            color = if (selected) primary else Color.White.copy(alpha = 0.84f),
+                                                            color = if (selected) primary else panelInk.primaryText.copy(alpha = 0.84f),
                                                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                                             maxLines = 2,
                                                             overflow = TextOverflow.Ellipsis
@@ -397,7 +398,7 @@ fun VideoPlayerControlsEditorPanel(
                                             label = style.label,
                                             previewStyle = style,
                                             selected = selected,
-                                            isLiquidGlassPreview = isGlass,
+                                            isLiquidGlassPreview = false,
                                             accentColor = primary,
                                             testTag = "editor_seekbar_${style.name.lowercase()}",
                                             onClick = { onSelectCustomSeekBarStyle(style) }
@@ -613,7 +614,7 @@ fun VideoPlayerControlsEditorPanel(
                             ExpandableEditorSection(
                                 title = "Volume Boost",
                                 subtitle = if (isBoostActive) "$boostPercent% BOOST" else "100% Normal",
-                                subtitleColor = if (isBoostActive) VolumeBoostRedAccent else Color.White.copy(alpha = 0.64f),
+                                subtitleColor = if (isBoostActive) VolumeBoostRedAccent else panelInk.secondaryText,
                                 expanded = expandedSection == EditorSectionId.VOLUME_BOOST,
                                 sectionBg = sectionCardBg,
                                 reducedMotion = reducedMotion,
@@ -630,7 +631,7 @@ fun VideoPlayerControlsEditorPanel(
                                         Icon(
                                             imageVector = VishIcons.VolumeUp,
                                             contentDescription = null,
-                                            tint = if (isBoostActive) VolumeBoostRedAccent else Color.White,
+                                            tint = if (isBoostActive) VolumeBoostRedAccent else panelInk.iconTint,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(6.dp))
@@ -639,14 +640,14 @@ fun VideoPlayerControlsEditorPanel(
                                             style = MaterialTheme.typography.labelMedium.copy(
                                                 fontWeight = FontWeight.Medium
                                             ),
-                                            color = Color.White,
+                                            color = panelInk.primaryText,
                                             modifier = Modifier.weight(1f)
                                         )
                                         Surface(
                                             color = if (isBoostActive) {
                                                 VolumeBoostRedAccent.copy(alpha = 0.22f)
                                             } else {
-                                                Color.White.copy(alpha = 0.10f)
+                                                panelInk.chipBg
                                             },
                                             shape = RoundedCornerShape(8.dp)
                                         ) {
@@ -655,7 +656,7 @@ fun VideoPlayerControlsEditorPanel(
                                                 style = MaterialTheme.typography.labelSmall.copy(
                                                     fontWeight = FontWeight.Bold
                                                 ),
-                                                color = if (isBoostActive) VolumeBoostRedAccent else Color.White,
+                                                color = if (isBoostActive) VolumeBoostRedAccent else panelInk.primaryText,
                                                 modifier = Modifier
                                                     .padding(horizontal = 7.dp, vertical = 3.dp)
                                                     .testTag("editor_volume_boost_value")
@@ -698,7 +699,7 @@ fun VideoPlayerControlsEditorPanel(
                                         Text(
                                             text = "High boost may cause distortion or hearing fatigue. Swipe up at 100% volume to reveal.",
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                            color = Color.White.copy(alpha = 0.66f),
+                                            color = panelInk.secondaryText,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -747,8 +748,9 @@ fun VolumeBoostSafetyDialog(
     ) {
         val dialogShape = RoundedCornerShape(22.dp)
         val isGlass = controlsVisuals.isGlass
-        val m3Bg = Color(0xFF1F2227).copy(
-            alpha = (0.94f * controlsAppearance.opacity).coerceIn(0.78f, 0.96f)
+        val dialogInk = com.example.ui.components.rememberVideoPanelInkColors(controlsVisuals)
+        val m3Bg = (if (dialogInk.isLightSurface) Color.White else Color(0xFF1F2227)).copy(
+            alpha = (0.94f * controlsAppearance.opacity).coerceIn(0.84f, 0.98f)
         )
 
         Surface(
@@ -812,14 +814,14 @@ fun VolumeBoostSafetyDialog(
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.SemiBold
                             ),
-                            color = Color.White
+                            color = dialogInk.primaryText
                         )
                     }
 
                     Text(
                         text = "Boosting audio above 100% (up to $targetPercent%) amplifies software gain and may damage your hearing or speakers at high output levels.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.84f)
+                        color = dialogInk.primaryText.copy(alpha = 0.84f)
                     )
 
                     Row(
@@ -833,7 +835,7 @@ fun VolumeBoostSafetyDialog(
                         ) {
                             Text(
                                 text = "Keep 100%",
-                                color = Color.White.copy(alpha = 0.82f)
+                                color = dialogInk.primaryText.copy(alpha = 0.82f)
                             )
                         }
                         Spacer(Modifier.width(8.dp))
@@ -867,9 +869,11 @@ private fun ExpandableEditorSection(
     reducedMotion: Boolean,
     headerTestTag: String,
     onToggle: () -> Unit,
-    subtitleColor: Color = Color.White.copy(alpha = 0.64f),
+    subtitleColor: Color? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
+    val resolvedSubtitleColor = subtitleColor ?: panelInk.secondaryText
     val arrowRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = if (reducedMotion) snap() else tween(180),
@@ -899,14 +903,14 @@ private fun ExpandableEditorSection(
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = Color.White,
+                        color = panelInk.primaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = subtitleColor,
+                        color = resolvedSubtitleColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -914,7 +918,7 @@ private fun ExpandableEditorSection(
                 Icon(
                     imageVector = VishIcons.ExpandMore,
                     contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-                    tint = Color.White.copy(alpha = 0.80f),
+                    tint = panelInk.mutedIconTint,
                     modifier = Modifier
                         .size(20.dp)
                         .rotate(arrowRotation)
@@ -948,11 +952,12 @@ private fun SeekbarStyleOptionRow(
     testTag: String,
     onClick: () -> Unit
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     val shape = RoundedCornerShape(12.dp)
     val rowBg = if (selected) {
-        accentColor.copy(alpha = 0.18f)
+        accentColor.copy(alpha = if (panelInk.isLightSurface) 0.14f else 0.18f)
     } else {
-        Color.White.copy(alpha = 0.05f)
+        panelInk.chipBg.copy(alpha = panelInk.chipBg.alpha * 0.65f)
     }
     Column(
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -973,7 +978,7 @@ private fun SeekbarStyleOptionRow(
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                 ),
-                color = if (selected) accentColor else Color.White,
+                color = if (selected) accentColor else panelInk.primaryText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -993,7 +998,8 @@ private fun SeekbarStyleOptionRow(
             bufferedFraction = 0.84f,
             activeColor = accentColor,
             bufferedColor = accentColor.copy(alpha = 0.42f),
-            inactiveColor = Color.White.copy(alpha = 0.22f),
+            inactiveColor = panelInk.sliderInactiveTrack,
+            thumbColor = if (panelInk.isLightSurface) accentColor else Color.White,
             isLiquidGlass = isLiquidGlassPreview,
             height = 24.dp
         )
@@ -1016,25 +1022,26 @@ private fun EditorControlItemRow(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(Color.White.copy(alpha = if (enabled) 0.06f else 0.02f))
+            .background(panelInk.chipBg.copy(alpha = if (enabled) panelInk.chipBg.alpha * 0.72f else panelInk.chipBg.alpha * 0.30f))
             .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (enabled) accentColor else Color.White.copy(alpha = 0.48f),
+            tint = if (enabled) accentColor else panelInk.mutedText,
             modifier = Modifier.size(17.dp)
         )
         Spacer(Modifier.width(8.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (enabled) Color.White else Color.White.copy(alpha = 0.56f),
+            color = if (enabled) panelInk.primaryText else panelInk.mutedText,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -1050,7 +1057,7 @@ private fun EditorControlItemRow(
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowUp,
                     contentDescription = "Move $label up",
-                    tint = if (canMoveUp) Color.White else Color.White.copy(alpha = 0.24f),
+                    tint = if (canMoveUp) panelInk.iconTint else panelInk.mutedText.copy(alpha = 0.45f),
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -1064,7 +1071,7 @@ private fun EditorControlItemRow(
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = "Move $label down",
-                    tint = if (canMoveDown) Color.White else Color.White.copy(alpha = 0.24f),
+                    tint = if (canMoveDown) panelInk.iconTint else panelInk.mutedText.copy(alpha = 0.45f),
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -1105,10 +1112,23 @@ private fun AppearanceModePillOption(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     val pillShape = RoundedCornerShape(11.dp)
-    val bgColor = if (selected) accentColor.copy(alpha = 0.34f) else Color.Transparent
-    val contentColor = if (selected) Color.White else Color.White.copy(alpha = 0.78f)
-    val glyphColor = if (selected) Color.White else accentColor.copy(alpha = 0.88f)
+    val bgColor = if (selected) {
+        if (panelInk.isLightSurface) accentColor else accentColor.copy(alpha = 0.34f)
+    } else {
+        Color.Transparent
+    }
+    val contentColor = when {
+        selected && panelInk.isLightSurface -> MaterialTheme.colorScheme.onPrimary
+        selected -> Color.White
+        else -> panelInk.primaryText.copy(alpha = 0.80f)
+    }
+    val glyphColor = when {
+        selected && panelInk.isLightSurface -> MaterialTheme.colorScheme.onPrimary
+        selected -> Color.White
+        else -> accentColor.copy(alpha = 0.88f)
+    }
     Row(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -1123,7 +1143,6 @@ private fun AppearanceModePillOption(
             val w = size.width
             val h = size.height
             if (!isLiquidOption) {
-                // Clean two-peak Material emblem matching the reference
                 val leftPeak = Path().apply {
                     moveTo(w * 0.08f, h * 0.86f)
                     lineTo(w * 0.36f, h * 0.18f)
@@ -1143,7 +1162,6 @@ private fun AppearanceModePillOption(
                 drawPath(leftPeak, color = glyphColor)
                 drawPath(rightPeak, color = glyphColor.copy(alpha = 0.84f))
             } else {
-                // Clean glossy liquid droplet emblem matching the reference
                 val drop = Path().apply {
                     moveTo(w * 0.50f, h * 0.08f)
                     cubicTo(w * 0.76f, h * 0.42f, w * 0.86f, h * 0.58f, w * 0.84f, h * 0.72f)
@@ -1182,7 +1200,15 @@ private fun AppearancePercentSliderRow(
     valueTestTag: String,
     onValueChange: (Float) -> Unit
 ) {
-    val clamped = value.coerceIn(0f, 1f)
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
+    val clampedExternal = value.coerceIn(0f, 1f)
+    var localValue by remember { androidx.compose.runtime.mutableFloatStateOf(clampedExternal) }
+    var isDragging by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(clampedExternal, isDragging) {
+        if (!isDragging) {
+            localValue = clampedExternal
+        }
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1191,24 +1217,32 @@ private fun AppearancePercentSliderRow(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.92f),
+                color = panelInk.primaryText.copy(alpha = 0.92f),
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = "${(clamped * 100f).roundToInt()}%",
+                text = "${(localValue * 100f).roundToInt()}%",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = accentColor,
                 modifier = Modifier.testTag(valueTestTag)
             )
         }
         Slider(
-            value = clamped,
-            onValueChange = { onValueChange(it.coerceIn(0f, 1f)) },
+            value = localValue,
+            onValueChange = { raw ->
+                isDragging = true
+                val next = raw.coerceIn(0f, 1f)
+                localValue = next
+                onValueChange(next)
+            },
+            onValueChangeFinished = {
+                isDragging = false
+            },
             valueRange = 0f..1f,
             colors = SliderDefaults.colors(
                 thumbColor = accentColor,
                 activeTrackColor = accentColor,
-                inactiveTrackColor = Color.White.copy(alpha = 0.20f)
+                inactiveTrackColor = panelInk.sliderInactiveTrack
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -1226,6 +1260,18 @@ private fun ControlSizeSliderRow(
     sliderTestTag: String,
     onValueChange: (Float) -> Unit
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
+    val clampedExternal = scale.coerceIn(
+        PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+        PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+    )
+    var localScale by remember { androidx.compose.runtime.mutableFloatStateOf(clampedExternal) }
+    var isDragging by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(clampedExternal, isDragging) {
+        if (!isDragging) {
+            localScale = clampedExternal
+        }
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1234,26 +1280,34 @@ private fun ControlSizeSliderRow(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White,
+                color = panelInk.primaryText,
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = "${(scale * 100f).roundToInt()}%",
+                text = "${(localScale * 100f).roundToInt()}%",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = accentColor
             )
         }
         Slider(
-            value = scale.coerceIn(
-                PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
-                PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
-            ),
-            onValueChange = onValueChange,
+            value = localScale,
+            onValueChange = { raw ->
+                isDragging = true
+                val next = raw.coerceIn(
+                    PlayerPreferences.MIN_VIDEO_CONTROL_SCALE,
+                    PlayerPreferences.MAX_VIDEO_CONTROL_SCALE
+                )
+                localScale = next
+                onValueChange(next)
+            },
+            onValueChangeFinished = {
+                isDragging = false
+            },
             valueRange = PlayerPreferences.MIN_VIDEO_CONTROL_SCALE..PlayerPreferences.MAX_VIDEO_CONTROL_SCALE,
             colors = SliderDefaults.colors(
                 thumbColor = accentColor,
                 activeTrackColor = accentColor,
-                inactiveTrackColor = Color.White.copy(alpha = 0.20f)
+                inactiveTrackColor = panelInk.sliderInactiveTrack
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -1270,6 +1324,7 @@ private fun CompactResetRow(
     accentColor: Color,
     onClick: () -> Unit
 ) {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -1277,7 +1332,7 @@ private fun CompactResetRow(
             .fillMaxWidth()
             .padding(top = 4.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(Color.White.copy(alpha = 0.06f))
+            .background(panelInk.chipBg.copy(alpha = panelInk.chipBg.alpha * 0.72f))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(vertical = 7.dp)
             .testTag(testTag)
@@ -1298,14 +1353,17 @@ private fun CompactResetRow(
 }
 
 @Composable
-private fun editorSwitchColors(accentColor: Color) = SwitchDefaults.colors(
-    checkedThumbColor = Color.White,
-    checkedTrackColor = accentColor,
-    uncheckedThumbColor = Color.White.copy(alpha = 0.82f),
-    uncheckedTrackColor = Color.White.copy(alpha = 0.22f),
-    uncheckedBorderColor = Color.Transparent,
-    checkedBorderColor = Color.Transparent
-)
+private fun editorSwitchColors(accentColor: Color): androidx.compose.material3.SwitchColors {
+    val panelInk = com.example.ui.components.LocalVideoPanelInkColors.current
+    return SwitchDefaults.colors(
+        checkedThumbColor = Color.White,
+        checkedTrackColor = accentColor,
+        uncheckedThumbColor = if (panelInk.isLightSurface) Color.White else Color.White.copy(alpha = 0.82f),
+        uncheckedTrackColor = panelInk.sliderInactiveTrack,
+        uncheckedBorderColor = Color.Transparent,
+        checkedBorderColor = Color.Transparent
+    )
+}
 
 private fun topRightControlIcon(id: VideoTopRightControlId): ImageVector = when (id) {
     VideoTopRightControlId.ORIENTATION_LOCK -> VishIcons.ScreenRotation

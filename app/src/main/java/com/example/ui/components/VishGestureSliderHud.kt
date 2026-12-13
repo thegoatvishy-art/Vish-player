@@ -47,9 +47,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import android.view.View
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -120,6 +125,38 @@ object VolumeBrightnessSegmentMath {
         currentStep: Int,
         hapticsEnabled: Boolean
     ): Boolean = hapticsEnabled && previousStep >= 0 && currentStep != previousStep
+}
+
+/**
+ * Emits a crisp, perceptible tactile tick for Volume & Brightness sliders while strictly
+ * respecting the user's [hapticsEnabled] preference (`LocalHapticsEnabled`).
+ * Fires both Compose [HapticFeedback] (for accessibility and deterministic unit tests) and
+ * Android [View.performHapticFeedback] using hardware-backed constants so physical devices
+ * consistently produce tactile feedback on slider movement.
+ */
+fun performVolumeBrightnessStepHaptic(
+    view: View,
+    composeHaptics: HapticFeedback,
+    hapticsEnabled: Boolean,
+    isBoundary: Boolean = false
+) {
+    if (!hapticsEnabled) return
+    runCatching {
+        composeHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+    runCatching {
+        val constant = when {
+            isBoundary && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+                HapticFeedbackConstants.CONFIRM
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+                HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 ->
+                HapticFeedbackConstants.KEYBOARD_TAP
+            else -> HapticFeedbackConstants.CLOCK_TICK
+        }
+        @Suppress("DEPRECATION")
+        view.performHapticFeedback(constant, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)
+    }
 }
 
 private val ExtendedVolumeBoostRed = Color(0xFFFF3B30)
@@ -759,6 +796,7 @@ fun VishHorizontalVolumeHud(
     val liquidStrength = liquidEffectStrength.coerceIn(0f, 1f)
 
     val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
     val hapticsEnabled = LocalHapticsEnabled.current
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
     val latestSliderStyle by rememberUpdatedState(sliderStyle)
@@ -775,9 +813,11 @@ fun VishHorizontalVolumeHud(
                     val targetFrac = ((offset.x - width * 0.14f) / (width * 0.68f)).coerceIn(0f, 1f)
                     latestOnScrubStart()
                     latestOnVolumeChange?.invoke(targetFrac)
-                    if (latestHapticsEnabled) {
-                        runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                    }
+                    performVolumeBrightnessStepHaptic(
+                        view = view,
+                        composeHaptics = haptics,
+                        hapticsEnabled = latestHapticsEnabled
+                    )
                     latestOnScrubEnd()
                 }
             }
@@ -789,6 +829,11 @@ fun VishHorizontalVolumeHud(
                         val targetFrac = ((offset.x - width * 0.14f) / (width * 0.68f)).coerceIn(0f, 1f)
                         lastInteractiveStep = VolumeBrightnessSegmentMath.hapticStepIndex(targetFrac, latestSliderStyle)
                         latestOnVolumeChange?.invoke(targetFrac)
+                        performVolumeBrightnessStepHaptic(
+                            view = view,
+                            composeHaptics = haptics,
+                            hapticsEnabled = latestHapticsEnabled
+                        )
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
@@ -802,7 +847,11 @@ fun VishHorizontalVolumeHud(
                                 hapticsEnabled = latestHapticsEnabled
                             )
                         ) {
-                            runCatching { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                            performVolumeBrightnessStepHaptic(
+                                view = view,
+                                composeHaptics = haptics,
+                                hapticsEnabled = latestHapticsEnabled
+                            )
                         }
                         lastInteractiveStep = step
                     },

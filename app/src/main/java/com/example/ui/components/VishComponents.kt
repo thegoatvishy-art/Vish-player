@@ -281,7 +281,7 @@ fun VideoThumbnailBox(
                 Text(
                     text = FormatUtils.formatDuration(durationMs),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = Color.White,
                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                 )
             }
