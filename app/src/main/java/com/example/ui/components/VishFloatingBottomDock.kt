@@ -122,6 +122,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.model.DockCustomizationConfig
+import com.example.data.model.DockDesignStyle
 import com.example.data.model.DockDestination
 import com.example.data.model.DockIndicatorAnimation
 import com.example.data.model.DockIndicatorStyle
@@ -253,6 +254,32 @@ fun VishFloatingBottomDock(
     onStopMusicAndCloseMiniPlayer: (() -> Unit)? = null
 ) {
     if (!dockConfig.isVisible) return
+
+    if (dockConfig.designStyle == DockDesignStyle.LIQUID_LENS) {
+        VishLensFloatingDock(
+            selectedDestination = selectedDestination,
+            onSelectDestination = onSelectDestination,
+            modifier = modifier,
+            reducedMotion = reducedMotion,
+            dockConfig = dockConfig,
+            appearance = appearance,
+            miniPlayerAppearance = miniPlayerAppearance,
+            isResumeActivePlaying = isResumeActivePlaying,
+            isDockedMusicActive = isDockedMusicActive,
+            hasResumableMedia = hasResumableMedia,
+            onPlayResume = onPlayResume,
+            pagePosition = pagePosition,
+            onDragActiveChange = onDragActiveChange,
+            onDragPreviewChange = onDragPreviewChange,
+            dockedMorphFraction = dockedMorphFraction,
+            hasLoadedMusic = hasLoadedMusic,
+            onDockButtonBoundsChanged = onDockButtonBoundsChanged,
+            onDockSwipeUpDrag = onDockSwipeUpDrag,
+            onDockSwipeUpEnd = onDockSwipeUpEnd,
+            onStopMusicAndCloseMiniPlayer = onStopMusicAndCloseMiniPlayer
+        )
+        return
+    }
 
     val normAppearance = appearance.normalized()
 
@@ -898,7 +925,7 @@ fun VishFloatingBottomDock(
 }
 
 @Composable
-private fun SeparateCircularPlayResumeButton(
+internal fun SeparateCircularPlayResumeButton(
     isPlaying: Boolean,
     isDockedMusicActive: Boolean,
     hasLoadedMusic: Boolean,
@@ -1903,7 +1930,7 @@ private val globeContinentsPacked = arrayOf(
  * Pre-allocates Path and primitive vertex buffers so 60–144Hz rotation allocates zero heap objects.
  */
 @Composable
-private fun OnlineStreamsGlobeIcon(
+internal fun OnlineStreamsGlobeIcon(
     phase: () -> Float,
     tintProvider: () -> Color,
     modifier: Modifier = Modifier
@@ -1995,7 +2022,7 @@ private val HistoryHandPath by lazy {
  * rotation phase strictly inside Canvas draw scope for zero recompositions during swipes.
  */
 @Composable
-private fun HistoryDockIcon(
+internal fun HistoryDockIcon(
     phase: () -> Float,
     tintProvider: () -> Color,
     modifier: Modifier = Modifier
@@ -2018,7 +2045,7 @@ private fun HistoryDockIcon(
 }
 
 @Composable
-private fun destinationLabel(destination: DockDestination): String = when (destination) {
+internal fun destinationLabel(destination: DockDestination): String = when (destination) {
     DockDestination.VIDEO_PLAYER -> stringResource(R.string.dock_video_player)
     DockDestination.MUSIC_PLAYER -> stringResource(R.string.dock_music_player)
     DockDestination.ONLINE_STREAMS -> stringResource(R.string.dock_online_streams)

@@ -100,10 +100,18 @@ object SettingsSearchIndex {
         // 3. Layouts
         SettingsSearchEntry(
             id = "dock_layout",
-            title = "Dock Layout & Height From Bottom",
-            subtitle = "Dock length, height from bottom, icon scale, and selection indicator style",
+            title = "Dock Layout, Liquid Lens & Height",
+            subtitle = "Switch Classic or Liquid Lens dock UI, lens zoom, length, height from bottom, and icon scale",
             categoryLabel = "Layouts",
-            keywords = listOf("dock", "layout", "height", "bottom", "scale", "indicator", "length", "pill"),
+            keywords = listOf("dock", "layout", "liquid lens", "lens zoom", "classic", "height", "bottom", "scale", "indicator", "length", "pill"),
+            target = SettingsSearchTarget.Category(SettingsCategory.LAYOUTS)
+        ),
+        SettingsSearchEntry(
+            id = "settings_search_dock_layout",
+            title = "Settings Search Dock",
+            subtitle = "Floating search bar height from bottom, bar & icon transparency, and length",
+            categoryLabel = "Layouts",
+            keywords = listOf("search dock", "search bar", "floating", "transparency", "opacity", "height", "bottom", "length", "glass"),
             target = SettingsSearchTarget.Category(SettingsCategory.LAYOUTS)
         ),
         SettingsSearchEntry(

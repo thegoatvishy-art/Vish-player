@@ -8,6 +8,7 @@ import com.example.data.model.AppLauncherIcon
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.AudioDecoderMode
 import com.example.data.model.DockCustomizationConfig
+import com.example.data.model.DockDesignStyle
 import com.example.data.model.DockIndicatorAnimation
 import com.example.data.model.DockIndicatorStyle
 import com.example.data.model.DockPillStyle
@@ -35,6 +36,7 @@ import com.example.data.model.PopupPlayerConfig
 import com.example.data.model.PopupSizePreset
 import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SettingsCardStylePreset
+import com.example.data.model.SettingsSearchDockConfig
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.SubtitleEdgeStyle
@@ -125,6 +127,8 @@ data class SettingsBackupData(
     val dockVisible: Boolean = true,
     val dockShowLabels: Boolean = false,
     val dockShowPlayResume: Boolean = true,
+    val dockDesignStyle: String = DockDesignStyle.CLASSIC.name,
+    val dockLensZoomIntensity: Float = DockCustomizationConfig.DEFAULT_LENS_ZOOM_INTENSITY,
     val dockPillStyle: String = DockPillStyle.SOFT_CAPSULE.name,
     val dockIndicatorStyle: String = DockIndicatorStyle.PILL.name,
     val dockIndicatorAnimation: String = DockIndicatorAnimation.JELLY_SPRING.name,
@@ -132,6 +136,9 @@ data class SettingsBackupData(
     val dockSearchButtonStyle: String = DockSearchButtonStyle.PRIMARY_CIRCLE.name,
     val dockIconScale: Float = 1.16f,
     val dockBottomOffsetDp: Int = 10,
+    val settingsSearchDockBottomOffsetDp: Int = SettingsSearchDockConfig.DEFAULT_BOTTOM_OFFSET_DP,
+    val settingsSearchDockOpacity: Float = SettingsSearchDockConfig.DEFAULT_OPACITY,
+    val settingsSearchDockLengthFraction: Float = SettingsSearchDockConfig.DEFAULT_LENGTH_FRACTION,
     val mainDockAppearance: DockAppearanceBackupDto = DockAppearanceBackupDto(),
     val musicControlPillAppearance: DockAppearanceBackupDto = DockAppearanceBackupDto(),
     val miniPlayerPillAppearance: DockAppearanceBackupDto = DockAppearanceBackupDto(),
@@ -456,6 +463,8 @@ object SettingsBackupManager {
         dockVisible = dockConfig.isVisible,
         dockShowLabels = dockConfig.showLabels,
         dockShowPlayResume = dockConfig.showSearchButton,
+        dockDesignStyle = dockConfig.designStyle.name,
+        dockLensZoomIntensity = dockConfig.clampedLensZoomIntensity,
         dockPillStyle = dockConfig.pillStyle.name,
         dockIndicatorStyle = dockConfig.indicatorStyle.name,
         dockIndicatorAnimation = dockConfig.indicatorAnimation.name,
@@ -463,6 +472,9 @@ object SettingsBackupManager {
         dockSearchButtonStyle = dockConfig.searchButtonStyle.name,
         dockIconScale = dockConfig.iconScale,
         dockBottomOffsetDp = dockConfig.clampedBottomOffsetDp,
+        settingsSearchDockBottomOffsetDp = settingsSearchDockConfig.normalized().bottomOffsetDp,
+        settingsSearchDockOpacity = settingsSearchDockConfig.normalized().opacity,
+        settingsSearchDockLengthFraction = settingsSearchDockConfig.normalized().lengthFraction,
         mainDockAppearance = mainDockAppearance.toDto(),
         musicControlPillAppearance = musicControlPillAppearance.toDto(),
         miniPlayerPillAppearance = miniPlayerPillAppearance.toDto(),
@@ -638,6 +650,11 @@ object SettingsBackupManager {
             isVisible = dockVisible,
             showLabels = dockShowLabels,
             showSearchButton = dockShowPlayResume,
+            designStyle = DockDesignStyle.entries.find { it.name == dockDesignStyle } ?: base.dockConfig.designStyle,
+            lensZoomIntensity = dockLensZoomIntensity.coerceIn(
+                DockCustomizationConfig.MIN_LENS_ZOOM_INTENSITY,
+                DockCustomizationConfig.MAX_LENS_ZOOM_INTENSITY
+            ),
             pillStyle = DockPillStyle.entries.find { it.name == dockPillStyle } ?: base.dockConfig.pillStyle,
             indicatorStyle = DockIndicatorStyle.entries.find { it.name == dockIndicatorStyle } ?: base.dockConfig.indicatorStyle,
             indicatorAnimation = DockIndicatorAnimation.entries.find { it.name == dockIndicatorAnimation } ?: base.dockConfig.indicatorAnimation,
@@ -649,6 +666,11 @@ object SettingsBackupManager {
                 DockCustomizationConfig.MAX_BOTTOM_OFFSET_DP
             )
         ),
+        settingsSearchDockConfig = SettingsSearchDockConfig(
+            bottomOffsetDp = settingsSearchDockBottomOffsetDp,
+            opacity = settingsSearchDockOpacity,
+            lengthFraction = settingsSearchDockLengthFraction
+        ).normalized(),
         mainDockAppearance = mainDockAppearance.toModel(),
         musicControlPillAppearance = musicControlPillAppearance.toModel(),
         miniPlayerPillAppearance = miniPlayerPillAppearance.toModel(),

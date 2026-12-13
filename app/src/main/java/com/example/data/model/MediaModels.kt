@@ -1784,10 +1784,17 @@ data class CodecCapabilityEntry(
     val detail: String
 )
 
+enum class DockDesignStyle(val label: String) {
+    CLASSIC("Classic"),
+    LIQUID_LENS("Liquid Lens")
+}
+
 data class DockCustomizationConfig(
     val isVisible: Boolean = true,
     val showLabels: Boolean = false,
     val showSearchButton: Boolean = true,
+    val designStyle: DockDesignStyle = DockDesignStyle.CLASSIC,
+    val lensZoomIntensity: Float = DEFAULT_LENS_ZOOM_INTENSITY,
     val pillStyle: DockPillStyle = DockPillStyle.SOFT_CAPSULE,
     val indicatorStyle: DockIndicatorStyle = DockIndicatorStyle.PILL,
     val indicatorAnimation: DockIndicatorAnimation = DockIndicatorAnimation.JELLY_SPRING,
@@ -1800,10 +1807,41 @@ data class DockCustomizationConfig(
     val showPlayResumeButton: Boolean get() = showSearchButton
     val normalizedOrder: List<DockDestination> get() = DockDestination.normalizeOrder(dockOrder)
     val clampedBottomOffsetDp: Int get() = bottomOffsetDp.coerceIn(MIN_BOTTOM_OFFSET_DP, MAX_BOTTOM_OFFSET_DP)
+    val clampedLensZoomIntensity: Float
+        get() = lensZoomIntensity.coerceIn(MIN_LENS_ZOOM_INTENSITY, MAX_LENS_ZOOM_INTENSITY)
 
     companion object {
         const val MIN_BOTTOM_OFFSET_DP = 0
         const val MAX_BOTTOM_OFFSET_DP = 44
+        const val MIN_LENS_ZOOM_INTENSITY = 0.5f
+        const val MAX_LENS_ZOOM_INTENSITY = 1.6f
+        const val DEFAULT_LENS_ZOOM_INTENSITY = 1.0f
+    }
+}
+
+data class SettingsSearchDockConfig(
+    val bottomOffsetDp: Int = DEFAULT_BOTTOM_OFFSET_DP,
+    val opacity: Float = DEFAULT_OPACITY,
+    val lengthFraction: Float = DEFAULT_LENGTH_FRACTION
+) {
+    fun normalized(): SettingsSearchDockConfig = copy(
+        bottomOffsetDp = bottomOffsetDp.coerceIn(MIN_BOTTOM_OFFSET_DP, MAX_BOTTOM_OFFSET_DP),
+        opacity = opacity.coerceIn(MIN_OPACITY, MAX_OPACITY),
+        lengthFraction = lengthFraction.coerceIn(MIN_LENGTH_FRACTION, MAX_LENGTH_FRACTION)
+    )
+
+    companion object {
+        const val MIN_BOTTOM_OFFSET_DP = 8
+        const val MAX_BOTTOM_OFFSET_DP = 56
+        const val DEFAULT_BOTTOM_OFFSET_DP = 26
+
+        const val MIN_OPACITY = 0.12f
+        const val MAX_OPACITY = 1.0f
+        const val DEFAULT_OPACITY = 0.58f
+
+        const val MIN_LENGTH_FRACTION = 0.62f
+        const val MAX_LENGTH_FRACTION = 1.0f
+        const val DEFAULT_LENGTH_FRACTION = 0.92f
     }
 }
 

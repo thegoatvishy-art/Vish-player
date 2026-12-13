@@ -49,6 +49,7 @@ import com.example.data.model.VideoPlayerControlButtonId
 import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SearchCategory
 import com.example.data.model.SettingsCardStylePreset
+import com.example.data.model.SettingsSearchDockConfig
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.StreamUrlValidator
@@ -1489,6 +1490,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateDockConfig(config: DockCustomizationConfig) {
         viewModelScope.launch { prefsRepository.updateDockConfig(config) }
+    }
+
+    fun updateSettingsSearchDockConfig(config: SettingsSearchDockConfig) {
+        viewModelScope.launch { prefsRepository.updateSettingsSearchDockConfig(config) }
+    }
+
+    fun resetSettingsSearchDockConfig() {
+        viewModelScope.launch { prefsRepository.resetSettingsSearchDockConfig() }
     }
 
     fun setDockOrder(order: List<DockDestination>) {

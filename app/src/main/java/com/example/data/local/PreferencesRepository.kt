@@ -15,6 +15,7 @@ import com.example.data.model.AppLauncherIcon
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.AudioDecoderMode
 import com.example.data.model.DockCustomizationConfig
+import com.example.data.model.DockDesignStyle
 import com.example.data.model.DockDestination
 import com.example.data.model.DockIndicatorAnimation
 import com.example.data.model.DockIndicatorStyle
@@ -44,6 +45,7 @@ import com.example.data.model.PopupPlayerConfig
 import com.example.data.model.PopupSizePreset
 import com.example.data.model.ScreenOrientationMode
 import com.example.data.model.SettingsCardStylePreset
+import com.example.data.model.SettingsSearchDockConfig
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.SubtitleEdgeStyle
@@ -173,7 +175,8 @@ data class PlayerPreferences(
     val diagnosticLogsFolderUri: String? = null,
     val volumeBrightnessSliderStyle: VolumeBrightnessSliderStyle = VolumeBrightnessSliderStyle.CURRENT,
     val videoControlsAppearanceTuning: VideoControlsAppearanceTuning = VideoControlsAppearanceTuning(),
-    val playerInteractionEffect: PlayerInteractionEffect = PlayerInteractionEffect.RIPPLE
+    val playerInteractionEffect: PlayerInteractionEffect = PlayerInteractionEffect.RIPPLE,
+    val settingsSearchDockConfig: SettingsSearchDockConfig = SettingsSearchDockConfig()
 ) {
     companion object {
         const val MIN_SETTINGS_CORNER_RADIUS_DP = 8
@@ -350,6 +353,8 @@ class PreferencesRepository(context: Context) {
         val DOCK_VISIBLE = booleanPreferencesKey("dock_visible")
         val DOCK_SHOW_LABELS = booleanPreferencesKey("dock_show_labels")
         val DOCK_SHOW_SEARCH = booleanPreferencesKey("dock_show_search")
+        val DOCK_DESIGN_STYLE = stringPreferencesKey("dock_design_style")
+        val DOCK_LENS_ZOOM_INTENSITY = floatPreferencesKey("dock_lens_zoom_intensity")
         val DOCK_PILL_STYLE = stringPreferencesKey("dock_pill_style")
         val DOCK_INDICATOR_STYLE = stringPreferencesKey("dock_indicator_style")
         val DOCK_INDICATOR_ANIM = stringPreferencesKey("dock_indicator_anim")
@@ -357,6 +362,11 @@ class PreferencesRepository(context: Context) {
         val DOCK_SEARCH_STYLE = stringPreferencesKey("dock_search_style")
         val DOCK_ICON_SCALE = floatPreferencesKey("dock_icon_scale")
         val DOCK_ORDER = stringPreferencesKey("dock_order")
+
+        // Settings Floating Search Dock
+        val SETTINGS_SEARCH_DOCK_BOTTOM_OFFSET_DP = intPreferencesKey("settings_search_dock_bottom_offset_dp")
+        val SETTINGS_SEARCH_DOCK_OPACITY = floatPreferencesKey("settings_search_dock_opacity")
+        val SETTINGS_SEARCH_DOCK_LENGTH_FRACTION = floatPreferencesKey("settings_search_dock_length_fraction")
 
         // Independent Dock Surface Appearances (Main Bottom Dock, Music Control Pill, Mini Player Pill)
         val MAIN_DOCK_STYLE = stringPreferencesKey("main_dock_visual_style")
@@ -685,6 +695,14 @@ class PreferencesRepository(context: Context) {
                 isVisible = prefs[Keys.DOCK_VISIBLE] ?: defDock.isVisible,
                 showLabels = prefs[Keys.DOCK_SHOW_LABELS] ?: defDock.showLabels,
                 showSearchButton = prefs[Keys.DOCK_SHOW_SEARCH] ?: defDock.showSearchButton,
+                designStyle = prefs[Keys.DOCK_DESIGN_STYLE]?.let { n ->
+                    DockDesignStyle.entries.find { it.name == n }
+                } ?: defDock.designStyle,
+                lensZoomIntensity = (prefs[Keys.DOCK_LENS_ZOOM_INTENSITY] ?: defDock.lensZoomIntensity)
+                    .coerceIn(
+                        DockCustomizationConfig.MIN_LENS_ZOOM_INTENSITY,
+                        DockCustomizationConfig.MAX_LENS_ZOOM_INTENSITY
+                    ),
                 pillStyle = prefs[Keys.DOCK_PILL_STYLE]?.let { n -> DockPillStyle.entries.find { it.name == n } } ?: fallbackPillStyle,
                 indicatorStyle = prefs[Keys.DOCK_INDICATOR_STYLE]?.let { n -> DockIndicatorStyle.entries.find { it.name == n } } ?: defDock.indicatorStyle,
                 indicatorAnimation = prefs[Keys.DOCK_INDICATOR_ANIM]?.let { n -> DockIndicatorAnimation.entries.find { it.name == n } } ?: defDock.indicatorAnimation,
@@ -970,7 +988,15 @@ class PreferencesRepository(context: Context) {
             ).normalized(),
             playerInteractionEffect = prefs[Keys.PLAYER_INTERACTION_EFFECT]?.let { n ->
                 PlayerInteractionEffect.entries.find { it.name == n }
-            } ?: PlayerInteractionEffect.RIPPLE
+            } ?: PlayerInteractionEffect.RIPPLE,
+            settingsSearchDockConfig = SettingsSearchDockConfig(
+                bottomOffsetDp = prefs[Keys.SETTINGS_SEARCH_DOCK_BOTTOM_OFFSET_DP]
+                    ?: SettingsSearchDockConfig.DEFAULT_BOTTOM_OFFSET_DP,
+                opacity = prefs[Keys.SETTINGS_SEARCH_DOCK_OPACITY]
+                    ?: SettingsSearchDockConfig.DEFAULT_OPACITY,
+                lengthFraction = prefs[Keys.SETTINGS_SEARCH_DOCK_LENGTH_FRACTION]
+                    ?: SettingsSearchDockConfig.DEFAULT_LENGTH_FRACTION
+            ).normalized()
         )
     }.onEach { cachedLatestPrefs = it }
 
@@ -1207,6 +1233,8 @@ class PreferencesRepository(context: Context) {
             it[Keys.DOCK_VISIBLE] = config.isVisible
             it[Keys.DOCK_SHOW_LABELS] = config.showLabels
             it[Keys.DOCK_SHOW_SEARCH] = config.showSearchButton
+            it[Keys.DOCK_DESIGN_STYLE] = config.designStyle.name
+            it[Keys.DOCK_LENS_ZOOM_INTENSITY] = config.clampedLensZoomIntensity
             it[Keys.DOCK_PILL_STYLE] = config.pillStyle.name
             it[Keys.DOCK_INDICATOR_STYLE] = config.indicatorStyle.name
             it[Keys.DOCK_INDICATOR_ANIM] = config.indicatorAnimation.name
@@ -1216,6 +1244,19 @@ class PreferencesRepository(context: Context) {
             it[Keys.DOCK_BOTTOM_OFFSET_DP] = config.clampedBottomOffsetDp
             it[Keys.DOCK_ORDER] = fixedOrder.joinToString(",") { d -> d.name }
         }
+    }
+
+    suspend fun updateSettingsSearchDockConfig(config: SettingsSearchDockConfig) {
+        val norm = config.normalized()
+        context.vishDataStore.edit {
+            it[Keys.SETTINGS_SEARCH_DOCK_BOTTOM_OFFSET_DP] = norm.bottomOffsetDp
+            it[Keys.SETTINGS_SEARCH_DOCK_OPACITY] = norm.opacity
+            it[Keys.SETTINGS_SEARCH_DOCK_LENGTH_FRACTION] = norm.lengthFraction
+        }
+    }
+
+    suspend fun resetSettingsSearchDockConfig() {
+        updateSettingsSearchDockConfig(SettingsSearchDockConfig())
     }
 
     suspend fun setDockOrder(@Suppress("UNUSED_PARAMETER") order: List<DockDestination>) {
@@ -1409,12 +1450,15 @@ class PreferencesRepository(context: Context) {
             it[Keys.DOCK_VISIBLE] = defDock.isVisible
             it[Keys.DOCK_SHOW_LABELS] = defDock.showLabels
             it[Keys.DOCK_SHOW_SEARCH] = defDock.showSearchButton
+            it[Keys.DOCK_DESIGN_STYLE] = defDock.designStyle.name
+            it[Keys.DOCK_LENS_ZOOM_INTENSITY] = defDock.clampedLensZoomIntensity
             it[Keys.DOCK_PILL_STYLE] = defDock.pillStyle.name
             it[Keys.DOCK_INDICATOR_STYLE] = defDock.indicatorStyle.name
             it[Keys.DOCK_INDICATOR_ANIM] = defDock.indicatorAnimation.name
             it[Keys.DOCK_SPACING_DP] = defDock.dockSpacingDp
             it[Keys.DOCK_SEARCH_STYLE] = defDock.searchButtonStyle.name
             it[Keys.DOCK_ICON_SCALE] = defDock.iconScale
+            it[Keys.DOCK_BOTTOM_OFFSET_DP] = defDock.clampedBottomOffsetDp
             it[Keys.DOCK_ORDER] = DockDestination.DEFAULT_ORDER.joinToString(",") { d -> d.name }
             writeDockAppearance(
                 prefs = it,
@@ -1482,12 +1526,15 @@ class PreferencesRepository(context: Context) {
             it[Keys.DOCK_VISIBLE] = defDock.isVisible
             it[Keys.DOCK_SHOW_LABELS] = defDock.showLabels
             it[Keys.DOCK_SHOW_SEARCH] = defDock.showSearchButton
+            it[Keys.DOCK_DESIGN_STYLE] = defDock.designStyle.name
+            it[Keys.DOCK_LENS_ZOOM_INTENSITY] = defDock.clampedLensZoomIntensity
             it[Keys.DOCK_PILL_STYLE] = defDock.pillStyle.name
             it[Keys.DOCK_INDICATOR_STYLE] = defDock.indicatorStyle.name
             it[Keys.DOCK_INDICATOR_ANIM] = defDock.indicatorAnimation.name
             it[Keys.DOCK_SPACING_DP] = defDock.dockSpacingDp
             it[Keys.DOCK_SEARCH_STYLE] = defDock.searchButtonStyle.name
             it[Keys.DOCK_ICON_SCALE] = defDock.iconScale
+            it[Keys.DOCK_BOTTOM_OFFSET_DP] = defDock.clampedBottomOffsetDp
             it[Keys.DOCK_ORDER] = DockDestination.DEFAULT_ORDER.joinToString(",") { d -> d.name }
             writeDockAppearance(
                 prefs = it,
@@ -2217,6 +2264,8 @@ class PreferencesRepository(context: Context) {
             prefs[Keys.DOCK_VISIBLE] = snapshot.dockConfig.isVisible
             prefs[Keys.DOCK_SHOW_LABELS] = snapshot.dockConfig.showLabels
             prefs[Keys.DOCK_SHOW_SEARCH] = snapshot.dockConfig.showSearchButton
+            prefs[Keys.DOCK_DESIGN_STYLE] = snapshot.dockConfig.designStyle.name
+            prefs[Keys.DOCK_LENS_ZOOM_INTENSITY] = snapshot.dockConfig.clampedLensZoomIntensity
             prefs[Keys.DOCK_PILL_STYLE] = snapshot.dockConfig.pillStyle.name
             prefs[Keys.DOCK_INDICATOR_STYLE] = snapshot.dockConfig.indicatorStyle.name
             prefs[Keys.DOCK_INDICATOR_ANIM] = snapshot.dockConfig.indicatorAnimation.name
@@ -2428,6 +2477,10 @@ class PreferencesRepository(context: Context) {
             prefs[Keys.VIDEO_CTRL_LIQUID_TRANSPARENCY] = tuning.liquidTransparency
             prefs[Keys.VIDEO_CTRL_LIQUID_EFFECT] = tuning.liquidEffect
             prefs[Keys.PLAYER_INTERACTION_EFFECT] = snapshot.playerInteractionEffect.name
+            val searchDock = snapshot.settingsSearchDockConfig.normalized()
+            prefs[Keys.SETTINGS_SEARCH_DOCK_BOTTOM_OFFSET_DP] = searchDock.bottomOffsetDp
+            prefs[Keys.SETTINGS_SEARCH_DOCK_OPACITY] = searchDock.opacity
+            prefs[Keys.SETTINGS_SEARCH_DOCK_LENGTH_FRACTION] = searchDock.lengthFraction
             prefs[Keys.UPDATE_AUTO_CHECK] = snapshot.updatePreferences.autoCheckEnabled
         }
     }

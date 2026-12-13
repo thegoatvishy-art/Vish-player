@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.PlayerPreferences
 import com.example.data.model.AudioItem
+import com.example.data.model.DockDesignStyle
 import com.example.data.model.DockDestination
 import com.example.data.model.DockIndicatorAnimation
 import com.example.data.model.DockIndicatorStyle
@@ -234,6 +235,19 @@ private fun MainBottomDockCustomizationBlock(
     )
 
     DetailGroupCard {
+        Text(
+            text = "Dock UI Style",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        CompactSingleRowOptionSelector(
+            options = DockDesignStyle.entries,
+            selected = dock.designStyle,
+            labelProvider = { it.label },
+            onSelect = { style -> viewModel.updateDockConfig(dock.copy(designStyle = style)) },
+            optionTestTag = { "dock_custom_design_${it.name.lowercase()}" }
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Text(
             text = "Destinations: ${dock.normalizedOrder.joinToString(" • ") { it.label }}",
             style = MaterialTheme.typography.labelLarge,

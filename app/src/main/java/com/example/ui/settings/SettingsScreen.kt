@@ -62,11 +62,24 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.PlayerPreferences
+import com.example.data.model.DockSurfaceAppearance
+import com.example.data.model.DockVisualStyle
+import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.SettingsCardStylePreset
 import com.example.data.model.SettingsCategory
+import com.example.data.model.SettingsSearchDockConfig
+import com.example.ui.components.DockGlassBackdropLayer
+import com.example.ui.components.GlassInteractionState
+import com.example.ui.components.liquidGlassAmbientShadow
+import com.example.ui.components.rememberDockResolvedVisuals
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.theme.LocalIsAmoledBlack
@@ -159,6 +172,8 @@ fun SettingsScreen(
     val featuredBannerColors = rememberLook1FeaturedBannerColors(cardColorIntensity)
     val updateHighlightColors = rememberLook1HighlightBannerColors()
 
+    val searchDockConfig = prefs.settingsSearchDockConfig.normalized()
+
     ProvideSettingsSurfaceStyleMetrics(preferences = prefs) {
         Scaffold(
             containerColor = canvasColor,
@@ -170,12 +185,14 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .imePadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 6.dp, bottom = searchDockConfig.bottomOffsetDp.dp)
                 ) {
-                    SettingsBottomAppleDockBar(
+                    SettingsFloatingSearchDock(
+                        config = searchDockConfig,
+                        globalAppearanceMode = prefs.globalAppearanceMode,
                         query = searchQuery,
                         showCardsCustomizer = showCardsCustomizer,
-                        containerColor = standardCardColors.containerTop,
                         focusRequester = searchFocusRequester,
                         onOpenCustomizer = { showCardsCustomizer = true },
                         onQueryChange = { searchQuery = it },
@@ -184,9 +201,7 @@ fun SettingsScreen(
                             searchFocusRequester.requestFocus()
                             keyboardController?.show()
                         },
-                        modifier = Modifier
-                            .widthIn(max = 600.dp)
-                            .fillMaxWidth()
+                        reducedMotion = reducedMotion
                     )
                 }
             }
@@ -202,7 +217,7 @@ fun SettingsScreen(
                         start = listHorizontalPadding,
                         end = listHorizontalPadding,
                         top = 8.dp,
-                        bottom = 20.dp
+                        bottom = 16.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(tileGapDp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -915,141 +930,307 @@ private fun rememberLook1HighlightBannerColors(): ExpressiveTileColors {
 }
 
 @Composable
-private fun SettingsBottomAppleDockBar(
+internal fun SettingsFloatingSearchDock(
+    config: SettingsSearchDockConfig,
+    globalAppearanceMode: GlobalAppearanceMode,
     query: String,
     showCardsCustomizer: Boolean,
-    containerColor: Color,
     focusRequester: FocusRequester,
     onOpenCustomizer: () -> Unit,
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
     onFocusSearch: () -> Unit,
+    reducedMotion: Boolean = false,
+    isPreview: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val dockSurfaceColor = containerColor.copy(alpha = 0.96f)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = modifier.testTag("settings_bottom_dock_bar")
-    ) {
-        // Left circular customization icon (Tune)
-        Surface(
-            onClick = onOpenCustomizer,
-            shape = CircleShape,
-            color = if (showCardsCustomizer) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                dockSurfaceColor
-            },
-            shadowElevation = 6.dp,
-            tonalElevation = 2.dp,
-            border = null,
-            modifier = Modifier
-                .size(48.dp)
-                .testTag("settings_cards_customizer_button")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = VishIcons.Tune,
-                    contentDescription = "Cards settings",
-                    tint = if (showCardsCustomizer) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-        }
+    val norm = config.normalized()
+    val isGlass = globalAppearanceMode == GlobalAppearanceMode.GLASS
+    val isAmoled = LocalIsAmoledBlack.current
+    val isLightSurface = !isAmoled && MaterialTheme.colorScheme.background.luminance() > 0.5f
 
-        // Center floating search bar pill
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = dockSurfaceColor,
-            shadowElevation = 6.dp,
-            tonalElevation = 2.dp,
-            border = null,
+    val surfaceAlpha = norm.opacity
+    // Keep icons & text cleanly legible while visually reflecting the transparency slider
+    val contentAlpha = (0.34f + surfaceAlpha * 0.66f).coerceIn(0.34f, 1f)
+    val placeholderAlpha = (0.28f + surfaceAlpha * 0.52f).coerceIn(0.28f, 0.80f)
+
+    val glassAppearance = remember(isGlass, surfaceAlpha, norm.lengthFraction) {
+        DockSurfaceAppearance(
+            style = if (isGlass) DockVisualStyle.GLASS else DockVisualStyle.MATERIAL_3,
+            followsGlobalAppearance = false,
+            opacity = surfaceAlpha,
+            lengthFraction = norm.lengthFraction,
+            cornerRadiusDp = 28,
+            glassBlurDp = 18f
+        )
+    }
+
+    val m3IdleSurface = if (isAmoled) {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (surfaceAlpha * 0.78f).coerceIn(0.10f, 0.88f))
+    } else if (isLightSurface) {
+        MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = (surfaceAlpha * 0.86f).coerceIn(0.12f, 0.94f))
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (surfaceAlpha * 0.84f).coerceIn(0.12f, 0.92f))
+    }
+    val m3ActiveSurface = MaterialTheme.colorScheme.primaryContainer.copy(
+        alpha = (surfaceAlpha * 0.90f).coerceIn(0.22f, 0.96f)
+    )
+    val floatingShadowDp = when {
+        isAmoled -> 0.dp
+        isGlass -> 0.dp
+        isLightSurface -> (4f + surfaceAlpha * 8f).dp
+        else -> (2f + surfaceAlpha * 5f).dp
+    }
+
+    val pillVisuals = rememberDockResolvedVisuals(
+        appearance = glassAppearance,
+        m3BaseColor = m3IdleSurface,
+        m3BorderColor = null,
+        m3ShadowElevation = floatingShadowDp,
+        m3TonalElevation = if (isAmoled || isGlass) 0.dp else 2.dp,
+        glassTintColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        activeHighlightColor = if (query.isNotEmpty()) MaterialTheme.colorScheme.primary else null
+    )
+    val tuneVisuals = rememberDockResolvedVisuals(
+        appearance = glassAppearance,
+        m3BaseColor = if (showCardsCustomizer) m3ActiveSurface else m3IdleSurface,
+        m3BorderColor = null,
+        m3ShadowElevation = floatingShadowDp,
+        m3TonalElevation = if (isAmoled || isGlass) 0.dp else 2.dp,
+        glassTintColor = if (showCardsCustomizer) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        activeHighlightColor = if (showCardsCustomizer) MaterialTheme.colorScheme.primary else null
+    )
+    val searchBtnVisuals = rememberDockResolvedVisuals(
+        appearance = glassAppearance,
+        m3BaseColor = if (query.isNotEmpty()) m3ActiveSurface else m3IdleSurface,
+        m3BorderColor = null,
+        m3ShadowElevation = floatingShadowDp,
+        m3TonalElevation = if (isAmoled || isGlass) 0.dp else 2.dp,
+        glassTintColor = if (query.isNotEmpty()) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        activeHighlightColor = if (query.isNotEmpty()) MaterialTheme.colorScheme.primary else null
+    )
+
+    val tuneIconTint = when {
+        showCardsCustomizer && isGlass -> MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha)
+        showCardsCustomizer -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = contentAlpha)
+        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
+    }
+    val searchIconTint = when {
+        query.isNotEmpty() && isGlass -> MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha)
+        query.isNotEmpty() -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = contentAlpha)
+        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
+    }
+    val rimTopAlpha = if (isLightSurface) 0.50f else 0.24f
+    val rimBottomAlpha = if (isLightSurface) 0.14f else 0.10f
+
+    BoxWithConstraints(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .widthIn(max = 600.dp)
+            .fillMaxWidth()
+    ) {
+        val dockWidth = (maxWidth * norm.lengthFraction).coerceIn(220.dp, maxWidth)
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
-                .weight(1f)
-                .height(48.dp)
-                .testTag("settings_search_bar")
+                .widthIn(max = dockWidth)
+                .fillMaxWidth(norm.lengthFraction)
+                .let { base -> if (isPreview) base else base.testTag("settings_bottom_dock_bar") }
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            // Left floating circular customization icon (Tune)
+            Surface(
+                onClick = onOpenCustomizer,
+                shape = CircleShape,
+                color = if (isGlass) Color.Transparent else {
+                    if (showCardsCustomizer) m3ActiveSurface else m3IdleSurface
+                },
+                shadowElevation = tuneVisuals.shadowElevation,
+                tonalElevation = tuneVisuals.tonalElevation,
+                border = null,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp)
+                    .size(48.dp)
+                    .liquidGlassAmbientShadow(visuals = tuneVisuals, shape = CircleShape)
+                    .let { base -> if (isPreview) base else base.testTag("settings_cards_customizer_button") }
             ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = "Search settings...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                Box(contentAlignment = Alignment.Center) {
+                    if (isGlass) {
+                        DockGlassBackdropLayer(
+                            visuals = tuneVisuals,
+                            shape = CircleShape,
+                            reducedMotion = reducedMotion,
+                            interaction = GlassInteractionState(isSelected = showCardsCustomizer),
+                            modifier = Modifier.matchParentSize()
                         )
+                        Canvas(modifier = Modifier.matchParentSize()) {
+                            drawCircle(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = rimTopAlpha * (0.45f + surfaceAlpha * 0.55f)),
+                                        Color.Transparent,
+                                        Color.White.copy(alpha = rimBottomAlpha * (0.45f + surfaceAlpha * 0.55f))
+                                    )
+                                ),
+                                style = Stroke(width = 0.9.dp.toPx())
+                            )
+                        }
                     }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = onQueryChange,
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = MaterialTheme.colorScheme.onSurface
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                            .testTag("settings_search_input")
+                    Icon(
+                        imageVector = VishIcons.Tune,
+                        contentDescription = "Cards settings",
+                        tint = tuneIconTint,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
-                AnimatedVisibility(visible = query.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
-                    IconButton(
-                        onClick = onClear,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .testTag("settings_search_clear")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Clear search",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+            }
+
+            // Center transparent floating search bar pill
+            val pillShape = RoundedCornerShape(50)
+            Surface(
+                shape = pillShape,
+                color = if (isGlass) Color.Transparent else m3IdleSurface,
+                shadowElevation = pillVisuals.shadowElevation,
+                tonalElevation = pillVisuals.tonalElevation,
+                border = null,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .liquidGlassAmbientShadow(visuals = pillVisuals, shape = pillShape)
+                    .let { base -> if (isPreview) base else base.testTag("settings_search_bar") }
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (isGlass) {
+                        DockGlassBackdropLayer(
+                            visuals = pillVisuals,
+                            shape = pillShape,
+                            reducedMotion = reducedMotion,
+                            interaction = GlassInteractionState(isSelected = query.isNotEmpty()),
+                            modifier = Modifier.matchParentSize()
                         )
+                        Canvas(modifier = Modifier.matchParentSize()) {
+                            val r = size.height * 0.5f
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = rimTopAlpha * (0.45f + surfaceAlpha * 0.55f)),
+                                        Color.Transparent,
+                                        Color.White.copy(alpha = rimBottomAlpha * (0.45f + surfaceAlpha * 0.55f))
+                                    )
+                                ),
+                                cornerRadius = CornerRadius(r, r),
+                                style = Stroke(width = 0.9.dp.toPx())
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = "Search settings...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = placeholderAlpha),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!isPreview) {
+                                BasicTextField(
+                                    value = query,
+                                    onValueChange = onQueryChange,
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(focusRequester)
+                                        .testTag("settings_search_input")
+                                )
+                            }
+                        }
+                        AnimatedVisibility(
+                            visible = !isPreview && query.isNotEmpty(),
+                            enter = fadeIn(),
+                            exit = fadeOut()
+                        ) {
+                            IconButton(
+                                onClick = onClear,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("settings_search_clear")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear search",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        // Right circular search icon button
-        Surface(
-            onClick = onFocusSearch,
-            shape = CircleShape,
-            color = if (query.isNotEmpty()) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                dockSurfaceColor
-            },
-            shadowElevation = 6.dp,
-            tonalElevation = 2.dp,
-            border = null,
-            modifier = Modifier
-                .size(48.dp)
-                .testTag("settings_bottom_search_button")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = "Search settings",
-                    tint = if (query.isNotEmpty()) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    modifier = Modifier.size(21.dp)
-                )
+            // Right floating circular search icon button
+            Surface(
+                onClick = onFocusSearch,
+                shape = CircleShape,
+                color = if (isGlass) Color.Transparent else {
+                    if (query.isNotEmpty()) m3ActiveSurface else m3IdleSurface
+                },
+                shadowElevation = searchBtnVisuals.shadowElevation,
+                tonalElevation = searchBtnVisuals.tonalElevation,
+                border = null,
+                modifier = Modifier
+                    .size(48.dp)
+                    .liquidGlassAmbientShadow(visuals = searchBtnVisuals, shape = CircleShape)
+                    .let { base -> if (isPreview) base else base.testTag("settings_bottom_search_button") }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (isGlass) {
+                        DockGlassBackdropLayer(
+                            visuals = searchBtnVisuals,
+                            shape = CircleShape,
+                            reducedMotion = reducedMotion,
+                            interaction = GlassInteractionState(isSelected = query.isNotEmpty()),
+                            modifier = Modifier.matchParentSize()
+                        )
+                        Canvas(modifier = Modifier.matchParentSize()) {
+                            drawCircle(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = rimTopAlpha * (0.45f + surfaceAlpha * 0.55f)),
+                                        Color.Transparent,
+                                        Color.White.copy(alpha = rimBottomAlpha * (0.45f + surfaceAlpha * 0.55f))
+                                    )
+                                ),
+                                style = Stroke(width = 0.9.dp.toPx())
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search settings",
+                        tint = searchIconTint,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
         }
     }

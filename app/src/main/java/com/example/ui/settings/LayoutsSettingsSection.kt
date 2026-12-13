@@ -32,8 +32,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.focus.FocusRequester
 import com.example.data.model.AudioItem
 import com.example.data.model.DockCustomizationConfig
+import com.example.data.model.DockDesignStyle
 import com.example.data.model.DockDestination
 import com.example.data.model.DockIndicatorStyle
 import com.example.data.model.DockSurfaceAppearance
@@ -41,6 +46,7 @@ import com.example.data.model.MiniPlayerControlId
 import com.example.data.model.MusicRepeatMode
 import com.example.data.model.PopupBackgroundStyle
 import com.example.data.model.PopupPlayerConfig
+import com.example.data.model.SettingsSearchDockConfig
 import com.example.ui.components.VishFloatingBottomDock
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryUiState
@@ -58,10 +64,12 @@ fun LayoutsSettingsSection(
     val prefs = uiState.preferences
     val reducedMotion = prefs.reducedMotion
     val dockConfig = prefs.dockConfig
+    val searchDockConfig = prefs.settingsSearchDockConfig.normalized()
     val mainDockApp = prefs.effectiveMainDockAppearance
     val miniApp = prefs.effectiveMiniPlayerPillAppearance
     val musicPillApp = prefs.effectiveMusicControlPillAppearance
     val popupCfg = prefs.popupPlayerConfig
+    val previewSearchFocusRequester = remember { FocusRequester() }
 
     var previewDest by remember { mutableStateOf(DockDestination.VIDEO_PLAYER) }
     var previewPlaying by remember { mutableStateOf(true) }
@@ -100,7 +108,7 @@ fun LayoutsSettingsSection(
         // 1. Dock ↓
         ExpandableSettingsSection(
             title = "Dock",
-            subtitle = "Length ${(mainDockApp.lengthFraction * 100).roundToInt()}% • Bottom ${dockConfig.clampedBottomOffsetDp}dp • Scale ${(dockConfig.iconScale * 100).roundToInt()}%",
+            subtitle = "${dockConfig.designStyle.label} • Length ${(mainDockApp.lengthFraction * 100).roundToInt()}% • Bottom ${dockConfig.clampedBottomOffsetDp}dp",
             icon = VishIcons.DockView,
             initiallyExpanded = true,
             reducedMotion = reducedMotion,
@@ -134,6 +142,36 @@ fun LayoutsSettingsSection(
                         onPlayResume = { previewPlaying = !previewPlaying }
                     )
                 }
+            }
+
+            Text(
+                text = "Dock UI Style",
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            CompactSingleRowOptionSelector(
+                options = DockDesignStyle.entries,
+                selected = dockConfig.designStyle,
+                labelProvider = { it.label },
+                onSelect = { style ->
+                    viewModel.updateDockConfig(dockConfig.copy(designStyle = style))
+                },
+                optionTestTag = { "layouts_dock_design_${it.name.lowercase()}" }
+            )
+
+            if (dockConfig.designStyle == DockDesignStyle.LIQUID_LENS) {
+                CompactSettingsSliderRow(
+                    title = "Lens Zoom Intensity",
+                    subtitle = "Optical magnification of icons inside the active Liquid Lens indicator",
+                    valueLabel = "${(dockConfig.clampedLensZoomIntensity * 100f).roundToInt()}%",
+                    value = dockConfig.clampedLensZoomIntensity,
+                    valueRange = DockCustomizationConfig.MIN_LENS_ZOOM_INTENSITY..DockCustomizationConfig.MAX_LENS_ZOOM_INTENSITY,
+                    onValueChange = {
+                        viewModel.updateDockConfig(dockConfig.copy(lensZoomIntensity = it))
+                    },
+                    reducedMotion = reducedMotion,
+                    sliderTestTag = "layouts_dock_lens_zoom_slider"
+                )
             }
 
             CompactSettingsSliderRow(
@@ -221,7 +259,142 @@ fun LayoutsSettingsSection(
             )
         }
 
-        // 2. Mini Player ↓
+        // 2. Settings Search Dock ↓
+        ExpandableSettingsSection(
+            title = "Settings Search Dock",
+            subtitle = "Bottom ${searchDockConfig.bottomOffsetDp}dp • Opacity ${(searchDockConfig.opacity * 100).roundToInt()}% • Length ${(searchDockConfig.lengthFraction * 100).roundToInt()}%",
+            icon = Icons.Rounded.Search,
+            initiallyExpanded = false,
+            reducedMotion = reducedMotion,
+            headerTestTag = "layouts_search_dock_header",
+            contentTestTag = "layouts_search_dock_content"
+        ) {
+            // Live Preview showing floating & transparency over sample Settings cards
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("layouts_search_dock_live_preview")
+            ) {
+                Box(
+                    contentAlignment = Alignment.BottomCenter,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(114.dp)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+                                )
+                            )
+                        )
+                        .padding(horizontal = 10.dp)
+                ) {
+                    // Decorative subtle cards underneath so transparency & floating lift are immediately visible
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .padding(top = 12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                        ) {}
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.24f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                        ) {}
+                    }
+
+                    SettingsFloatingSearchDock(
+                        config = searchDockConfig,
+                        globalAppearanceMode = prefs.globalAppearanceMode,
+                        query = "",
+                        showCardsCustomizer = false,
+                        focusRequester = previewSearchFocusRequester,
+                        onOpenCustomizer = {},
+                        onQueryChange = {},
+                        onClear = {},
+                        onFocusSearch = {},
+                        reducedMotion = reducedMotion,
+                        isPreview = true,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = (4 + (searchDockConfig.bottomOffsetDp / 2)).dp)
+                    )
+                }
+            }
+
+            CompactSettingsSliderRow(
+                title = "Height From Bottom",
+                subtitle = "Elevates the floating Settings search bar above the bottom edge",
+                valueLabel = "${searchDockConfig.bottomOffsetDp} dp",
+                value = searchDockConfig.bottomOffsetDp.toFloat(),
+                valueRange = SettingsSearchDockConfig.MIN_BOTTOM_OFFSET_DP.toFloat()..SettingsSearchDockConfig.MAX_BOTTOM_OFFSET_DP.toFloat(),
+                onValueChange = {
+                    viewModel.updateSettingsSearchDockConfig(
+                        searchDockConfig.copy(bottomOffsetDp = it.roundToInt())
+                    )
+                },
+                reducedMotion = reducedMotion,
+                sliderTestTag = "layouts_search_dock_bottom_offset_slider"
+            )
+
+            CompactSettingsSliderRow(
+                title = "Search Bar & Icon Opacity",
+                subtitle = "Controls transparency of the search bar, customization icon, and search icon",
+                valueLabel = "${(searchDockConfig.opacity * 100f).roundToInt()}%",
+                value = searchDockConfig.opacity,
+                valueRange = SettingsSearchDockConfig.MIN_OPACITY..SettingsSearchDockConfig.MAX_OPACITY,
+                onValueChange = {
+                    viewModel.updateSettingsSearchDockConfig(
+                        searchDockConfig.copy(opacity = it)
+                    )
+                },
+                reducedMotion = reducedMotion,
+                sliderTestTag = "layouts_search_dock_opacity_slider"
+            )
+
+            CompactSettingsSliderRow(
+                title = "Search Bar Length",
+                subtitle = "Controls horizontal width of the floating Settings search dock",
+                valueLabel = "${(searchDockConfig.lengthFraction * 100f).roundToInt()}%",
+                value = searchDockConfig.lengthFraction,
+                valueRange = SettingsSearchDockConfig.MIN_LENGTH_FRACTION..SettingsSearchDockConfig.MAX_LENGTH_FRACTION,
+                onValueChange = {
+                    viewModel.updateSettingsSearchDockConfig(
+                        searchDockConfig.copy(lengthFraction = it)
+                    )
+                },
+                reducedMotion = reducedMotion,
+                sliderTestTag = "layouts_search_dock_length_slider"
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(
+                    onClick = { viewModel.resetSettingsSearchDockConfig() },
+                    modifier = Modifier.testTag("layouts_search_dock_reset_button")
+                ) {
+                    Text("Reset Search Dock")
+                }
+            }
+        }
+
+        // 3. Mini Player ↓
         ExpandableSettingsSection(
             title = "Mini Player",
             subtitle = "Length ${(miniApp.lengthFraction * 100).roundToInt()}% • Width ${popupCfg.clampedHeightDp}dp • ${popupCfg.backgroundStyle.label}",
