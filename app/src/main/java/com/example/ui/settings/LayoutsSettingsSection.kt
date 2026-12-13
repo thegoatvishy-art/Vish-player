@@ -41,6 +41,7 @@ import com.example.data.model.DockCustomizationConfig
 import com.example.data.model.DockDesignStyle
 import com.example.data.model.DockDestination
 import com.example.data.model.DockIndicatorStyle
+import com.example.data.model.DockLensIndicatorStyle
 import com.example.data.model.DockSurfaceAppearance
 import com.example.data.model.MiniPlayerControlId
 import com.example.data.model.MusicRepeatMode
@@ -160,9 +161,37 @@ fun LayoutsSettingsSection(
             )
 
             if (dockConfig.designStyle == DockDesignStyle.LIQUID_LENS) {
+                Text(
+                    text = "Lens Indicator Style",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                CompactSingleRowOptionSelector(
+                    options = DockLensIndicatorStyle.entries,
+                    selected = dockConfig.lensIndicatorStyle,
+                    labelProvider = { it.label },
+                    onSelect = { lensStyle ->
+                        viewModel.updateDockConfig(dockConfig.copy(lensIndicatorStyle = lensStyle))
+                    },
+                    optionTestTag = { "layouts_dock_lens_style_${it.name.lowercase()}" }
+                )
+
                 CompactSettingsSliderRow(
-                    title = "Lens Zoom Intensity",
-                    subtitle = "Optical magnification of icons inside the active Liquid Lens indicator",
+                    title = "Lens Indicator Size",
+                    subtitle = "Size of the tap-and-hold optical zoom lens bubble",
+                    valueLabel = "${(dockConfig.clampedLensSizeScale * 100f).roundToInt()}%",
+                    value = dockConfig.clampedLensSizeScale,
+                    valueRange = DockCustomizationConfig.MIN_LENS_SIZE_SCALE..DockCustomizationConfig.MAX_LENS_SIZE_SCALE,
+                    onValueChange = {
+                        viewModel.updateDockConfig(dockConfig.copy(lensSizeScale = it))
+                    },
+                    reducedMotion = reducedMotion,
+                    sliderTestTag = "layouts_dock_lens_size_slider"
+                )
+
+                CompactSettingsSliderRow(
+                    title = "Lens Zoom",
+                    subtitle = "Optical magnification when tapping, holding, or sliding the lens",
                     valueLabel = "${(dockConfig.clampedLensZoomIntensity * 100f).roundToInt()}%",
                     value = dockConfig.clampedLensZoomIntensity,
                     valueRange = DockCustomizationConfig.MIN_LENS_ZOOM_INTENSITY..DockCustomizationConfig.MAX_LENS_ZOOM_INTENSITY,
@@ -171,6 +200,32 @@ fun LayoutsSettingsSection(
                     },
                     reducedMotion = reducedMotion,
                     sliderTestTag = "layouts_dock_lens_zoom_slider"
+                )
+
+                CompactSettingsSliderRow(
+                    title = "Lens Refraction",
+                    subtitle = "Prismatic edge bending and convex optical lens curvature",
+                    valueLabel = "${(dockConfig.clampedLensRefraction * 100f).roundToInt()}%",
+                    value = dockConfig.clampedLensRefraction,
+                    valueRange = DockCustomizationConfig.MIN_LENS_REFRACTION..DockCustomizationConfig.MAX_LENS_REFRACTION,
+                    onValueChange = {
+                        viewModel.updateDockConfig(dockConfig.copy(lensRefraction = it))
+                    },
+                    reducedMotion = reducedMotion,
+                    sliderTestTag = "layouts_dock_lens_refraction_slider"
+                )
+
+                CompactSettingsSliderRow(
+                    title = "Lens Frost",
+                    subtitle = "Frosted glass diffusion inside the magnifying selection lens",
+                    valueLabel = "${(dockConfig.clampedLensFrost * 100f).roundToInt()}%",
+                    value = dockConfig.clampedLensFrost,
+                    valueRange = DockCustomizationConfig.MIN_LENS_FROST..DockCustomizationConfig.MAX_LENS_FROST,
+                    onValueChange = {
+                        viewModel.updateDockConfig(dockConfig.copy(lensFrost = it))
+                    },
+                    reducedMotion = reducedMotion,
+                    sliderTestTag = "layouts_dock_lens_frost_slider"
                 )
             }
 

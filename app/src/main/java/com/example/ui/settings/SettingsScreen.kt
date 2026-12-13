@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,11 +14,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -53,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -78,8 +84,11 @@ import com.example.data.model.SettingsCategory
 import com.example.data.model.SettingsSearchDockConfig
 import com.example.ui.components.DockGlassBackdropLayer
 import com.example.ui.components.GlassInteractionState
+import com.example.ui.components.LiquidGlassBackdropProvider
+import com.example.ui.components.LiquidGlassBackdropSource
 import com.example.ui.components.liquidGlassAmbientShadow
 import com.example.ui.components.rememberDockResolvedVisuals
+import com.example.ui.components.rememberLiquidGlassBackdropState
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.theme.LocalIsAmoledBlack
@@ -173,59 +182,45 @@ fun SettingsScreen(
     val updateHighlightColors = rememberLook1HighlightBannerColors()
 
     val searchDockConfig = prefs.settingsSearchDockConfig.normalized()
+    val layoutDirection = LocalLayoutDirection.current
+    val safeDrawingPadding = WindowInsets.safeDrawing.asPaddingValues()
+    val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val settingsBackdropState = rememberLiquidGlassBackdropState(
+        enabled = prefs.globalAppearanceMode == GlobalAppearanceMode.GLASS
+    )
 
     ProvideSettingsSurfaceStyleMetrics(preferences = prefs) {
-        Scaffold(
-            containerColor = canvasColor,
-            contentWindowInsets = WindowInsets.safeDrawing,
-            bottomBar = {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .imePadding()
-                        .padding(horizontal = 16.dp)
-                        .padding(top = 6.dp, bottom = searchDockConfig.bottomOffsetDp.dp)
-                ) {
-                    SettingsFloatingSearchDock(
-                        config = searchDockConfig,
-                        globalAppearanceMode = prefs.globalAppearanceMode,
-                        query = searchQuery,
-                        showCardsCustomizer = showCardsCustomizer,
-                        focusRequester = searchFocusRequester,
-                        onOpenCustomizer = { showCardsCustomizer = true },
-                        onQueryChange = { searchQuery = it },
-                        onClear = { searchQuery = "" },
-                        onFocusSearch = {
-                            searchFocusRequester.requestFocus()
-                            keyboardController?.show()
-                        },
-                        reducedMotion = reducedMotion
-                    )
-                }
-            }
-        ) { innerPadding ->
+        LiquidGlassBackdropProvider(backdropState = settingsBackdropState) {
             Box(
-                contentAlignment = Alignment.TopCenter,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .background(canvasColor)
             ) {
-                LazyColumn(
-                    contentPadding = PaddingValues(
-                        start = listHorizontalPadding,
-                        end = listHorizontalPadding,
-                        top = 8.dp,
-                        bottom = 16.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(tileGapDp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 660.dp)
-                        .testTag("settings_home_list")
+                // Full-bleed scrolling Settings card grid extending all the way behind
+                // the floating search dock with zero bottom container bar clipping it.
+                LiquidGlassBackdropSource(
+                    state = settingsBackdropState,
+                    enabled = prefs.globalAppearanceMode == GlobalAppearanceMode.GLASS,
+                    modifier = Modifier.fillMaxSize()
                 ) {
+                    Box(
+                        contentAlignment = Alignment.TopCenter,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        LazyColumn(
+                            contentPadding = PaddingValues(
+                                start = listHorizontalPadding + safeDrawingPadding.calculateStartPadding(layoutDirection),
+                                end = listHorizontalPadding + safeDrawingPadding.calculateEndPadding(layoutDirection),
+                                top = safeDrawingPadding.calculateTopPadding() + 8.dp,
+                                bottom = navBarBottomPadding + searchDockConfig.bottomOffsetDp.dp + 84.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(tileGapDp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 660.dp)
+                                .testTag("settings_home_list")
+                        ) {
                     // Clean top bar: Back arrow + bold Outfit "Settings" (search & customization moved to bottom dock)
                     item(key = "settings_header") {
                         Row(
@@ -737,6 +732,31 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        }
+
+                // Pure floating search dock overlay directly above scrolling cards (no bottom bar layout)
+                SettingsFloatingSearchDock(
+                    config = searchDockConfig,
+                    globalAppearanceMode = prefs.globalAppearanceMode,
+                    query = searchQuery,
+                    showCardsCustomizer = showCardsCustomizer,
+                    focusRequester = searchFocusRequester,
+                    onOpenCustomizer = { showCardsCustomizer = true },
+                    onQueryChange = { searchQuery = it },
+                    onClear = { searchQuery = "" },
+                    onFocusSearch = {
+                        searchFocusRequester.requestFocus()
+                        keyboardController?.show()
+                    },
+                    reducedMotion = reducedMotion,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = searchDockConfig.bottomOffsetDp.dp)
+                )
             }
         }
 

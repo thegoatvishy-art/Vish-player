@@ -15,6 +15,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.PreferencesRepository
@@ -87,6 +89,9 @@ class Phase1SettingsAppearanceRedesignTest {
         composeRule.onNodeWithTag("settings_card_appearance").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("settings_home_list")
             .performScrollToNode(hasTestTag("settings_card_video_player"))
+        composeRule.onNodeWithTag("settings_home_list").performTouchInput {
+            swipeUp(startY = height * 0.65f, endY = height * 0.25f)
+        }
         composeRule.onNodeWithTag("settings_card_video_player").assertIsDisplayed().performClick()
 
         composeRule.onNodeWithTag("settings_home_list")

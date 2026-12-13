@@ -908,16 +908,24 @@ internal fun LiquidGlassActiveLens(
     velocityRatio: Float = 0f,
     reducedMotion: Boolean = false,
     blurRadiusDp: Float = 3.5f,
-    enableLiveLensBackdrop: Boolean = true
+    enableLiveLensBackdrop: Boolean = true,
+    refractionStrengthOverride: Float? = null,
+    chromaticAberrationOverride: Boolean? = null,
+    frostFillScale: Float = 1f
 ) {
     val lift = liftProgress.coerceIn(0f, 1f)
     val vel = velocityRatio.coerceIn(-1f, 1f)
+    val frostScale = frostFillScale.coerceIn(0.06f, 1.85f)
     val systemStatus = rememberGlassSystemStatus()
     val useLiveLens = enableLiveLensBackdrop && systemStatus.allowLiveLensBackdrop
     val baseFill = if (isLightSurface) {
-        lerp(Color.White, accentColor, 0.20f).copy(alpha = (0.36f - lift * 0.14f).coerceIn(0.16f, 0.44f))
+        lerp(Color.White, accentColor, 0.20f).copy(
+            alpha = ((0.36f - lift * 0.14f) * frostScale).coerceIn(0.03f, 0.52f)
+        )
     } else {
-        lerp(Color.White, accentColor, 0.30f).copy(alpha = (0.16f - lift * 0.04f).coerceIn(0.10f, 0.22f))
+        lerp(Color.White, accentColor, 0.30f).copy(
+            alpha = ((0.16f - lift * 0.04f) * frostScale).coerceIn(0.02f, 0.34f)
+        )
     }
     val rimBorder = remember(isLightSurface, accentColor, (lift * 16f).toInt()) {
         if (isLightSurface) {
@@ -954,16 +962,18 @@ internal fun LiquidGlassActiveLens(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             val glassConfig = LocalLiquidGlassConfig.current.normalized()
+            val effectiveRefraction = refractionStrengthOverride ?: glassConfig.refractionStrength
+            val effectiveChromatic = chromaticAberrationOverride ?: glassConfig.chromaticAberration
             val liveLensActive = if (useLiveLens) {
                 LiquidGlassLensBackdropSampler(
                     shape = shape,
                     isLightSurface = isLightSurface,
-                    liftProgress = if (glassConfig.depthEffect) lift else 0f,
+                    liftProgress = if (glassConfig.depthEffect || refractionStrengthOverride != null) lift else 0f,
                     velocityRatio = vel,
                     reducedMotion = reducedMotion,
                     blurRadiusDp = blurRadiusDp,
-                    refractionStrength = glassConfig.refractionStrength,
-                    chromaticAberration = glassConfig.chromaticAberration,
+                    refractionStrength = effectiveRefraction,
+                    chromaticAberration = effectiveChromatic,
                     glassGlow = glassConfig.glassGlow,
                     modifier = Modifier.matchParentSize()
                 )
@@ -971,7 +981,7 @@ internal fun LiquidGlassActiveLens(
                 false
             }
             val effectiveFill = if (liveLensActive) {
-                baseFill.copy(alpha = (baseFill.alpha * 0.65f).coerceIn(0.06f, 0.34f))
+                baseFill.copy(alpha = (baseFill.alpha * 0.65f).coerceIn(0.02f, 0.38f))
             } else {
                 baseFill
             }

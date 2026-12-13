@@ -5,7 +5,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -20,7 +19,6 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -68,18 +66,19 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,6 +87,7 @@ import androidx.compose.ui.zIndex
 import com.example.data.model.DockCustomizationConfig
 import com.example.data.model.DockDestination
 import com.example.data.model.DockIndicatorAnimation
+import com.example.data.model.DockLensIndicatorStyle
 import com.example.data.model.DockSurfaceAppearance
 import com.example.ui.icons.VishIcons
 import com.example.ui.theme.AmoledBlack
@@ -95,6 +95,7 @@ import com.example.ui.theme.LocalHapticsEnabled
 import com.example.ui.theme.LocalIsAmoledBlack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -102,13 +103,16 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private const val LENS_HOLD_ACTIVATE_MS = 110L
+
 /**
- * Redesigned optical Liquid Lens floating navigation dock:
- * - Preserves VISH PLAYER's 4-destination pill layout + separate circular Play/Resume button
- * - Immediate horizontal drag-to-scrub convex glass lens indicator with per-tab haptic ticks
- * - Real-time optical lens magnification & spring icon choreography inside the indicator
- * - Unified optical glass across background dock, magnifying indicator lens, and Play button,
- *   while adapting cleanly to Material 3, Glass UI, Light, Dark, and AMOLED themes.
+ * Redesigned optical Liquid Lens floating navigation dock inspired by MeeTube:
+ * - Preserves VISH PLAYER's 4-destination pill layout + separate circular Play/Resume button.
+ * - Tapping & holding the indicator transforms it into a floating, unclipped convex optical
+ *   zoom lens bubble that blooms beyond the dock rim, refracts/magnifies the icon beneath it,
+ *   and glides smoothly across tabs with velocity stretch and hardware-backed haptic feedback.
+ * - Drives its optical geometry and shader parameters live from [DockCustomizationConfig]'s
+ *   Lens Indicator settings (Style, Size, Zoom, Refraction, Frost).
  */
 @Composable
 internal fun VishLensFloatingDock(
@@ -140,8 +144,10 @@ internal fun VishLensFloatingDock(
     val selectedPillIndex = orderedDestinations.indexOf(selectedDestination).coerceAtLeast(0)
     val hasPillSelection = orderedDestinations.contains(selectedDestination)
 
+    val view = LocalView.current
     val haptic = LocalHapticFeedback.current
     val hapticsEnabled by rememberUpdatedState(LocalHapticsEnabled.current)
+    val hapticObserver by rememberUpdatedState(LocalDockHapticObserver.current)
     val scope = rememberCoroutineScope()
     val latestOnSelect by rememberUpdatedState(onSelectDestination)
     val latestSelected by rememberUpdatedState(selectedDestination)
@@ -149,6 +155,7 @@ internal fun VishLensFloatingDock(
     val latestOnDragActiveChange by rememberUpdatedState(onDragActiveChange)
     val latestOnDragPreviewChange by rememberUpdatedState(onDragPreviewChange)
 
+    var isLensHoldActive by remember { mutableStateOf(false) }
     var isScrubbingLens by remember { mutableStateOf(false) }
     var isSettlingFromScrub by remember { mutableStateOf(false) }
     var isDockTouched by remember { mutableStateOf(false) }
@@ -169,9 +176,11 @@ internal fun VishLensFloatingDock(
         !animatorsEnabled ||
         dockConfig.indicatorAnimation == DockIndicatorAnimation.INSTANT
 
+    val isZoomLensEngaged = isLensHoldActive || isScrubbingLens
+
     // Smooth optical lens glide on tab selection when no external pager drives position
     LaunchedEffect(selectedPillIndex, useInstantMotion, pagePosition == null) {
-        if (pagePosition == null && !isScrubbingLens && !isSettlingFromScrub) {
+        if (pagePosition == null && !isZoomLensEngaged && !isSettlingFromScrub) {
             val target = selectedPillIndex.toFloat()
             val distance = abs(target - idleSlotAnimatable.value)
             if (useInstantMotion) {
@@ -180,11 +189,11 @@ internal fun VishLensFloatingDock(
             } else {
                 if (distance > 0.05f) {
                     launch {
-                        tapLiftPulse.snapTo(0.82f)
+                        tapLiftPulse.snapTo(0.84f)
                         tapLiftPulse.animateTo(
                             targetValue = 0f,
                             animationSpec = spring(
-                                dampingRatio = 0.68f,
+                                dampingRatio = 0.66f,
                                 stiffness = 360f
                             )
                         )
@@ -193,7 +202,7 @@ internal fun VishLensFloatingDock(
                 idleSlotAnimatable.animateTo(
                     targetValue = target,
                     animationSpec = spring(
-                        dampingRatio = 0.66f,
+                        dampingRatio = 0.64f,
                         stiffness = 380f
                     )
                 )
@@ -203,7 +212,7 @@ internal fun VishLensFloatingDock(
 
     val effectivePosition: () -> Float = {
         when {
-            isScrubbingLens || isSettlingFromScrub -> scrubSlotAnimatable.value.coerceIn(0f, maxSlotIndex)
+            isZoomLensEngaged || isSettlingFromScrub -> scrubSlotAnimatable.value.coerceIn(0f, maxSlotIndex)
             latestPagePosition != null -> (latestPagePosition?.invoke() ?: selectedPillIndex.toFloat())
                 .coerceIn(0f, maxSlotIndex)
             else -> idleSlotAnimatable.value.coerceIn(0f, maxSlotIndex)
@@ -216,25 +225,35 @@ internal fun VishLensFloatingDock(
         }
     }
 
+    // Distinct zoom-lens expansion progress (0 = resting indicator, 1 = active tap-and-hold/drag optical zoom lens)
+    val zoomLensProgress by animateFloatAsState(
+        targetValue = if (isZoomLensEngaged) 1f else 0f,
+        animationSpec = if (useInstantMotion) snap() else spring(
+            dampingRatio = 0.58f,
+            stiffness = 370f
+        ),
+        label = "lens_dock_zoom_progress"
+    )
+
     val lensLiftTarget = when {
-        isScrubbingLens -> 1f
-        isDockTouched -> 0.48f
+        isZoomLensEngaged -> 1f
+        isDockTouched -> 0.32f
         else -> 0f
     }
     val baseLensLift by animateFloatAsState(
         targetValue = lensLiftTarget,
         animationSpec = if (useInstantMotion) snap() else spring(
-            dampingRatio = 0.64f,
-            stiffness = 440f
+            dampingRatio = 0.62f,
+            stiffness = 430f
         ),
         label = "lens_dock_lift"
     )
-    val combinedLensLift = (baseLensLift + tapLiftPulse.value * 0.58f).coerceIn(0f, 1.15f)
+    val combinedLensLift = (baseLensLift + tapLiftPulse.value * 0.56f).coerceIn(0f, 1.15f)
 
     val smoothVelocity by animateFloatAsState(
-        targetValue = if (isScrubbingLens && !useInstantMotion) rawVelocityRatio else 0f,
+        targetValue = if (isZoomLensEngaged && !useInstantMotion) rawVelocityRatio else 0f,
         animationSpec = if (useInstantMotion) snap() else spring(
-            dampingRatio = 0.72f,
+            dampingRatio = 0.70f,
             stiffness = 420f
         ),
         label = "lens_dock_velocity"
@@ -245,7 +264,7 @@ internal fun VishLensFloatingDock(
     val isLightSurface = !isAmoledBlack && MaterialTheme.colorScheme.background.luminance() > 0.5f
     val pillCornerRadius = normAppearance.cornerRadiusDp.dp
     val pillShape = RoundedCornerShape(pillCornerRadius)
-    val lensInnerCornerRadius = (normAppearance.cornerRadiusDp - 4).coerceAtLeast(10).dp
+    val lensInnerCornerRadius = (normAppearance.cornerRadiusDp - 2).coerceAtLeast(14).dp
     val lensShape = RoundedCornerShape(lensInnerCornerRadius)
 
     val m3BasePillColor = if (isAmoledBlack) {
@@ -262,14 +281,14 @@ internal fun VishLensFloatingDock(
         m3ShadowElevation = if (isAmoledBlack) 0.dp else 10.dp,
         m3TonalElevation = if (isAmoledBlack) 0.dp else 6.dp,
         glassTintColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        activeHighlightColor = if (isScrubbingLens || isDockTouched) {
+        activeHighlightColor = if (isZoomLensEngaged || isDockTouched) {
             MaterialTheme.colorScheme.primary
         } else null
     )
     val dockSurfaceColor = if (resolvedVisuals.isGlass) Color.Transparent else resolvedVisuals.containerColor
 
     val dockScale by animateFloatAsState(
-        targetValue = if (isScrubbingLens && !useInstantMotion) 1.018f else 1f,
+        targetValue = if (isZoomLensEngaged && !useInstantMotion) 1.02f else 1f,
         animationSpec = if (useInstantMotion) snap() else VishMotion.snappySpring(),
         label = "lens_dock_scale"
     )
@@ -279,7 +298,11 @@ internal fun VishLensFloatingDock(
     } else {
         0.dp
     }
+    val lensStyle = dockConfig.lensIndicatorStyle
+    val lensSizeScale = dockConfig.clampedLensSizeScale
     val zoomIntensity = dockConfig.clampedLensZoomIntensity
+    val lensRefraction = dockConfig.clampedLensRefraction
+    val lensFrost = dockConfig.clampedLensFrost
     val accentPrimary = MaterialTheme.colorScheme.primary
     val primaryContainerColor = MaterialTheme.colorScheme.primaryContainer
 
@@ -290,6 +313,7 @@ internal fun VishLensFloatingDock(
             .navigationBarsPadding()
             .padding(horizontal = 16.dp)
             .padding(bottom = dockConfig.clampedBottomOffsetDp.dp)
+            .graphicsLayer { clip = false }
             .testTag("vish_floating_bottom_dock")
     ) {
         BoxWithConstraints(
@@ -297,6 +321,7 @@ internal fun VishLensFloatingDock(
             modifier = Modifier
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
+                .graphicsLayer { clip = false }
         ) {
             val pillWidthDp = computeInterpolatedPillWidthDp(
                 availableWidth = (maxWidth - playButtonAllowance).coerceAtLeast(196.dp),
@@ -308,311 +333,444 @@ internal fun VishLensFloatingDock(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { clip = false }
             ) {
-                Surface(
-                    color = dockSurfaceColor,
-                    shape = pillShape,
-                    shadowElevation = resolvedVisuals.shadowElevation,
-                    tonalElevation = resolvedVisuals.tonalElevation,
-                    border = null,
+                val density = LocalDensity.current
+                val innerHorizontalPad = 6.dp
+                val innerVerticalPad = 5.dp
+
+                // Outer unclipped pill Box so the tap-and-hold zoom lens can bloom cleanly
+                // beyond the dock's top/bottom rim without being sliced off by Surface clipping.
+                Box(
                     modifier = Modifier
                         .width(pillWidthDp)
                         .height(pillHeight)
                         .graphicsLayer {
+                            clip = false
                             scaleX = dockScale
                             scaleY = dockScale
                             translationX = if (useInstantMotion) 0f else edgeOverdragRatio * 6.dp.toPx()
                         }
-                        .liquidGlassAmbientShadow(
-                            visuals = resolvedVisuals,
-                            shape = pillShape
-                        )
+                        .zIndex(if (isZoomLensEngaged) 6f else 1f)
                         .testTag("dock_liquid_lens_surface")
                 ) {
-                    val density = LocalDensity.current
-                    val innerHorizontalPad = 6.dp
-                    val innerVerticalPad = 5.dp
+                    // Clipped dock pill shell (glass/Material backdrop + top specular rim)
+                    Surface(
+                        color = dockSurfaceColor,
+                        shape = pillShape,
+                        shadowElevation = resolvedVisuals.shadowElevation,
+                        tonalElevation = resolvedVisuals.tonalElevation,
+                        border = null,
+                        modifier = Modifier
+                            .matchParentSize()
+                            .liquidGlassAmbientShadow(
+                                visuals = resolvedVisuals,
+                                shape = pillShape
+                            )
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            DockGlassBackdropLayer(
+                                visuals = resolvedVisuals,
+                                shape = pillShape,
+                                reducedMotion = useInstantMotion,
+                                interaction = GlassInteractionState(
+                                    isPressed = isDockTouched || isZoomLensEngaged,
+                                    isSelected = hasPillSelection,
+                                    pressPosition = lensTouchPosition,
+                                    dragVelocityX = smoothVelocity,
+                                    lensLift = combinedLensLift.coerceAtMost(1f)
+                                ),
+                                modifier = Modifier.matchParentSize()
+                            )
 
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        // Layer 1: Unified Glass / Frosted Dock Backdrop
-                        DockGlassBackdropLayer(
-                            visuals = resolvedVisuals,
-                            shape = pillShape,
-                            reducedMotion = useInstantMotion,
-                            interaction = GlassInteractionState(
-                                isPressed = isDockTouched,
-                                isSelected = hasPillSelection,
-                                pressPosition = lensTouchPosition,
-                                dragVelocityX = smoothVelocity,
-                                lensLift = combinedLensLift.coerceAtMost(1f)
-                            ),
-                            modifier = Modifier.matchParentSize()
-                        )
+                            if (resolvedVisuals.isGlass) {
+                                Canvas(modifier = Modifier.matchParentSize()) {
+                                    val cornerPx = pillCornerRadius.toPx().coerceAtMost(size.height * 0.5f)
+                                    val topRimAlpha = if (isLightSurface) 0.54f else 0.26f
+                                    val bottomRimAlpha = if (isLightSurface) 0.16f else 0.12f
+                                    drawRoundRect(
+                                        brush = Brush.verticalGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to Color.White.copy(alpha = topRimAlpha),
+                                                0.35f to Color.Transparent,
+                                                0.78f to accentPrimary.copy(alpha = 0.06f),
+                                                1.0f to Color.White.copy(alpha = bottomRimAlpha)
+                                            )
+                                        ),
+                                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                                        style = Stroke(width = 1.dp.toPx())
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-                        // Layer 2: Subtle MeeTube top specular rim & translucent glass depth
-                        if (resolvedVisuals.isGlass) {
-                            Canvas(modifier = Modifier.matchParentSize()) {
-                                val cornerPx = pillCornerRadius.toPx().coerceAtMost(size.height * 0.5f)
-                                val topRimAlpha = if (isLightSurface) 0.52f else 0.24f
-                                val bottomRimAlpha = if (isLightSurface) 0.16f else 0.12f
-                                drawRoundRect(
-                                    brush = Brush.verticalGradient(
-                                        colorStops = arrayOf(
-                                            0.0f to Color.White.copy(alpha = topRimAlpha),
-                                            0.35f to Color.Transparent,
-                                            0.78f to accentPrimary.copy(alpha = 0.06f),
-                                            1.0f to Color.White.copy(alpha = bottomRimAlpha)
+                    // Unclipped interactive tap-and-hold zoom lens & destinations container
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = innerHorizontalPad, vertical = innerVerticalPad)
+                            .graphicsLayer { clip = false }
+                            .pointerInput(count, useInstantMotion) {
+                                val touchSlop = viewConfiguration.touchSlop.coerceAtLeast(8f)
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(
+                                        requireUnconsumed = false,
+                                        pass = PointerEventPass.Initial
+                                    )
+                                    val containerWidth = size.width.toFloat().coerceAtLeast(1f)
+                                    val slotWidth = containerWidth / count.coerceAtLeast(1)
+
+                                    isDockTouched = true
+                                    lensTouchPosition = down.position
+
+                                    var totalDx = 0f
+                                    var totalDy = 0f
+                                    var lensEngaged = false
+                                    var pointerActive = true
+                                    var verticalCancelled = false
+                                    var cancelled = false
+                                    var lastHoveredIdx = -1
+                                    var lastX = down.position.x
+                                    var lastTimeMs = down.uptimeMillis
+                                    var latestPointerX = down.position.x
+
+                                    fun slotFloatForX(x: Float): Float {
+                                        val raw = (x / slotWidth) - 0.5f
+                                        return raw.coerceIn(0f, maxSlotIndex)
+                                    }
+
+                                    fun edgeRatioForX(x: Float): Float {
+                                        val raw = (x / slotWidth) - 0.5f
+                                        return when {
+                                            raw < 0f -> (raw * 0.55f).coerceIn(-1f, 0f)
+                                            raw > maxSlotIndex -> ((raw - maxSlotIndex) * 0.55f).coerceIn(0f, 1f)
+                                            else -> 0f
+                                        }
+                                    }
+
+                                    fun engageZoomLens(atX: Float, fromHold: Boolean) {
+                                        if (lensEngaged || !pointerActive || verticalCancelled) return
+                                        lensEngaged = true
+                                        settleJob?.cancel()
+                                        settleJob = null
+                                        isSettlingFromScrub = false
+                                        isLensHoldActive = true
+                                        isScrubbingLens = !fromHold
+                                        latestOnDragActiveChange(true)
+
+                                        val startPos = slotFloatForX(atX)
+                                        val currentPos = effectivePosition()
+                                        scope.launch {
+                                            if (fromHold && !useInstantMotion && abs(startPos - currentPos) > 0.08f) {
+                                                scrubSlotAnimatable.snapTo(currentPos)
+                                                scrubSlotAnimatable.animateTo(
+                                                    targetValue = startPos,
+                                                    animationSpec = spring(
+                                                        dampingRatio = 0.66f,
+                                                        stiffness = 520f
+                                                    )
+                                                )
+                                            } else {
+                                                scrubSlotAnimatable.snapTo(startPos)
+                                            }
+                                        }
+
+                                        val idx = startPos.roundToInt().coerceIn(0, count - 1)
+                                        lastHoveredIdx = idx
+                                        hoveredDestination = orderedDestinations[idx]
+                                        latestOnDragPreviewChange(orderedDestinations[idx])
+                                        performDockHaptic(
+                                            view = view,
+                                            composeHaptics = haptic,
+                                            hapticsEnabled = hapticsEnabled,
+                                            event = if (fromHold) {
+                                                DockHapticEvent.LENS_HOLD_ACTIVATE
+                                            } else {
+                                                DockHapticEvent.SECTION_SWIPE_STEP
+                                            },
+                                            observer = hapticObserver
                                         )
-                                    ),
-                                    cornerRadius = CornerRadius(cornerPx, cornerPx),
-                                    style = Stroke(width = 1.dp.toPx())
+                                    }
+
+                                    // MeeTube tap-and-hold timer: holding the indicator for ~110ms
+                                    // transforms it into the floating magnifying zoom lens immediately.
+                                    val holdActivationJob = scope.launch {
+                                        delay(LENS_HOLD_ACTIVATE_MS)
+                                        engageZoomLens(latestPointerX, fromHold = true)
+                                    }
+
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                                ?: event.changes.firstOrNull()
+                                                ?: break
+
+                                            if (change.changedToUpIgnoreConsumed()) {
+                                                if (lensEngaged) {
+                                                    change.consume()
+                                                }
+                                                break
+                                            }
+                                            if (!change.pressed) {
+                                                cancelled = true
+                                                break
+                                            }
+
+                                            val delta = change.positionChange()
+                                            totalDx += delta.x
+                                            totalDy += delta.y
+                                            latestPointerX = change.position.x
+                                            lensTouchPosition = change.position
+
+                                            if (!lensEngaged) {
+                                                val elapsedMs = change.uptimeMillis - down.uptimeMillis
+                                                if (elapsedMs >= LENS_HOLD_ACTIVATE_MS &&
+                                                    abs(totalDy) <= touchSlop * 1.2f
+                                                ) {
+                                                    holdActivationJob.cancel()
+                                                    engageZoomLens(change.position.x, fromHold = true)
+                                                    change.consume()
+                                                } else if (abs(totalDx) > touchSlop &&
+                                                    abs(totalDx) >= abs(totalDy) * 0.85f
+                                                ) {
+                                                    holdActivationJob.cancel()
+                                                    engageZoomLens(change.position.x, fromHold = false)
+                                                    change.consume()
+                                                } else if (abs(totalDy) > touchSlop * 1.4f &&
+                                                    abs(totalDy) > abs(totalDx)
+                                                ) {
+                                                    verticalCancelled = true
+                                                    holdActivationJob.cancel()
+                                                    break
+                                                }
+                                            }
+
+                                            if (lensEngaged) {
+                                                change.consume()
+                                                if (!isScrubbingLens && abs(delta.x) > 0.5f) {
+                                                    isScrubbingLens = true
+                                                }
+                                                val dtMs = (change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
+                                                val instantVelPxPerSec = ((change.position.x - lastX) / dtMs) * 1000f
+                                                rawVelocityRatio = (instantVelPxPerSec / 1250f).coerceIn(-1f, 1f)
+                                                lastX = change.position.x
+                                                lastTimeMs = change.uptimeMillis
+
+                                                val clampedPos = slotFloatForX(change.position.x)
+                                                edgeOverdragRatio = edgeRatioForX(change.position.x)
+                                                scope.launch { scrubSlotAnimatable.snapTo(clampedPos) }
+
+                                                val idx = clampedPos.roundToInt().coerceIn(0, count - 1)
+                                                if (idx != lastHoveredIdx) {
+                                                    lastHoveredIdx = idx
+                                                    val dest = orderedDestinations[idx]
+                                                    hoveredDestination = dest
+                                                    latestOnDragPreviewChange(dest)
+                                                    performDockHaptic(
+                                                        view = view,
+                                                        composeHaptics = haptic,
+                                                        hapticsEnabled = hapticsEnabled,
+                                                        event = DockHapticEvent.SECTION_SWIPE_STEP,
+                                                        observer = hapticObserver
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } catch (_: CancellationException) {
+                                        cancelled = true
+                                    } finally {
+                                        pointerActive = false
+                                        holdActivationJob.cancel()
+                                        isDockTouched = false
+                                        lensTouchPosition = null
+                                        rawVelocityRatio = 0f
+                                        edgeOverdragRatio = 0f
+
+                                        if (lensEngaged) {
+                                            val targetDest = hoveredDestination
+                                            isLensHoldActive = false
+                                            isScrubbingLens = false
+                                            hoveredDestination = null
+                                            latestOnDragPreviewChange(null)
+                                            latestOnDragActiveChange(false)
+
+                                            if (!cancelled && targetDest != null) {
+                                                performDockHaptic(
+                                                    view = view,
+                                                    composeHaptics = haptic,
+                                                    hapticsEnabled = hapticsEnabled,
+                                                    event = DockHapticEvent.LENS_RELEASE_SETTLE,
+                                                    observer = hapticObserver
+                                                )
+                                                val targetIndex = orderedDestinations.indexOf(targetDest)
+                                                    .coerceIn(0, count - 1)
+                                                if (targetDest == latestSelected) {
+                                                    reselectDestination = targetDest
+                                                    reselectSequence++
+                                                } else {
+                                                    latestOnSelect(targetDest)
+                                                }
+                                                if (useInstantMotion) {
+                                                    scope.launch {
+                                                        scrubSlotAnimatable.snapTo(targetIndex.toFloat())
+                                                        idleSlotAnimatable.snapTo(targetIndex.toFloat())
+                                                        isSettlingFromScrub = false
+                                                    }
+                                                } else {
+                                                    isSettlingFromScrub = true
+                                                    settleJob?.cancel()
+                                                    settleJob = scope.launch {
+                                                        try {
+                                                            scrubSlotAnimatable.animateTo(
+                                                                targetValue = targetIndex.toFloat(),
+                                                                animationSpec = spring(
+                                                                    dampingRatio = 0.62f,
+                                                                    stiffness = 420f
+                                                                )
+                                                            )
+                                                            idleSlotAnimatable.snapTo(targetIndex.toFloat())
+                                                        } finally {
+                                                            isSettlingFromScrub = false
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    ) {
+                        val slotWidthDp = maxWidth / count.coerceAtLeast(1)
+                        val slotHeightDp = maxHeight
+                        val slotWidthPx = with(density) { slotWidthDp.toPx() }
+
+                        // Optical Magnifying Glass Zoom Lens Indicator (unclipped so hold-bloom pops
+                        // cleanly above & below the dock pill just like MeeTube's optical lens!)
+                        if (hasPillSelection || isZoomLensEngaged) {
+                            val jellyStretchBonus = if (lensStyle == DockLensIndicatorStyle.MINIMAL_JELLY) 1.35f else 1f
+                            Box(
+                                modifier = Modifier
+                                    .width(slotWidthDp)
+                                    .height(slotHeightDp)
+                                    .graphicsLayer {
+                                        clip = false
+                                        val pos = effectivePosition()
+                                        translationX = pos * slotWidthPx
+                                        val velMag = abs(smoothVelocity).coerceIn(0f, 1f)
+                                        val liftBoost = combinedLensLift.coerceIn(0f, 1.15f)
+                                        val zoomBloom = zoomLensProgress.coerceIn(0f, 1.2f)
+                                        // Base lens size * optical hold bloom (expands noticeably beyond dock rim)
+                                        val baseW = (0.94f + (lensSizeScale - 1f) * 0.42f).coerceIn(0.84f, 1.16f)
+                                        val baseH = (0.94f + (lensSizeScale - 1f) * 0.55f).coerceIn(0.84f, 1.22f)
+                                        val holdBloomX = zoomBloom * (0.20f + 0.08f * (lensSizeScale - 0.85f))
+                                        val holdBloomY = zoomBloom * (0.34f + 0.14f * (lensSizeScale - 0.85f))
+                                        val stretchX = baseW + holdBloomX + (liftBoost * 0.05f) +
+                                            (velMag * 0.16f * jellyStretchBonus)
+                                        val stretchY = (baseH + holdBloomY + (liftBoost * 0.06f) -
+                                            (velMag * 0.07f * jellyStretchBonus)).coerceAtLeast(0.86f)
+                                        scaleX = if (useInstantMotion) {
+                                            if (isZoomLensEngaged) baseW + 0.22f else baseW
+                                        } else {
+                                            stretchX
+                                        }
+                                        scaleY = if (useInstantMotion) {
+                                            if (isZoomLensEngaged) baseH + 0.34f else baseH
+                                        } else {
+                                            stretchY
+                                        }
+                                        // Slight upward float while held so the magnifying glass hovers cleanly
+                                        translationY = if (useInstantMotion) {
+                                            0f
+                                        } else {
+                                            -(zoomBloom * 2.5.dp.toPx())
+                                        }
+                                    }
+                                    .zIndex(if (isZoomLensEngaged) 1.5f else 1f)
+                                    .semantics {
+                                        stateDescription = if (isZoomLensEngaged) {
+                                            "Zoom lens active"
+                                        } else {
+                                            "Resting lens"
+                                        }
+                                    }
+                                    .testTag(
+                                        if (isZoomLensEngaged) {
+                                            "dock_liquid_lens_zoom_active"
+                                        } else {
+                                            "dock_liquid_lens_indicator"
+                                        }
+                                    )
+                            ) {
+                                // Keep the canonical indicator testTag always findable even while zoomed
+                                if (isZoomLensEngaged) {
+                                    Box(
+                                        modifier = Modifier
+                                            .matchParentSize()
+                                            .testTag("dock_liquid_lens_indicator")
+                                    )
+                                }
+                                MeeTubeOpticalLensCapsule(
+                                    shape = lensShape,
+                                    lensStyle = lensStyle,
+                                    isGlass = resolvedVisuals.isGlass,
+                                    isLightSurface = isLightSurface,
+                                    accentColor = accentPrimary,
+                                    materialContainerColor = primaryContainerColor,
+                                    liftProgress = combinedLensLift,
+                                    zoomProgress = zoomLensProgress,
+                                    velocityRatio = smoothVelocity,
+                                    refractionStrength = lensRefraction,
+                                    frostIntensity = lensFrost,
+                                    reducedMotion = useInstantMotion,
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
                         }
 
-                        // Layer 3: Interactive horizontal drag-to-scrub lens container
-                        BoxWithConstraints(
+                        // 4 Dock Destinations with real-time optical lens magnification & parallax
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceEvenly,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = innerHorizontalPad, vertical = innerVerticalPad)
-                                .pointerInput(count, useInstantMotion) {
-                                    val touchSlop = viewConfiguration.touchSlop.coerceAtLeast(8f)
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(
-                                            requireUnconsumed = false,
-                                            pass = PointerEventPass.Initial
-                                        )
-                                        val containerWidth = size.width.toFloat().coerceAtLeast(1f)
-                                        val slotWidth = containerWidth / count.coerceAtLeast(1)
-
-                                        isDockTouched = true
-                                        lensTouchPosition = down.position
-
-                                        var totalDx = 0f
-                                        var totalDy = 0f
-                                        var dragging = false
-                                        var cancelled = false
-                                        var lastHoveredIdx = -1
-                                        var lastX = down.position.x
-                                        var lastTimeMs = down.uptimeMillis
-
-                                        fun slotFloatForX(x: Float): Float {
-                                            val raw = (x / slotWidth) - 0.5f
-                                            return raw.coerceIn(0f, maxSlotIndex)
-                                        }
-
-                                        fun edgeRatioForX(x: Float): Float {
-                                            val raw = (x / slotWidth) - 0.5f
-                                            return when {
-                                                raw < 0f -> (raw * 0.55f).coerceIn(-1f, 0f)
-                                                raw > maxSlotIndex -> ((raw - maxSlotIndex) * 0.55f).coerceIn(0f, 1f)
-                                                else -> 0f
-                                            }
-                                        }
-
-                                        try {
-                                            while (true) {
-                                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                                val change = event.changes.firstOrNull { it.id == down.id }
-                                                    ?: event.changes.firstOrNull()
-                                                    ?: break
-
-                                                if (change.changedToUpIgnoreConsumed()) {
-                                                    if (dragging) {
-                                                        change.consume()
-                                                    }
-                                                    break
-                                                }
-                                                if (!change.pressed) {
-                                                    cancelled = true
-                                                    break
-                                                }
-
-                                                val delta = change.positionChange()
-                                                totalDx += delta.x
-                                                totalDy += delta.y
-                                                lensTouchPosition = change.position
-
-                                                if (!dragging) {
-                                                    if (abs(totalDx) > touchSlop && abs(totalDx) >= abs(totalDy) * 0.85f) {
-                                                        dragging = true
-                                                        settleJob?.cancel()
-                                                        settleJob = null
-                                                        isSettlingFromScrub = false
-                                                        isScrubbingLens = true
-                                                        latestOnDragActiveChange(true)
-
-                                                        val startPos = slotFloatForX(change.position.x)
-                                                        scope.launch { scrubSlotAnimatable.snapTo(startPos) }
-                                                        val idx = startPos.roundToInt().coerceIn(0, count - 1)
-                                                        lastHoveredIdx = idx
-                                                        hoveredDestination = orderedDestinations[idx]
-                                                        latestOnDragPreviewChange(orderedDestinations[idx])
-                                                        if (hapticsEnabled) {
-                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        }
-                                                        change.consume()
-                                                    } else if (abs(totalDy) > touchSlop * 1.4f && abs(totalDy) > abs(totalDx)) {
-                                                        // Vertical scroll gesture — let child/parent handle cleanly
-                                                        break
-                                                    }
-                                                }
-
-                                                if (dragging) {
-                                                    change.consume()
-                                                    val dtMs = (change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
-                                                    val instantVelPxPerSec = ((change.position.x - lastX) / dtMs) * 1000f
-                                                    rawVelocityRatio = (instantVelPxPerSec / 1300f).coerceIn(-1f, 1f)
-                                                    lastX = change.position.x
-                                                    lastTimeMs = change.uptimeMillis
-
-                                                    val clampedPos = slotFloatForX(change.position.x)
-                                                    edgeOverdragRatio = edgeRatioForX(change.position.x)
-                                                    scope.launch { scrubSlotAnimatable.snapTo(clampedPos) }
-
-                                                    val idx = clampedPos.roundToInt().coerceIn(0, count - 1)
-                                                    if (idx != lastHoveredIdx) {
-                                                        lastHoveredIdx = idx
-                                                        val dest = orderedDestinations[idx]
-                                                        hoveredDestination = dest
-                                                        latestOnDragPreviewChange(dest)
-                                                        if (hapticsEnabled) {
-                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        } catch (_: CancellationException) {
-                                            cancelled = true
-                                        } finally {
-                                            isDockTouched = false
-                                            lensTouchPosition = null
-                                            rawVelocityRatio = 0f
-                                            edgeOverdragRatio = 0f
-
-                                            if (dragging) {
-                                                val targetDest = hoveredDestination
-                                                isScrubbingLens = false
-                                                hoveredDestination = null
-                                                latestOnDragPreviewChange(null)
-                                                latestOnDragActiveChange(false)
-
-                                                if (!cancelled && targetDest != null) {
-                                                    val targetIndex = orderedDestinations.indexOf(targetDest)
-                                                        .coerceIn(0, count - 1)
-                                                    if (targetDest == latestSelected) {
-                                                        reselectDestination = targetDest
-                                                        reselectSequence++
-                                                    } else {
-                                                        latestOnSelect(targetDest)
-                                                    }
-                                                    if (useInstantMotion) {
-                                                        scope.launch {
-                                                            scrubSlotAnimatable.snapTo(targetIndex.toFloat())
-                                                            idleSlotAnimatable.snapTo(targetIndex.toFloat())
-                                                            isSettlingFromScrub = false
-                                                        }
-                                                    } else {
-                                                        isSettlingFromScrub = true
-                                                        settleJob?.cancel()
-                                                        settleJob = scope.launch {
-                                                            try {
-                                                                scrubSlotAnimatable.animateTo(
-                                                                    targetValue = targetIndex.toFloat(),
-                                                                    animationSpec = spring(
-                                                                        dampingRatio = 0.62f,
-                                                                        stiffness = 420f
-                                                                    )
-                                                                )
-                                                                idleSlotAnimatable.snapTo(targetIndex.toFloat())
-                                                            } finally {
-                                                                isSettlingFromScrub = false
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                .graphicsLayer { clip = false }
+                                .zIndex(3f)
                         ) {
-                            val slotWidthDp = maxWidth / count.coerceAtLeast(1)
-                            val slotHeightDp = maxHeight
-                            val slotWidthPx = with(density) { slotWidthDp.toPx() }
+                            orderedDestinations.forEachIndexed { index, destination ->
+                                key(destination) {
+                                    val isSelected = selectedDestination == destination
+                                    val isLiveNearest = hasPillSelection && liveNearestIndex == index
+                                    val isPreviewed = isZoomLensEngaged && hoveredDestination == destination
 
-                            // Optical Magnifying Glass Lens Indicator
-                            if (hasPillSelection || isScrubbingLens) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(slotWidthDp)
-                                        .height(slotHeightDp)
-                                        .graphicsLayer {
-                                            val pos = effectivePosition()
-                                            translationX = pos * slotWidthPx
-                                            val velMag = abs(smoothVelocity).coerceIn(0f, 1f)
-                                            val liftBoost = combinedLensLift.coerceIn(0f, 1.15f)
-                                            val stretchX = 1f + (liftBoost * 0.08f) + (velMag * 0.14f)
-                                            val stretchY = (1f + (liftBoost * 0.10f) - (velMag * 0.06f))
-                                                .coerceAtLeast(0.88f)
-                                            scaleX = if (useInstantMotion) 1f else stretchX
-                                            scaleY = if (useInstantMotion) 1f else stretchY
-                                        }
-                                        .zIndex(1f)
-                                        .testTag("dock_liquid_lens_indicator")
-                                ) {
-                                    MeeTubeOpticalLensCapsule(
-                                        shape = lensShape,
+                                    LensDockDestinationItem(
+                                        destination = destination,
+                                        itemIndex = index,
+                                        positionProvider = effectivePosition,
+                                        lensLiftProvider = { combinedLensLift },
+                                        zoomProgressProvider = { zoomLensProgress },
+                                        velocityProvider = { smoothVelocity },
+                                        zoomIntensity = zoomIntensity,
+                                        refractionStrength = lensRefraction,
                                         isGlass = resolvedVisuals.isGlass,
-                                        isLightSurface = isLightSurface,
-                                        accentColor = accentPrimary,
-                                        materialContainerColor = primaryContainerColor,
-                                        liftProgress = combinedLensLift,
-                                        velocityRatio = smoothVelocity,
+                                        isZoomLensEngaged = isZoomLensEngaged,
+                                        isSelected = isSelected,
+                                        isLiveNearest = isLiveNearest,
+                                        isPreviewed = isPreviewed,
+                                        showLabel = dockConfig.showLabels,
+                                        iconScale = dockConfig.iconScale,
+                                        isCompactWidth = isCompactWidth,
                                         reducedMotion = useInstantMotion,
-                                        modifier = Modifier.fillMaxSize()
+                                        externalReplayTick = if (reselectDestination == destination) reselectSequence else 0,
+                                        onClick = { onSelectDestination(destination) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .zIndex(if (isLiveNearest || isPreviewed) 4f else 3f)
                                     )
-                                }
-                            }
-
-                            // 4 Dock Destinations with real-time optical lens magnification
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .zIndex(2f)
-                            ) {
-                                orderedDestinations.forEachIndexed { index, destination ->
-                                    key(destination) {
-                                        val isSelected = selectedDestination == destination
-                                        val isLiveNearest = hasPillSelection && liveNearestIndex == index
-                                        val isPreviewed = isScrubbingLens && hoveredDestination == destination
-
-                                        LensDockDestinationItem(
-                                            destination = destination,
-                                            itemIndex = index,
-                                            positionProvider = effectivePosition,
-                                            lensLiftProvider = { combinedLensLift },
-                                            velocityProvider = { smoothVelocity },
-                                            zoomIntensity = zoomIntensity,
-                                            isGlass = resolvedVisuals.isGlass,
-                                            isScrubbing = isScrubbingLens,
-                                            isSelected = isSelected,
-                                            isLiveNearest = isLiveNearest,
-                                            isPreviewed = isPreviewed,
-                                            showLabel = dockConfig.showLabels,
-                                            iconScale = dockConfig.iconScale,
-                                            isCompactWidth = isCompactWidth,
-                                            reducedMotion = useInstantMotion,
-                                            externalReplayTick = if (reselectDestination == destination) reselectSequence else 0,
-                                            onClick = { onSelectDestination(destination) },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight()
-                                                .zIndex(if (isLiveNearest || isPreviewed) 3f else 2f)
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -659,97 +817,243 @@ internal fun VishLensFloatingDock(
 }
 
 /**
- * Convex optical glass lens indicator capsule inspired by MeeTube's Liquid Glass status lens:
- * - In Glass UI: live backdrop lens sampling + convex crown sheen + subtle chromatic meniscus rim
- * - In Material 3 UI: translucent tonal pill + clean optical dome sheen + crisp floating rim
+ * MeeTube-inspired convex optical magnifying glass lens indicator capsule.
+ *
+ * At rest (`zoomProgress = 0`): clean pill indicator matching Glass UI or Material 3.
+ * On tap-and-hold / drag (`zoomProgress -> 1`): transforms into a floating translucent optical
+ * magnifying bubble — clearing out its core to reveal the magnified icon underneath, casting a
+ * soft hovering shadow, and illuminating its curved dome and prismatic chromatic refraction rim.
  */
 @Composable
 private fun MeeTubeOpticalLensCapsule(
     shape: RoundedCornerShape,
+    lensStyle: DockLensIndicatorStyle,
     isGlass: Boolean,
     isLightSurface: Boolean,
     accentColor: Color,
     materialContainerColor: Color,
     liftProgress: Float,
+    zoomProgress: Float,
     velocityRatio: Float,
+    refractionStrength: Float,
+    frostIntensity: Float,
     reducedMotion: Boolean,
     modifier: Modifier = Modifier
 ) {
     val lift = liftProgress.coerceIn(0f, 1.15f)
+    val zoom = zoomProgress.coerceIn(0f, 1.15f)
     val vel = velocityRatio.coerceIn(-1f, 1f)
+    val refraction = refractionStrength.coerceIn(0f, 1f)
+    val frost = frostIntensity.coerceIn(0f, 1f)
+
+    // When held/zoomed, always engage optical magnification glass aesthetics (even in Material 3)
+    val opticalPresence = if (isGlass) 1f else zoom.coerceIn(0f, 1f)
+    val useLiveGlassLens = isGlass || zoom > 0.12f
 
     Box(
-        modifier = modifier
-            .clip(shape)
+        modifier = modifier.graphicsLayer { clip = false }
     ) {
-        if (isGlass) {
-            LiquidGlassActiveLens(
-                shape = shape,
-                accentColor = accentColor,
-                isLightSurface = isLightSurface,
-                liftProgress = lift.coerceAtMost(1f),
-                velocityRatio = vel,
-                reducedMotion = reducedMotion,
-                blurRadiusDp = 4.5f,
-                modifier = Modifier.matchParentSize()
-            )
-            // MeeTube convex magnifying dome sheen + subtle prismatic meniscus edge
+        // Soft hovering drop-shadow halo drawn OUTSIDE the clipped lens capsule when zoomed
+        if (zoom > 0.02f) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val expandX = size.width * (0.06f * zoom)
+                val expandY = size.height * (0.10f * zoom)
+                val radius = (size.height + expandY * 2f) * 0.5f
+                val shadowAlpha = (if (isLightSurface) 0.18f else 0.36f) * zoom
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = shadowAlpha),
+                    topLeft = Offset(-expandX, 3.dp.toPx() * zoom - expandY * 0.35f),
+                    size = Size(size.width + expandX * 2f, size.height + expandY * 1.4f),
+                    cornerRadius = CornerRadius(radius, radius)
+                )
+            }
+        }
+
+        // Clipped lens body
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(shape)
+        ) {
+            // Base Material 3 resting pill (cross-fades down to crystal clear when held as a zoom lens!)
+            if (!isGlass) {
+                val m3RestAlpha = ((0.92f - zoom * (0.76f - frost * 0.32f))).coerceIn(0.08f, 0.96f)
+                Surface(
+                    color = materialContainerColor.copy(alpha = m3RestAlpha),
+                    shape = shape,
+                    shadowElevation = (1.5f + lift * 2.5f).dp,
+                    tonalElevation = if (zoom > 0.3f) 0.dp else 2.dp,
+                    border = null,
+                    modifier = Modifier.matchParentSize()
+                ) {}
+            }
+
+            // Live AGSL optical magnification & blur lens sampler
+            if (useLiveGlassLens) {
+                val targetBlurDp = when (lensStyle) {
+                    DockLensIndicatorStyle.OPTICAL -> (0.8f + frost * 6.5f) * (1f - zoom * 0.45f)
+                    DockLensIndicatorStyle.GLASSY -> 2.5f + frost * 10.5f
+                    DockLensIndicatorStyle.MINIMAL_JELLY -> 0.5f + frost * 5.0f
+                }.coerceIn(0.4f, 14f)
+
+                val agslRefraction = when (lensStyle) {
+                    DockLensIndicatorStyle.OPTICAL -> 0.45f + refraction * 1.15f + zoom * 0.45f
+                    DockLensIndicatorStyle.GLASSY -> 0.25f + refraction * 0.85f + zoom * 0.30f
+                    DockLensIndicatorStyle.MINIMAL_JELLY -> 0.35f + refraction * 0.95f + zoom * 0.38f
+                }
+
+                // Crystal-clear water-drop core during Optical hold; balanced frost in Glassy mode
+                val frostFillScale = when (lensStyle) {
+                    DockLensIndicatorStyle.OPTICAL -> (0.28f + frost * 0.95f) * (1f - zoom * 0.62f)
+                    DockLensIndicatorStyle.GLASSY -> (0.55f + frost * 1.05f) * (1f - zoom * 0.28f)
+                    DockLensIndicatorStyle.MINIMAL_JELLY -> (0.22f + frost * 0.72f) * (1f - zoom * 0.55f)
+                }.coerceIn(0.06f, 1.55f)
+
+                LiquidGlassActiveLens(
+                    shape = shape,
+                    accentColor = accentColor,
+                    isLightSurface = isLightSurface,
+                    liftProgress = maxOf(lift, zoom).coerceAtMost(1f),
+                    velocityRatio = vel,
+                    reducedMotion = reducedMotion,
+                    blurRadiusDp = targetBlurDp,
+                    refractionStrengthOverride = agslRefraction,
+                    chromaticAberrationOverride = refraction >= 0.22f,
+                    frostFillScale = frostFillScale * opticalPresence.coerceAtLeast(0.25f),
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+
+            // Optical convex glass crown sheen, inner refractive caustic glow, and prismatic meniscus rim
             Canvas(modifier = Modifier.matchParentSize()) {
                 val radiusPx = size.height * 0.5f
                 val corner = CornerRadius(radiusPx, radiusPx)
-                val shiftX = vel * size.width * 0.14f
+                val shiftX = vel * size.width * 0.16f
 
-                // Upper convex dome specular highlight
+                val styleRefractionBoost = when (lensStyle) {
+                    DockLensIndicatorStyle.OPTICAL -> 1.18f
+                    DockLensIndicatorStyle.GLASSY -> 0.92f
+                    DockLensIndicatorStyle.MINIMAL_JELLY -> 0.80f
+                }
+                val optStrength = opticalPresence * styleRefractionBoost
+
+                // 1. Subtle refractive clear interior bloom (gives the glass-bubble depth feel)
+                if (zoom > 0.04f) {
+                    val coreTint = if (isLightSurface) {
+                        Color.White.copy(alpha = (0.14f + frost * 0.22f) * zoom)
+                    } else {
+                        lerp(Color.White, accentColor, 0.22f).copy(alpha = (0.08f + frost * 0.14f) * zoom)
+                    }
+                    drawRoundRect(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.62f to coreTint.copy(alpha = coreTint.alpha * 0.55f),
+                                1.0f to coreTint
+                            ),
+                            center = Offset(size.width * 0.5f, size.height * 0.5f),
+                            radius = maxOf(size.width, size.height) * 0.62f
+                        ),
+                        cornerRadius = corner
+                    )
+                }
+
+                // 2. Convex upper dome specular highlight (shifts dynamically with drag velocity)
+                val topSheenAlpha = (
+                    (if (isLightSurface) 0.46f else 0.26f) +
+                        lift * 0.14f +
+                        zoom * 0.26f
+                    ) * optStrength.coerceIn(0.35f, 1.3f)
                 drawRoundRect(
                     brush = Brush.radialGradient(
                         colorStops = arrayOf(
-                            0.0f to Color.White.copy(alpha = (if (isLightSurface) 0.52f else 0.34f) + lift * 0.16f),
-                            0.55f to Color.White.copy(alpha = 0.08f + lift * 0.06f),
+                            0.0f to Color.White.copy(alpha = topSheenAlpha.coerceAtMost(0.86f)),
+                            0.46f to Color.White.copy(alpha = (topSheenAlpha * 0.24f).coerceAtMost(0.30f)),
                             1.0f to Color.Transparent
                         ),
-                        center = Offset(size.width * 0.5f + shiftX, size.height * 0.14f),
-                        radius = size.width * 0.65f
+                        center = Offset(size.width * 0.5f + shiftX, size.height * 0.10f),
+                        radius = size.width * 0.62f
                     ),
                     cornerRadius = corner
                 )
 
-                // Prismatic chromatic edge refraction rim (subtle cyan -> bright white -> accent/violet)
-                val rimAlpha = (if (isLightSurface) 0.55f else 0.44f) + lift * 0.24f
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFF7DD3FC).copy(alpha = rimAlpha * 0.70f),
-                            Color.White.copy(alpha = rimAlpha.coerceAtMost(0.95f)),
-                            lerp(accentColor, Color(0xFFC084FC), 0.35f).copy(alpha = rimAlpha * 0.78f)
+                // 3. Lower concave caustic light bounce (strongest when zoom lens is active)
+                if (zoom > 0.05f || isGlass) {
+                    val causticAlpha = ((0.12f + zoom * 0.28f) * (0.4f + refraction * 0.75f)) * opticalPresence
+                    drawRoundRect(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to lerp(Color.White, accentColor, 0.35f).copy(alpha = causticAlpha.coerceAtMost(0.55f)),
+                                0.65f to Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.5f - shiftX * 0.7f, size.height * 0.96f),
+                            radius = size.width * 0.54f
                         ),
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width, size.height)
-                    ),
-                    cornerRadius = corner,
-                    style = Stroke(width = (1.15f + lift * 0.45f).dp.toPx())
-                )
-            }
-        } else {
-            // Material 3 mode: smooth translucent tonal pill with gentle convex glass highlight (no harsh borders)
-            Surface(
-                color = materialContainerColor.copy(alpha = (0.90f - lift * 0.10f).coerceIn(0.74f, 0.96f)),
-                shape = shape,
-                shadowElevation = (2f + lift * 4f).dp,
-                tonalElevation = 2.dp,
-                border = null,
-                modifier = Modifier.matchParentSize()
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val corner = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+                        cornerRadius = corner
+                    )
+                }
+
+                // 4. Prismatic meniscus rim (cyan -> bright specular white -> violet/accent dispersion)
+                val rimBase = (if (isLightSurface) 0.42f else 0.34f) + zoom * 0.42f + lift * 0.12f
+                val rimAlpha = (rimBase * (0.35f + refraction * 0.85f) * optStrength).coerceIn(0.12f, 0.96f)
+                val strokeWidthPx = (
+                    (if (lensStyle == DockLensIndicatorStyle.MINIMAL_JELLY) 0.95f else 1.25f) +
+                        zoom * 0.75f +
+                        refraction * 0.35f
+                    ).dp.toPx()
+
+                if (refraction >= 0.15f && (isGlass || zoom > 0.08f)) {
+                    // Outer chromatic prism rim
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFF67E8F9).copy(alpha = (rimAlpha * 0.82f).coerceAtMost(0.95f)),
+                                Color.White.copy(alpha = rimAlpha),
+                                lerp(accentColor, Color(0xFFC084FC), 0.42f).copy(alpha = (rimAlpha * 0.86f).coerceAtMost(0.95f)),
+                                Color.White.copy(alpha = (rimAlpha * 0.78f).coerceAtMost(0.92f))
+                            ),
+                            start = Offset(0f, 0f),
+                            end = Offset(size.width, size.height)
+                        ),
+                        cornerRadius = corner,
+                        style = Stroke(width = strokeWidthPx)
+                    )
+                    // Crisp inner white specular meniscus hairline during tap-and-hold zoom
+                    if (zoom > 0.12f) {
+                        val inset = strokeWidthPx * 0.9f
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.White.copy(alpha = (0.72f * zoom).coerceAtMost(0.82f)),
+                                    0.42f to Color.Transparent,
+                                    0.85f to Color.White.copy(alpha = (0.28f * zoom).coerceAtMost(0.38f)),
+                                    1.0f to Color.White.copy(alpha = (0.48f * zoom).coerceAtMost(0.56f))
+                                )
+                            ),
+                            topLeft = Offset(inset, inset),
+                            size = Size(
+                                (size.width - inset * 2f).coerceAtLeast(1f),
+                                (size.height - inset * 2f).coerceAtLeast(1f)
+                            ),
+                            cornerRadius = CornerRadius(
+                                (radiusPx - inset).coerceAtLeast(2f),
+                                (radiusPx - inset).coerceAtLeast(2f)
+                            ),
+                            style = Stroke(width = 0.85.dp.toPx())
+                        )
+                    }
+                } else {
+                    // Clean minimal highlight rim when refraction is dialed down in Material 3 resting mode
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to Color.White.copy(alpha = if (isLightSurface) 0.42f else 0.16f + lift * 0.08f),
-                                0.45f to Color.Transparent,
-                                1.0f to accentColor.copy(alpha = 0.08f + lift * 0.06f)
+                                0.0f to Color.White.copy(alpha = if (isLightSurface) 0.46f else 0.22f),
+                                0.55f to Color.Transparent,
+                                1.0f to accentColor.copy(alpha = 0.16f)
                             )
                         ),
-                        cornerRadius = corner
+                        cornerRadius = corner,
+                        style = Stroke(width = 0.9.dp.toPx())
                     )
                 }
             }
@@ -758,8 +1062,8 @@ private fun MeeTubeOpticalLensCapsule(
 }
 
 /**
- * Individual destination slot with optical lens magnification & animated icon choreography
- * reacting continuously to lens proximity, lift, and horizontal slide velocity.
+ * Individual destination slot with optical lens magnification, radial refraction parallax,
+ * and animated icon choreography reacting continuously to lens proximity, hold zoom, and velocity.
  */
 @Composable
 private fun LensDockDestinationItem(
@@ -767,10 +1071,12 @@ private fun LensDockDestinationItem(
     itemIndex: Int,
     positionProvider: () -> Float,
     lensLiftProvider: () -> Float,
+    zoomProgressProvider: () -> Float,
     velocityProvider: () -> Float,
     zoomIntensity: Float,
+    refractionStrength: Float,
     isGlass: Boolean,
-    isScrubbing: Boolean,
+    isZoomLensEngaged: Boolean,
     isSelected: Boolean,
     isLiveNearest: Boolean,
     isPreviewed: Boolean,
@@ -875,12 +1181,12 @@ private fun LensDockDestinationItem(
     }
 
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && !isScrubbing) 0.90f else 1f,
+        targetValue = if (isPressed && !isZoomLensEngaged) 0.90f else 1f,
         animationSpec = if (reducedMotion) snap() else VishMotion.bouncySpring(),
         label = "lens_item_press_${destination.name}"
     )
 
-    val activeTint = if (isGlass) {
+    val activeTint = if (isGlass || isZoomLensEngaged) {
         MaterialTheme.colorScheme.primary
     } else {
         MaterialTheme.colorScheme.onPrimaryContainer
@@ -902,23 +1208,29 @@ private fun LensDockDestinationItem(
     val baseIconSize = if (isCompactWidth) 19f else 22f
     val label = destinationLabel(destination)
 
+    val view = LocalView.current
     val haptic = LocalHapticFeedback.current
     val hapticsEnabled = LocalHapticsEnabled.current
+    val hapticObserver = LocalDockHapticObserver.current
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(28.dp))
+            .graphicsLayer { clip = false }
             .clickable(
-                enabled = !isScrubbing,
+                enabled = !isZoomLensEngaged,
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 role = Role.Tab,
                 onClick = {
-                    if (hapticsEnabled) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
+                    performDockHaptic(
+                        view = view,
+                        composeHaptics = haptic,
+                        hapticsEnabled = hapticsEnabled,
+                        event = DockHapticEvent.SECTION_TAP,
+                        observer = hapticObserver
+                    )
                     if (isSelected) {
                         impulseCount++
                     }
@@ -930,28 +1242,38 @@ private fun LensDockDestinationItem(
                 contentDescription = destination.accessibilityLabel
             }
             .graphicsLayer {
+                clip = false
                 val pos = positionProvider()
-                val lensFocus = (1f - abs(pos - itemIndex)).coerceIn(0f, 1f)
+                val signedDist = itemIndex - pos
+                val lensFocus = (1f - abs(signedDist)).coerceIn(0f, 1f)
                 val lift = lensLiftProvider().coerceIn(0f, 1.15f)
+                val zoom = zoomProgressProvider().coerceIn(0f, 1.15f)
                 val vel = velocityProvider().coerceIn(-1f, 1f)
 
-                // Optical magnifying glass zoom inside the lens indicator
-                val restingMagnification = 0.20f * zoomIntensity * lensFocus
-                val activeLiftMagnification = 0.14f * zoomIntensity * lensFocus * lift
+                // Optical magnifying glass zoom: strong magnification bloom when holding the lens
+                val restingMagnification = 0.16f * zoomIntensity * lensFocus
+                val holdZoomMagnification = (0.36f * zoom + 0.08f * lift) * zoomIntensity * lensFocus
                 val zoomedScale = if (reducedMotion) {
-                    1f
+                    if (isPreviewed) 1.18f else 1f
                 } else {
-                    (0.90f + restingMagnification + activeLiftMagnification).coerceIn(0.86f, 1.48f)
+                    (0.92f + restingMagnification + holdZoomMagnification).coerceIn(0.88f, 1.62f)
                 }
                 val finalScale = pressScale * zoomedScale
                 scaleX = finalScale
                 scaleY = finalScale
 
-                // Subtle upward optical lift + dynamic slide tilt while inside lens
+                // Subtle convex lens radial parallax when the magnifying lens passes over the icon
+                translationX = if (reducedMotion) {
+                    0f
+                } else {
+                    val radialCurve = sin(signedDist.coerceIn(-1f, 1f) * PI).toFloat()
+                    radialCurve * (2.6f * zoom * (0.4f + refractionStrength * 0.8f)).dp.toPx()
+                }
+                // Upward optical lift inside the floating magnifying bubble
                 translationY = if (reducedMotion) {
                     0f
                 } else {
-                    -(lensFocus * (2.0f + lift * 2.2f)).dp.toPx()
+                    -(lensFocus * (1.5f + zoom * 3.8f + lift * 1.2f)).dp.toPx()
                 }
                 rotationZ = if (reducedMotion) 0f else (vel * 6.5f * lensFocus)
             }

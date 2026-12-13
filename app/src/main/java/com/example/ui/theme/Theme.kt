@@ -1,7 +1,11 @@
 package com.example.ui.theme
 
+import android.animation.ValueAnimator
 import android.graphics.Color as AndroidColor
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -13,6 +17,8 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -710,23 +716,95 @@ fun VishPlayerTheme(
         effectiveDark -> expressiveDarkScheme(accentPreset, customAccentColorHex)
         else -> expressiveLightScheme(accentPreset, customAccentColorHex)
     }
-    val colorScheme = baseScheme.applyAccentIntensity(
+    val targetColorScheme = baseScheme.applyAccentIntensity(
         intensity = accentColorIntensity,
         amoledBlack = amoledBlack
     )
+    val animatedColorScheme = rememberAnimatedColorScheme(
+        target = targetColorScheme,
+        reducedMotion = reducedMotion
+    )
+    val existingSlideController = LocalThemeSlideTransition.current
+    val slideController = existingSlideController ?: remember { ThemeSlideTransitionController() }
 
     CompositionLocalProvider(
         LocalIsAmoledBlack provides amoledBlack,
         LocalGlobalAppearanceMode provides globalAppearanceMode,
         LocalLiquidGlassConfig provides liquidGlassConfig.normalized(),
         LocalReducedMotion provides reducedMotion,
-        LocalHapticsEnabled provides hapticsEnabled
+        LocalHapticsEnabled provides hapticsEnabled,
+        LocalThemeSlideTransition provides slideController
     ) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = animatedColorScheme,
             typography = VishTypography,
-            shapes = VishShapes,
-            content = content
-        )
+            shapes = VishShapes
+        ) {
+            if (existingSlideController == null) {
+                ThemeSlideTransitionBackdropHost(
+                    controller = slideController,
+                    targetBackgroundColor = targetColorScheme.background,
+                    targetSurfaceColor = targetColorScheme.surfaceContainerLow,
+                    reducedMotion = reducedMotion,
+                    content = content
+                )
+            } else {
+                content()
+            }
+        }
     }
+}
+
+@Composable
+private fun rememberAnimatedColorScheme(
+    target: ColorScheme,
+    reducedMotion: Boolean
+): ColorScheme {
+    if (reducedMotion || !ValueAnimator.areAnimatorsEnabled()) {
+        return target
+    }
+    val spec = tween<Color>(durationMillis = 380, easing = FastOutSlowInEasing)
+    val background by animateColorAsState(target.background, spec, label = "theme_bg")
+    val onBackground by animateColorAsState(target.onBackground, spec, label = "theme_on_bg")
+    val surface by animateColorAsState(target.surface, spec, label = "theme_surface")
+    val onSurface by animateColorAsState(target.onSurface, spec, label = "theme_on_surface")
+    val surfaceVariant by animateColorAsState(target.surfaceVariant, spec, label = "theme_surface_var")
+    val onSurfaceVariant by animateColorAsState(target.onSurfaceVariant, spec, label = "theme_on_surface_var")
+    val surfaceContainerLowest by animateColorAsState(target.surfaceContainerLowest, spec, label = "theme_sc_lowest")
+    val surfaceContainerLow by animateColorAsState(target.surfaceContainerLow, spec, label = "theme_sc_low")
+    val surfaceContainer by animateColorAsState(target.surfaceContainer, spec, label = "theme_sc")
+    val surfaceContainerHigh by animateColorAsState(target.surfaceContainerHigh, spec, label = "theme_sc_high")
+    val surfaceContainerHighest by animateColorAsState(target.surfaceContainerHighest, spec, label = "theme_sc_highest")
+    val primary by animateColorAsState(target.primary, spec, label = "theme_primary")
+    val onPrimary by animateColorAsState(target.onPrimary, spec, label = "theme_on_primary")
+    val primaryContainer by animateColorAsState(target.primaryContainer, spec, label = "theme_primary_c")
+    val onPrimaryContainer by animateColorAsState(target.onPrimaryContainer, spec, label = "theme_on_primary_c")
+    val secondary by animateColorAsState(target.secondary, spec, label = "theme_secondary")
+    val secondaryContainer by animateColorAsState(target.secondaryContainer, spec, label = "theme_secondary_c")
+    val onSecondaryContainer by animateColorAsState(target.onSecondaryContainer, spec, label = "theme_on_secondary_c")
+    val outline by animateColorAsState(target.outline, spec, label = "theme_outline")
+    val outlineVariant by animateColorAsState(target.outlineVariant, spec, label = "theme_outline_var")
+
+    return target.copy(
+        background = background,
+        onBackground = onBackground,
+        surface = surface,
+        onSurface = onSurface,
+        surfaceVariant = surfaceVariant,
+        onSurfaceVariant = onSurfaceVariant,
+        surfaceContainerLowest = surfaceContainerLowest,
+        surfaceContainerLow = surfaceContainerLow,
+        surfaceContainer = surfaceContainer,
+        surfaceContainerHigh = surfaceContainerHigh,
+        surfaceContainerHighest = surfaceContainerHighest,
+        primary = primary,
+        onPrimary = onPrimary,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer,
+        secondary = secondary,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = onSecondaryContainer,
+        outline = outline,
+        outlineVariant = outlineVariant
+    )
 }

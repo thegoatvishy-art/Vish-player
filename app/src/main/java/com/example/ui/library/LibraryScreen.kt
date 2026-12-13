@@ -279,11 +279,34 @@ fun LibraryScreen(
         }
     }
 
+    val pagerHostView = LocalView.current
+    val pagerComposeHaptics = LocalHapticFeedback.current
+    val pagerHapticsEnabled by androidx.compose.runtime.rememberUpdatedState(com.example.ui.theme.LocalHapticsEnabled.current)
+    val pagerHapticObserver by androidx.compose.runtime.rememberUpdatedState(com.example.ui.components.LocalDockHapticObserver.current)
+    var lastUserSwipeHapticPage by remember { androidx.compose.runtime.mutableIntStateOf(initialPage) }
+
+    // Fire crisp dock swipe haptic immediately when user swipes HorizontalPager across sections
     LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress, dockOrder) {
+        val page = pagerState.currentPage
+        val destAtPage = dockOrder.getOrNull(page)
+        if (pagerState.isScrollInProgress &&
+            destAtPage != null &&
+            destAtPage != uiState.selectedDockDestination &&
+            page != lastUserSwipeHapticPage
+        ) {
+            lastUserSwipeHapticPage = page
+            com.example.ui.components.performDockHaptic(
+                view = pagerHostView,
+                composeHaptics = pagerComposeHaptics,
+                hapticsEnabled = pagerHapticsEnabled,
+                event = com.example.ui.components.DockHapticEvent.SECTION_SWIPE_STEP,
+                observer = pagerHapticObserver
+            )
+        }
         if (!pagerState.isScrollInProgress) {
-            val settledDest = dockOrder.getOrNull(pagerState.currentPage)
-            if (settledDest != null && settledDest != uiState.selectedDockDestination) {
-                viewModel.selectDockDestination(settledDest)
+            lastUserSwipeHapticPage = page
+            if (destAtPage != null && destAtPage != uiState.selectedDockDestination) {
+                viewModel.selectDockDestination(destAtPage)
             }
         }
     }
@@ -472,6 +495,9 @@ fun LibraryScreen(
     val enableBackdropCapture = hasAnyGlassOverlay && isLifecycleStarted && !isCoveredByFullscreenMusic
     val libraryBackdropState = rememberLiquidGlassBackdropState(enabled = enableBackdropCapture)
 
+    val themeSlideController = com.example.ui.theme.LocalThemeSlideTransition.current
+    val isThemeSliding = themeSlideController?.isSliding == true
+
     LiquidGlassBackdropProvider(backdropState = libraryBackdropState) {
     Box(
         modifier = Modifier
@@ -479,7 +505,7 @@ fun LibraryScreen(
             .nestedScroll(musicNestedScroll)
     ) {
         Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = if (isThemeSliding) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = {
                 SnackbarHost(
@@ -617,7 +643,11 @@ fun LibraryScreen(
                         LibraryTopBarMode.STANDARD -> {
                             TopAppBar(
                                 colors = TopAppBarDefaults.topAppBarColors(
-                                    containerColor = MaterialTheme.colorScheme.background,
+                                    containerColor = if (isThemeSliding) {
+                                        androidx.compose.ui.graphics.Color.Transparent
+                                    } else {
+                                        MaterialTheme.colorScheme.background
+                                    },
                                     titleContentColor = MaterialTheme.colorScheme.primary
                                 ),
                                 navigationIcon = {
@@ -1609,6 +1639,9 @@ fun SwipeableBrandTitleThemeSwitcher(
     val haptics = LocalHapticFeedback.current
     val hostView = LocalView.current
     val hapticsEnabled = com.example.ui.theme.LocalHapticsEnabled.current
+    val themeSlideController = com.example.ui.theme.LocalThemeSlideTransition.current
+    val latestBackground by androidx.compose.runtime.rememberUpdatedState(MaterialTheme.colorScheme.background)
+    val latestSurface by androidx.compose.runtime.rememberUpdatedState(MaterialTheme.colorScheme.surfaceContainerLow)
     var liveDragOffsetPx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var lastSwipeDirection by remember { androidx.compose.runtime.mutableIntStateOf(1) }
     var activeTransitionLabel by remember { mutableStateOf<String?>(null) }
@@ -1639,7 +1672,8 @@ fun SwipeableBrandTitleThemeSwitcher(
                 var triggeredInGesture = false
                 fun commitSwipe(swipeLeft: Boolean) {
                     triggeredInGesture = true
-                    lastSwipeDirection = if (swipeLeft) 1 else -1
+                    val dir = if (swipeLeft) 1 else -1
+                    lastSwipeDirection = dir
                     val nextMode = cycleThemeMode(latestTheme, swipeLeft = swipeLeft)
                     activeTransitionLabel = nextMode.label
                     transitionSeq += 1
@@ -1648,6 +1682,12 @@ fun SwipeableBrandTitleThemeSwitcher(
                         composeHaptics = haptics,
                         hapticsEnabled = latestHapticsEnabled,
                         isBoundary = true
+                    )
+                    // Trigger full-page directional slide transition behind all text and layouts
+                    themeSlideController?.triggerThemeSlide(
+                        fromBackground = latestBackground,
+                        fromSurface = latestSurface,
+                        direction = dir
                     )
                     latestOnSelect(nextMode)
                     liveDragOffsetPx = 0f

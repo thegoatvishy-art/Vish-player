@@ -1789,12 +1789,22 @@ enum class DockDesignStyle(val label: String) {
     LIQUID_LENS("Liquid Lens")
 }
 
+enum class DockLensIndicatorStyle(val label: String) {
+    OPTICAL("Optical"),
+    GLASSY("Glassy"),
+    MINIMAL_JELLY("Jelly")
+}
+
 data class DockCustomizationConfig(
     val isVisible: Boolean = true,
     val showLabels: Boolean = false,
     val showSearchButton: Boolean = true,
     val designStyle: DockDesignStyle = DockDesignStyle.CLASSIC,
+    val lensIndicatorStyle: DockLensIndicatorStyle = DockLensIndicatorStyle.GLASSY,
+    val lensSizeScale: Float = DEFAULT_LENS_SIZE_SCALE,
     val lensZoomIntensity: Float = DEFAULT_LENS_ZOOM_INTENSITY,
+    val lensRefraction: Float = DEFAULT_LENS_REFRACTION,
+    val lensFrost: Float = DEFAULT_LENS_FROST,
     val pillStyle: DockPillStyle = DockPillStyle.SOFT_CAPSULE,
     val indicatorStyle: DockIndicatorStyle = DockIndicatorStyle.PILL,
     val indicatorAnimation: DockIndicatorAnimation = DockIndicatorAnimation.JELLY_SPRING,
@@ -1807,15 +1817,30 @@ data class DockCustomizationConfig(
     val showPlayResumeButton: Boolean get() = showSearchButton
     val normalizedOrder: List<DockDestination> get() = DockDestination.normalizeOrder(dockOrder)
     val clampedBottomOffsetDp: Int get() = bottomOffsetDp.coerceIn(MIN_BOTTOM_OFFSET_DP, MAX_BOTTOM_OFFSET_DP)
+    val clampedLensSizeScale: Float
+        get() = lensSizeScale.coerceIn(MIN_LENS_SIZE_SCALE, MAX_LENS_SIZE_SCALE)
     val clampedLensZoomIntensity: Float
         get() = lensZoomIntensity.coerceIn(MIN_LENS_ZOOM_INTENSITY, MAX_LENS_ZOOM_INTENSITY)
+    val clampedLensRefraction: Float
+        get() = lensRefraction.coerceIn(MIN_LENS_REFRACTION, MAX_LENS_REFRACTION)
+    val clampedLensFrost: Float
+        get() = lensFrost.coerceIn(MIN_LENS_FROST, MAX_LENS_FROST)
 
     companion object {
         const val MIN_BOTTOM_OFFSET_DP = 0
         const val MAX_BOTTOM_OFFSET_DP = 44
+        const val MIN_LENS_SIZE_SCALE = 0.85f
+        const val MAX_LENS_SIZE_SCALE = 1.35f
+        const val DEFAULT_LENS_SIZE_SCALE = 1.08f
         const val MIN_LENS_ZOOM_INTENSITY = 0.5f
         const val MAX_LENS_ZOOM_INTENSITY = 1.6f
         const val DEFAULT_LENS_ZOOM_INTENSITY = 1.0f
+        const val MIN_LENS_REFRACTION = 0.0f
+        const val MAX_LENS_REFRACTION = 1.0f
+        const val DEFAULT_LENS_REFRACTION = 0.72f
+        const val MIN_LENS_FROST = 0.0f
+        const val MAX_LENS_FROST = 1.0f
+        const val DEFAULT_LENS_FROST = 0.28f
     }
 }
 

@@ -95,6 +95,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -289,8 +290,10 @@ fun VishFloatingBottomDock(
     val selectedPillIndex = orderedDestinations.indexOf(selectedDestination).coerceAtLeast(0)
     val hasPillSelection = orderedDestinations.contains(selectedDestination)
 
+    val view = LocalView.current
     val haptic = LocalHapticFeedback.current
     val hapticsEnabled by rememberUpdatedState(LocalHapticsEnabled.current)
+    val hapticObserver by rememberUpdatedState(LocalDockHapticObserver.current)
     val scope = rememberCoroutineScope()
     val latestOnSelect by rememberUpdatedState(onSelectDestination)
     val latestSelected by rememberUpdatedState(selectedDestination)
@@ -669,8 +672,14 @@ fun VishFloatingBottomDock(
 
                                         val dest = orderedDestinations[slotIndexForX(xPx)]
                                         if (localPreview != dest) {
-                                            if (localPreview != null && hapticsEnabled) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (localPreview != null) {
+                                                performDockHaptic(
+                                                    view = view,
+                                                    composeHaptics = haptic,
+                                                    hapticsEnabled = hapticsEnabled,
+                                                    event = DockHapticEvent.SECTION_SWIPE_STEP,
+                                                    observer = hapticObserver
+                                                )
                                             }
                                             localPreview = dest
                                             hoveredDestination = dest
@@ -687,15 +696,17 @@ fun VishFloatingBottomDock(
                                         scope.launch { dragSlotAnimatable.snapTo(startPos) }
                                         isGestureNavigating = true
                                         latestOnDragActiveChange(true)
-                                        if (hapticsEnabled) {
-                                            haptic.performHapticFeedback(
-                                                if (hapticLongPress) {
-                                                    HapticFeedbackType.LongPress
-                                                } else {
-                                                    HapticFeedbackType.TextHandleMove
-                                                }
-                                            )
-                                        }
+                                        performDockHaptic(
+                                            view = view,
+                                            composeHaptics = haptic,
+                                            hapticsEnabled = hapticsEnabled,
+                                            event = if (hapticLongPress) {
+                                                DockHapticEvent.LENS_HOLD_ACTIVATE
+                                            } else {
+                                                DockHapticEvent.SECTION_SWIPE_STEP
+                                            },
+                                            observer = hapticObserver
+                                        )
                                         updateDragFromX(atXPx, snapImmediately = false)
                                     }
 
@@ -781,9 +792,13 @@ fun VishFloatingBottomDock(
                                                 isSettlingFromDrag = true
 
                                                 if (previewTarget != initialSelection) {
-                                                    if (hapticsEnabled) {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    }
+                                                    performDockHaptic(
+                                                        view = view,
+                                                        composeHaptics = haptic,
+                                                        hapticsEnabled = hapticsEnabled,
+                                                        event = DockHapticEvent.LENS_RELEASE_SETTLE,
+                                                        observer = hapticObserver
+                                                    )
                                                     latestOnSelect(previewTarget)
                                                 } else {
                                                     reselectDestination = previewTarget
@@ -1778,8 +1793,10 @@ private fun DockDestinationItem(
     val baseIconSize = if (isCompactWidth) 19f else 22f
     val label = destinationLabel(destination)
 
+    val dockItemView = LocalView.current
     val dockItemHaptic = LocalHapticFeedback.current
     val dockItemHapticsEnabled = LocalHapticsEnabled.current
+    val dockItemHapticObserver = LocalDockHapticObserver.current
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1792,9 +1809,13 @@ private fun DockDestinationItem(
                 indication = LocalIndication.current,
                 role = Role.Tab,
                 onClick = {
-                    if (dockItemHapticsEnabled) {
-                        dockItemHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
+                    performDockHaptic(
+                        view = dockItemView,
+                        composeHaptics = dockItemHaptic,
+                        hapticsEnabled = dockItemHapticsEnabled,
+                        event = DockHapticEvent.SECTION_TAP,
+                        observer = dockItemHapticObserver
+                    )
                     if (isSelected) {
                         tapCount++
                     }

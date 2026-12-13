@@ -19,6 +19,7 @@ import com.example.data.model.DockDesignStyle
 import com.example.data.model.DockDestination
 import com.example.data.model.DockIndicatorAnimation
 import com.example.data.model.DockIndicatorStyle
+import com.example.data.model.DockLensIndicatorStyle
 import com.example.data.model.DockPillStyle
 import com.example.data.model.DockSearchButtonStyle
 import com.example.data.model.DockSurfaceAppearance
@@ -354,7 +355,11 @@ class PreferencesRepository(context: Context) {
         val DOCK_SHOW_LABELS = booleanPreferencesKey("dock_show_labels")
         val DOCK_SHOW_SEARCH = booleanPreferencesKey("dock_show_search")
         val DOCK_DESIGN_STYLE = stringPreferencesKey("dock_design_style")
+        val DOCK_LENS_INDICATOR_STYLE = stringPreferencesKey("dock_lens_indicator_style")
+        val DOCK_LENS_SIZE_SCALE = floatPreferencesKey("dock_lens_size_scale")
         val DOCK_LENS_ZOOM_INTENSITY = floatPreferencesKey("dock_lens_zoom_intensity")
+        val DOCK_LENS_REFRACTION = floatPreferencesKey("dock_lens_refraction")
+        val DOCK_LENS_FROST = floatPreferencesKey("dock_lens_frost")
         val DOCK_PILL_STYLE = stringPreferencesKey("dock_pill_style")
         val DOCK_INDICATOR_STYLE = stringPreferencesKey("dock_indicator_style")
         val DOCK_INDICATOR_ANIM = stringPreferencesKey("dock_indicator_anim")
@@ -698,10 +703,28 @@ class PreferencesRepository(context: Context) {
                 designStyle = prefs[Keys.DOCK_DESIGN_STYLE]?.let { n ->
                     DockDesignStyle.entries.find { it.name == n }
                 } ?: defDock.designStyle,
+                lensIndicatorStyle = prefs[Keys.DOCK_LENS_INDICATOR_STYLE]?.let { n ->
+                    DockLensIndicatorStyle.entries.find { it.name == n }
+                } ?: defDock.lensIndicatorStyle,
+                lensSizeScale = (prefs[Keys.DOCK_LENS_SIZE_SCALE] ?: defDock.lensSizeScale)
+                    .coerceIn(
+                        DockCustomizationConfig.MIN_LENS_SIZE_SCALE,
+                        DockCustomizationConfig.MAX_LENS_SIZE_SCALE
+                    ),
                 lensZoomIntensity = (prefs[Keys.DOCK_LENS_ZOOM_INTENSITY] ?: defDock.lensZoomIntensity)
                     .coerceIn(
                         DockCustomizationConfig.MIN_LENS_ZOOM_INTENSITY,
                         DockCustomizationConfig.MAX_LENS_ZOOM_INTENSITY
+                    ),
+                lensRefraction = (prefs[Keys.DOCK_LENS_REFRACTION] ?: defDock.lensRefraction)
+                    .coerceIn(
+                        DockCustomizationConfig.MIN_LENS_REFRACTION,
+                        DockCustomizationConfig.MAX_LENS_REFRACTION
+                    ),
+                lensFrost = (prefs[Keys.DOCK_LENS_FROST] ?: defDock.lensFrost)
+                    .coerceIn(
+                        DockCustomizationConfig.MIN_LENS_FROST,
+                        DockCustomizationConfig.MAX_LENS_FROST
                     ),
                 pillStyle = prefs[Keys.DOCK_PILL_STYLE]?.let { n -> DockPillStyle.entries.find { it.name == n } } ?: fallbackPillStyle,
                 indicatorStyle = prefs[Keys.DOCK_INDICATOR_STYLE]?.let { n -> DockIndicatorStyle.entries.find { it.name == n } } ?: defDock.indicatorStyle,
@@ -1234,7 +1257,11 @@ class PreferencesRepository(context: Context) {
             it[Keys.DOCK_SHOW_LABELS] = config.showLabels
             it[Keys.DOCK_SHOW_SEARCH] = config.showSearchButton
             it[Keys.DOCK_DESIGN_STYLE] = config.designStyle.name
+            it[Keys.DOCK_LENS_INDICATOR_STYLE] = config.lensIndicatorStyle.name
+            it[Keys.DOCK_LENS_SIZE_SCALE] = config.clampedLensSizeScale
             it[Keys.DOCK_LENS_ZOOM_INTENSITY] = config.clampedLensZoomIntensity
+            it[Keys.DOCK_LENS_REFRACTION] = config.clampedLensRefraction
+            it[Keys.DOCK_LENS_FROST] = config.clampedLensFrost
             it[Keys.DOCK_PILL_STYLE] = config.pillStyle.name
             it[Keys.DOCK_INDICATOR_STYLE] = config.indicatorStyle.name
             it[Keys.DOCK_INDICATOR_ANIM] = config.indicatorAnimation.name
@@ -1451,7 +1478,11 @@ class PreferencesRepository(context: Context) {
             it[Keys.DOCK_SHOW_LABELS] = defDock.showLabels
             it[Keys.DOCK_SHOW_SEARCH] = defDock.showSearchButton
             it[Keys.DOCK_DESIGN_STYLE] = defDock.designStyle.name
+            it[Keys.DOCK_LENS_INDICATOR_STYLE] = defDock.lensIndicatorStyle.name
+            it[Keys.DOCK_LENS_SIZE_SCALE] = defDock.clampedLensSizeScale
             it[Keys.DOCK_LENS_ZOOM_INTENSITY] = defDock.clampedLensZoomIntensity
+            it[Keys.DOCK_LENS_REFRACTION] = defDock.clampedLensRefraction
+            it[Keys.DOCK_LENS_FROST] = defDock.clampedLensFrost
             it[Keys.DOCK_PILL_STYLE] = defDock.pillStyle.name
             it[Keys.DOCK_INDICATOR_STYLE] = defDock.indicatorStyle.name
             it[Keys.DOCK_INDICATOR_ANIM] = defDock.indicatorAnimation.name
@@ -1527,7 +1558,11 @@ class PreferencesRepository(context: Context) {
             it[Keys.DOCK_SHOW_LABELS] = defDock.showLabels
             it[Keys.DOCK_SHOW_SEARCH] = defDock.showSearchButton
             it[Keys.DOCK_DESIGN_STYLE] = defDock.designStyle.name
+            it[Keys.DOCK_LENS_INDICATOR_STYLE] = defDock.lensIndicatorStyle.name
+            it[Keys.DOCK_LENS_SIZE_SCALE] = defDock.clampedLensSizeScale
             it[Keys.DOCK_LENS_ZOOM_INTENSITY] = defDock.clampedLensZoomIntensity
+            it[Keys.DOCK_LENS_REFRACTION] = defDock.clampedLensRefraction
+            it[Keys.DOCK_LENS_FROST] = defDock.clampedLensFrost
             it[Keys.DOCK_PILL_STYLE] = defDock.pillStyle.name
             it[Keys.DOCK_INDICATOR_STYLE] = defDock.indicatorStyle.name
             it[Keys.DOCK_INDICATOR_ANIM] = defDock.indicatorAnimation.name
@@ -2265,7 +2300,11 @@ class PreferencesRepository(context: Context) {
             prefs[Keys.DOCK_SHOW_LABELS] = snapshot.dockConfig.showLabels
             prefs[Keys.DOCK_SHOW_SEARCH] = snapshot.dockConfig.showSearchButton
             prefs[Keys.DOCK_DESIGN_STYLE] = snapshot.dockConfig.designStyle.name
+            prefs[Keys.DOCK_LENS_INDICATOR_STYLE] = snapshot.dockConfig.lensIndicatorStyle.name
+            prefs[Keys.DOCK_LENS_SIZE_SCALE] = snapshot.dockConfig.clampedLensSizeScale
             prefs[Keys.DOCK_LENS_ZOOM_INTENSITY] = snapshot.dockConfig.clampedLensZoomIntensity
+            prefs[Keys.DOCK_LENS_REFRACTION] = snapshot.dockConfig.clampedLensRefraction
+            prefs[Keys.DOCK_LENS_FROST] = snapshot.dockConfig.clampedLensFrost
             prefs[Keys.DOCK_PILL_STYLE] = snapshot.dockConfig.pillStyle.name
             prefs[Keys.DOCK_INDICATOR_STYLE] = snapshot.dockConfig.indicatorStyle.name
             prefs[Keys.DOCK_INDICATOR_ANIM] = snapshot.dockConfig.indicatorAnimation.name

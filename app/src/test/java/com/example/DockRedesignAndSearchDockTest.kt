@@ -2,11 +2,13 @@ package com.example
 
 import android.app.Application
 import android.os.Looper
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -19,16 +21,23 @@ import com.example.data.local.PreferencesRepository
 import com.example.data.model.DockCustomizationConfig
 import com.example.data.model.DockDesignStyle
 import com.example.data.model.DockDestination
+import com.example.data.model.DockLensIndicatorStyle
 import com.example.data.model.DockSurfaceAppearance
 import com.example.data.model.DockVisualStyle
 import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.SettingsCategory
 import com.example.data.model.SettingsSearchDockConfig
+import com.example.data.model.ThemeMode
+import com.example.ui.components.DockHapticEvent
+import com.example.ui.components.LocalDockHapticObserver
 import com.example.ui.components.VishFloatingBottomDock
 import com.example.ui.library.LibraryViewModel
+import com.example.ui.library.SwipeableBrandTitleThemeSwitcher
 import com.example.ui.settings.SettingsDetailScreen
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsSearchIndex
+import com.example.ui.theme.LocalThemeSlideTransition
+import com.example.ui.theme.ThemeSlideTransitionController
 import com.example.ui.theme.VishPlayerTheme
 import com.example.util.BackupValidationResult
 import com.example.util.SettingsBackupManager
@@ -222,5 +231,196 @@ class DockRedesignAndSearchDockTest {
         composeRule.onNodeWithTag("settings_cards_customizer_button").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_search_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_bottom_search_button").assertIsDisplayed()
+
+        // Verify the bottom bar container layout is removed: the scrolling settings card list
+        // extends all the way behind and below the top edge of the floating search bar.
+        val listBounds = composeRule.onNodeWithTag("settings_home_list").getUnclippedBoundsInRoot()
+        val dockBounds = composeRule.onNodeWithTag("settings_bottom_dock_bar").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected settings_home_list bottom (${listBounds.bottom}) to extend behind floating search bar top (${dockBounds.top})",
+            listBounds.bottom > dockBounds.top
+        )
+    }
+
+    @Test
+    fun `liquid lens tap and hold activates optical zoom lens and fires complete dock haptics`() {
+        var selected by mutableStateOf(DockDestination.VIDEO_PLAYER)
+        val recordedHaptics = mutableListOf<DockHapticEvent>()
+
+        composeRule.setContent {
+            VishPlayerTheme(
+                globalAppearanceMode = GlobalAppearanceMode.GLASS,
+                hapticsEnabled = true
+            ) {
+                CompositionLocalProvider(
+                    LocalDockHapticObserver provides { event -> recordedHaptics.add(event) }
+                ) {
+                    VishFloatingBottomDock(
+                        selectedDestination = selected,
+                        onSelectDestination = { selected = it },
+                        dockConfig = DockCustomizationConfig(
+                            designStyle = DockDesignStyle.LIQUID_LENS,
+                            lensIndicatorStyle = DockLensIndicatorStyle.OPTICAL,
+                            lensSizeScale = 1.15f,
+                            lensZoomIntensity = 1.32f,
+                            lensRefraction = 0.85f,
+                            lensFrost = 0.20f
+                        ),
+                        appearance = DockSurfaceAppearance.DefaultMainDock.copy(
+                            style = DockVisualStyle.GLASS,
+                            followsGlobalAppearance = false
+                        ),
+                        reducedMotion = false
+                    )
+                }
+            }
+        }
+
+        // 1. Tapping a different section triggers SECTION_TAP haptic
+        composeRule.onNodeWithTag("dock_item_music_player").performClick()
+        composeRule.waitForIdle()
+        assertEquals(DockDestination.MUSIC_PLAYER, selected)
+        assertTrue(
+            "Expected SECTION_TAP haptic on tab tap, got: $recordedHaptics",
+            DockHapticEvent.SECTION_TAP in recordedHaptics
+        )
+
+        recordedHaptics.clear()
+
+        // 2. Tap and hold on the lens indicator transforms it into the optical zoom lens & fires hold haptic
+        composeRule.onNodeWithTag("dock_liquid_lens_surface").performTouchInput {
+            down(Offset(width * 0.36f, height * 0.5f))
+            advanceEventTime(180L)
+            moveTo(Offset(width * 0.365f, height * 0.5f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dock_liquid_lens_zoom_active").assertIsDisplayed()
+        assertTrue(
+            "Expected LENS_HOLD_ACTIVATE haptic on tap-and-hold, got: $recordedHaptics",
+            DockHapticEvent.LENS_HOLD_ACTIVATE in recordedHaptics
+        )
+
+        // 3. Sliding while holding scrubs across sections, firing SECTION_SWIPE_STEP & LENS_RELEASE_SETTLE
+        composeRule.onNodeWithTag("dock_liquid_lens_surface").performTouchInput {
+            moveTo(Offset(width * 0.64f, height * 0.5f))
+            advanceEventTime(40L)
+            moveTo(Offset(width * 0.88f, height * 0.5f))
+            advanceEventTime(40L)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(DockDestination.HISTORY, selected)
+        assertTrue(
+            "Expected SECTION_SWIPE_STEP haptic while swiping sections, got: $recordedHaptics",
+            DockHapticEvent.SECTION_SWIPE_STEP in recordedHaptics
+        )
+        assertTrue(
+            "Expected LENS_RELEASE_SETTLE haptic on release, got: $recordedHaptics",
+            DockHapticEvent.LENS_RELEASE_SETTLE in recordedHaptics
+        )
+    }
+
+    @Test
+    fun `lens indicator settings expose controls in layouts and round-trip through persistence and backup`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val repo = PreferencesRepository(app)
+
+        runBlocking {
+            val customDock = DockCustomizationConfig(
+                designStyle = DockDesignStyle.LIQUID_LENS,
+                lensIndicatorStyle = DockLensIndicatorStyle.MINIMAL_JELLY,
+                lensSizeScale = 1.24f,
+                lensZoomIntensity = 1.38f,
+                lensRefraction = 0.88f,
+                lensFrost = 0.44f
+            )
+            repo.updateDockConfig(customDock)
+
+            val saved = repo.preferencesFlow.first()
+            assertEquals(DockLensIndicatorStyle.MINIMAL_JELLY, saved.dockConfig.lensIndicatorStyle)
+            assertEquals(1.24f, saved.dockConfig.lensSizeScale, 0.01f)
+            assertEquals(1.38f, saved.dockConfig.lensZoomIntensity, 0.01f)
+            assertEquals(0.88f, saved.dockConfig.lensRefraction, 0.01f)
+            assertEquals(0.44f, saved.dockConfig.lensFrost, 0.01f)
+
+            val json = SettingsBackupManager.exportToJson(saved)
+            val validation = SettingsBackupManager.parseAndValidate(json, PlayerPreferences())
+            assertTrue(validation is BackupValidationResult.Valid)
+            val restored = (validation as BackupValidationResult.Valid).restoredPreferences.dockConfig
+            assertEquals(DockLensIndicatorStyle.MINIMAL_JELLY, restored.lensIndicatorStyle)
+            assertEquals(1.24f, restored.lensSizeScale, 0.01f)
+            assertEquals(0.88f, restored.lensRefraction, 0.01f)
+            assertEquals(0.44f, restored.lensFrost, 0.01f)
+        }
+
+        val viewModel = LibraryViewModel(app)
+        composeRule.setContent {
+            VishPlayerTheme(globalAppearanceMode = GlobalAppearanceMode.GLASS) {
+                SettingsDetailScreen(
+                    category = SettingsCategory.LAYOUTS,
+                    viewModel = viewModel,
+                    onBack = {},
+                    onOpenUpdates = {},
+                    onOpenCreatorProfile = {},
+                    onOpenBuyMeACoffee = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("layouts_dock_lens_style_optical").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("layouts_dock_lens_style_glassy").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("layouts_dock_lens_style_minimal_jelly").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("layouts_dock_lens_size_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("layouts_dock_lens_zoom_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("layouts_dock_lens_refraction_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("layouts_dock_lens_frost_slider").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `swiping brand title triggers full page directional slide theme transition`() {
+        var currentTheme by mutableStateOf(ThemeMode.LIGHT)
+        val slideController = ThemeSlideTransitionController()
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalThemeSlideTransition provides slideController) {
+                VishPlayerTheme(
+                    darkTheme = currentTheme == ThemeMode.DARK || currentTheme == ThemeMode.AMOLED_BLACK,
+                    amoledBlack = currentTheme == ThemeMode.AMOLED_BLACK,
+                    reducedMotion = false
+                ) {
+                    SwipeableBrandTitleThemeSwitcher(
+                        currentThemeMode = currentTheme,
+                        reducedMotion = false,
+                        onSelectThemeMode = { currentTheme = it }
+                    )
+                }
+            }
+        }
+
+        // Swipe left triggers forward (+1) full-page slide and advances theme
+        composeRule.onNodeWithTag("brand_title_theme_switcher").performTouchInput {
+            swipe(
+                start = Offset(width * 0.85f, height * 0.5f),
+                end = Offset(width * 0.10f, height * 0.5f),
+                durationMillis = 120L
+            )
+        }
+        composeRule.waitForIdle()
+        assertEquals(ThemeMode.DARK, currentTheme)
+        assertEquals(1, slideController.triggerCount)
+        assertEquals(1, slideController.lastSlideDirection)
+
+        // Swipe right triggers reverse (-1) full-page slide and returns to Light
+        composeRule.onNodeWithTag("brand_title_theme_switcher").performTouchInput {
+            swipe(
+                start = Offset(width * 0.10f, height * 0.5f),
+                end = Offset(width * 0.85f, height * 0.5f),
+                durationMillis = 120L
+            )
+        }
+        composeRule.waitForIdle()
+        assertEquals(ThemeMode.LIGHT, currentTheme)
+        assertEquals(2, slideController.triggerCount)
+        assertEquals(-1, slideController.lastSlideDirection)
     }
 }

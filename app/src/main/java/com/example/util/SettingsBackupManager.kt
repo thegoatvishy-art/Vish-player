@@ -11,6 +11,7 @@ import com.example.data.model.DockCustomizationConfig
 import com.example.data.model.DockDesignStyle
 import com.example.data.model.DockIndicatorAnimation
 import com.example.data.model.DockIndicatorStyle
+import com.example.data.model.DockLensIndicatorStyle
 import com.example.data.model.DockPillStyle
 import com.example.data.model.DockSearchButtonStyle
 import com.example.data.model.DockSurfaceAppearance
@@ -128,7 +129,11 @@ data class SettingsBackupData(
     val dockShowLabels: Boolean = false,
     val dockShowPlayResume: Boolean = true,
     val dockDesignStyle: String = DockDesignStyle.CLASSIC.name,
+    val dockLensIndicatorStyle: String = DockLensIndicatorStyle.GLASSY.name,
+    val dockLensSizeScale: Float = DockCustomizationConfig.DEFAULT_LENS_SIZE_SCALE,
     val dockLensZoomIntensity: Float = DockCustomizationConfig.DEFAULT_LENS_ZOOM_INTENSITY,
+    val dockLensRefraction: Float = DockCustomizationConfig.DEFAULT_LENS_REFRACTION,
+    val dockLensFrost: Float = DockCustomizationConfig.DEFAULT_LENS_FROST,
     val dockPillStyle: String = DockPillStyle.SOFT_CAPSULE.name,
     val dockIndicatorStyle: String = DockIndicatorStyle.PILL.name,
     val dockIndicatorAnimation: String = DockIndicatorAnimation.JELLY_SPRING.name,
@@ -464,7 +469,11 @@ object SettingsBackupManager {
         dockShowLabels = dockConfig.showLabels,
         dockShowPlayResume = dockConfig.showSearchButton,
         dockDesignStyle = dockConfig.designStyle.name,
+        dockLensIndicatorStyle = dockConfig.lensIndicatorStyle.name,
+        dockLensSizeScale = dockConfig.clampedLensSizeScale,
         dockLensZoomIntensity = dockConfig.clampedLensZoomIntensity,
+        dockLensRefraction = dockConfig.clampedLensRefraction,
+        dockLensFrost = dockConfig.clampedLensFrost,
         dockPillStyle = dockConfig.pillStyle.name,
         dockIndicatorStyle = dockConfig.indicatorStyle.name,
         dockIndicatorAnimation = dockConfig.indicatorAnimation.name,
@@ -651,9 +660,22 @@ object SettingsBackupManager {
             showLabels = dockShowLabels,
             showSearchButton = dockShowPlayResume,
             designStyle = DockDesignStyle.entries.find { it.name == dockDesignStyle } ?: base.dockConfig.designStyle,
+            lensIndicatorStyle = DockLensIndicatorStyle.entries.find { it.name == dockLensIndicatorStyle } ?: base.dockConfig.lensIndicatorStyle,
+            lensSizeScale = dockLensSizeScale.coerceIn(
+                DockCustomizationConfig.MIN_LENS_SIZE_SCALE,
+                DockCustomizationConfig.MAX_LENS_SIZE_SCALE
+            ),
             lensZoomIntensity = dockLensZoomIntensity.coerceIn(
                 DockCustomizationConfig.MIN_LENS_ZOOM_INTENSITY,
                 DockCustomizationConfig.MAX_LENS_ZOOM_INTENSITY
+            ),
+            lensRefraction = dockLensRefraction.coerceIn(
+                DockCustomizationConfig.MIN_LENS_REFRACTION,
+                DockCustomizationConfig.MAX_LENS_REFRACTION
+            ),
+            lensFrost = dockLensFrost.coerceIn(
+                DockCustomizationConfig.MIN_LENS_FROST,
+                DockCustomizationConfig.MAX_LENS_FROST
             ),
             pillStyle = DockPillStyle.entries.find { it.name == dockPillStyle } ?: base.dockConfig.pillStyle,
             indicatorStyle = DockIndicatorStyle.entries.find { it.name == dockIndicatorStyle } ?: base.dockConfig.indicatorStyle,
