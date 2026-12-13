@@ -704,22 +704,32 @@ fun VishPlayerTheme(
 ) {
     val context = LocalContext.current
     val effectiveDark = darkTheme || amoledBlack
-    val baseScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            when {
-                amoledBlack -> dynamicDarkColorScheme(context).toAmoledBlackScheme()
-                effectiveDark -> dynamicDarkColorScheme(context)
-                else -> dynamicLightColorScheme(context)
+    val targetColorScheme = remember(
+        effectiveDark,
+        dynamicColor,
+        accentPreset,
+        customAccentColorHex,
+        accentColorIntensity,
+        amoledBlack,
+        context
+    ) {
+        val baseScheme = when {
+            dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                when {
+                    amoledBlack -> dynamicDarkColorScheme(context).toAmoledBlackScheme()
+                    effectiveDark -> dynamicDarkColorScheme(context)
+                    else -> dynamicLightColorScheme(context)
+                }
             }
+            amoledBlack -> expressiveDarkScheme(accentPreset, customAccentColorHex).toAmoledBlackScheme()
+            effectiveDark -> expressiveDarkScheme(accentPreset, customAccentColorHex)
+            else -> expressiveLightScheme(accentPreset, customAccentColorHex)
         }
-        amoledBlack -> expressiveDarkScheme(accentPreset, customAccentColorHex).toAmoledBlackScheme()
-        effectiveDark -> expressiveDarkScheme(accentPreset, customAccentColorHex)
-        else -> expressiveLightScheme(accentPreset, customAccentColorHex)
+        baseScheme.applyAccentIntensity(
+            intensity = accentColorIntensity,
+            amoledBlack = amoledBlack
+        )
     }
-    val targetColorScheme = baseScheme.applyAccentIntensity(
-        intensity = accentColorIntensity,
-        amoledBlack = amoledBlack
-    )
     val existingSlideController = LocalThemeSlideTransition.current
     val slideController = existingSlideController ?: remember { ThemeSlideTransitionController() }
     val animatedColorScheme = rememberAnimatedColorScheme(
@@ -756,15 +766,103 @@ fun VishPlayerTheme(
     }
 }
 
+/**
+ * Value-equality key for Material 3 [ColorScheme] (which is not a Kotlin `data class` and
+ * otherwise uses reference equality, which would re-trigger `LaunchedEffect` on recomposition).
+ */
+@androidx.compose.runtime.Immutable
+private data class AnimatedColorSchemeKey(
+    val background: Color,
+    val onBackground: Color,
+    val surface: Color,
+    val onSurface: Color,
+    val surfaceVariant: Color,
+    val onSurfaceVariant: Color,
+    val surfaceContainerLowest: Color,
+    val surfaceContainerLow: Color,
+    val surfaceContainer: Color,
+    val surfaceContainerHigh: Color,
+    val surfaceContainerHighest: Color,
+    val primary: Color,
+    val onPrimary: Color,
+    val primaryContainer: Color,
+    val onPrimaryContainer: Color,
+    val secondary: Color,
+    val secondaryContainer: Color,
+    val onSecondaryContainer: Color,
+    val outline: Color,
+    val outlineVariant: Color
+)
+
+private fun ColorScheme.toAnimatedKey(): AnimatedColorSchemeKey = AnimatedColorSchemeKey(
+    background = background,
+    onBackground = onBackground,
+    surface = surface,
+    onSurface = onSurface,
+    surfaceVariant = surfaceVariant,
+    onSurfaceVariant = onSurfaceVariant,
+    surfaceContainerLowest = surfaceContainerLowest,
+    surfaceContainerLow = surfaceContainerLow,
+    surfaceContainer = surfaceContainer,
+    surfaceContainerHigh = surfaceContainerHigh,
+    surfaceContainerHighest = surfaceContainerHighest,
+    primary = primary,
+    onPrimary = onPrimary,
+    primaryContainer = primaryContainer,
+    onPrimaryContainer = onPrimaryContainer,
+    secondary = secondary,
+    secondaryContainer = secondaryContainer,
+    onSecondaryContainer = onSecondaryContainer,
+    outline = outline,
+    outlineVariant = outlineVariant
+)
+
 @Composable
 private fun rememberAnimatedColorScheme(
     target: ColorScheme,
     slideController: ThemeSlideTransitionController,
     reducedMotion: Boolean
 ): ColorScheme {
-    if (reducedMotion || !ValueAnimator.areAnimatorsEnabled()) {
+    val targetKey = remember(target) { target.toAnimatedKey() }
+    val previousSchemeState = remember { androidx.compose.runtime.mutableStateOf(target) }
+    val settledSchemeState = remember { androidx.compose.runtime.mutableStateOf(target) }
+    val settledKeyState = remember { androidx.compose.runtime.mutableStateOf(targetKey) }
+    val transitionProgress = remember { androidx.compose.animation.core.Animatable(1f) }
+    val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+
+    androidx.compose.runtime.LaunchedEffect(targetKey, reducedMotion, animatorsEnabled) {
+        if (targetKey == settledKeyState.value) {
+            settledSchemeState.value = target
+            return@LaunchedEffect
+        }
+        val activeSlideWithScheme = slideController.isSliding &&
+            slideController.pendingRequest?.fromScheme != null
+        if (reducedMotion || !animatorsEnabled || activeSlideWithScheme) {
+            previousSchemeState.value = target
+            settledSchemeState.value = target
+            settledKeyState.value = targetKey
+            transitionProgress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        previousSchemeState.value = lerpColorScheme(
+            previousSchemeState.value,
+            settledSchemeState.value,
+            transitionProgress.value
+        )
+        settledSchemeState.value = target
+        settledKeyState.value = targetKey
+        transitionProgress.snapTo(0f)
+        transitionProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 360, easing = ThemeSlideFlowEasing)
+        )
+        previousSchemeState.value = target
+    }
+
+    if (reducedMotion || !animatorsEnabled) {
         return target
     }
+
     // During an active full-page brand-title theme slide, lock color interpolation strictly to the
     // master slide clock so background sweep, layouts, and text flow together with zero jitter.
     val activeRequest = slideController.pendingRequest
@@ -775,27 +873,6 @@ private fun rememberAnimatedColorScheme(
             end = target,
             fraction = slideController.slideProgress
         )
-    }
-
-    // Standard theme changes (e.g. from Settings): single lightweight Animatable instead of 20 animators
-    val previousSchemeState = remember { androidx.compose.runtime.mutableStateOf(target) }
-    val settledSchemeState = remember { androidx.compose.runtime.mutableStateOf(target) }
-    val transitionProgress = remember { androidx.compose.animation.core.Animatable(1f) }
-
-    androidx.compose.runtime.LaunchedEffect(target) {
-        if (target == settledSchemeState.value) return@LaunchedEffect
-        previousSchemeState.value = lerpColorScheme(
-            previousSchemeState.value,
-            settledSchemeState.value,
-            transitionProgress.value
-        )
-        settledSchemeState.value = target
-        transitionProgress.snapTo(0f)
-        transitionProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 360, easing = ThemeSlideFlowEasing)
-        )
-        previousSchemeState.value = target
     }
 
     return lerpColorScheme(
