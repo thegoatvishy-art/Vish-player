@@ -179,9 +179,28 @@ object PlaybackSpeedPolicy {
 
 object LibVlcOptionsBuilder {
 
-    const val SCALETEMPO_STRIDE_MS: Int = 48
-    const val SCALETEMPO_OVERLAP_RATIO: String = "0.35"
-    const val SCALETEMPO_SEARCH_MS: Int = 18
+    // Speech-tuned WSOLA parameters for LibVLC's modules/audio_filter/scaletempo.c across 0.5x–4.0x:
+    // Previously 48ms stride / 0.35 overlap / 18ms search discarded 48ms (2x), 96ms (3x), and 144ms (4x)
+    // of speech per stride—leaping across syllable/formant boundaries, causing severe phase-correlation
+    // collapse and requiring a 226.8ms internal queue at 4x (exceeding the 200ms 1GB file-caching tier).
+    // 20ms stride with 50% overlap (10ms crossfade + 10ms standing) and 14ms search keeps overlap >= 100Hz
+    // male vocal cycle, covers a full 71Hz deep pitch period without biasing scaletempo's unnormalized
+    // dot-product toward unrelated syllable peaks, cuts 4x skipped speech by 2.4x (144ms -> 60ms), and
+    // cuts 4x queue latency in half (226.8ms -> 104ms, cleanly inside all file-caching tiers).
+    // At exact 1.0x, scaletempo enters bit-exact bypass (p_filter->fmt_in.audio.i_rate == p->sample_rate).
+    const val SCALETEMPO_STRIDE_MS: Int = 20
+    const val SCALETEMPO_OVERLAP_RATIO: String = "0.50"
+    const val SCALETEMPO_SEARCH_MS: Int = 14
+
+    fun computeScaletempoInputQueueMs(scale: Float): Float {
+        val overlapMs = SCALETEMPO_STRIDE_MS * SCALETEMPO_OVERLAP_RATIO.toFloat()
+        val scaledStrideMs = SCALETEMPO_STRIDE_MS * scale.coerceAtLeast(1.0f)
+        return scaledStrideMs + overlapMs + SCALETEMPO_SEARCH_MS
+    }
+
+    fun computeScaletempoSkippedSpeechMs(scale: Float): Float {
+        return SCALETEMPO_STRIDE_MS * (scale - 1.0f).coerceAtLeast(0.0f)
+    }
 
     fun buildLibVlcOptions(
         tier: GlassRenderTier,
@@ -227,8 +246,9 @@ object LibVlcOptionsBuilder {
             GlassRenderTier.HIGH_END -> 2
         }
 
-        // Speech-tuned WSOLA parameters: 48ms stride * 0.35 overlap = 16.8ms crossfade window (> 12.5ms
-        // deep 80 Hz vocal cycle) + 18ms search window eliminates metallic comb-filtering & 47Hz tremolo buzz.
+        // High-speed speech-tuned scaletempo WSOLA windowing: 20ms stride, 0.50 overlap (10ms crossfade
+        // + 10ms standing), 14ms search — minimizes 2x–4x phoneme skipping and unnormalized-dot-product
+        // phase mismatch while keeping 4x queue depth (104ms) well below the 200ms low-RAM file cache.
         return arrayListOf(
             "--no-video-title-show",
             "--no-stats",

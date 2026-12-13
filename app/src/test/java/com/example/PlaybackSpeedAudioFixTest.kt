@@ -219,11 +219,150 @@ class PlaybackSpeedAudioFixTest {
     }
 
     @Test
-    fun `libvlc scaletempo overlap window exceeds male fundamental vocal period to eliminate comb buzz`() {
-        val overlapMs = LibVlcOptionsBuilder.SCALETEMPO_STRIDE_MS *
-            LibVlcOptionsBuilder.SCALETEMPO_OVERLAP_RATIO.toFloat()
-        assertTrue("Overlap ($overlapMs ms) must exceed 12.5ms (80Hz male vocal cycle)", overlapMs >= 14.0f)
-        assertTrue("Search window must exceed 15ms for phase-locked WSOLA correlation", LibVlcOptionsBuilder.SCALETEMPO_SEARCH_MS >= 16)
+    fun `libvlc scaletempo parameters keep 2x-4x speech chunk skips compact, preserve vocal-period overlap, and stay within file-caching headroom`() {
+        val strideMs = LibVlcOptionsBuilder.SCALETEMPO_STRIDE_MS
+        val overlapRatio = LibVlcOptionsBuilder.SCALETEMPO_OVERLAP_RATIO.toFloat()
+        val overlapMs = strideMs * overlapRatio
+        val standingMs = strideMs - overlapMs
+        val searchMs = LibVlcOptionsBuilder.SCALETEMPO_SEARCH_MS
+
+        // Compact stride (<= 24ms) prevents discarding entire 96-144ms syllables per chunk at 3x-4x
+        assertTrue("Stride ($strideMs ms) must stay compact (18..24ms) for 2x-4x speech", strideMs in 18..24)
+        // Overlap must cover a full 100Hz male vocal cycle (>= 9.5ms) while keeping standing >= overlap
+        assertTrue("Overlap ($overlapMs ms) must cover >= 9.5ms vocal cycle", overlapMs >= 9.5f)
+        assertTrue("Standing region ($standingMs ms) must be >= overlap ($overlapMs ms)", standingMs >= overlapMs - 0.01f)
+        // Search window must cover a deep 80Hz pitch cycle (>= 12.5ms) without biasing VLC's unnormalized
+        // dot-product toward unrelated louder transients in an over-wide window (<= 16ms)
+        assertTrue("Search window ($searchMs ms) must stay in 13..16ms", searchMs in 13..16)
+
+        // At 4.0x, scaletempo's required input queue must stay strictly below the 200ms LOW_RAM_1GB file cache
+        val queueAt4xMs = LibVlcOptionsBuilder.computeScaletempoInputQueueMs(4.0f)
+        assertTrue("4x queue depth ($queueAt4xMs ms) must leave generous headroom under 200ms file cache", queueAt4xMs <= 120.0f)
+
+        // Skipped speech per stride at 4.0x must stay <= 65ms (down from 144ms with 48ms stride)
+        val skippedAt4xMs = LibVlcOptionsBuilder.computeScaletempoSkippedSpeechMs(4.0f)
+        assertTrue("4x skipped speech ($skippedAt4xMs ms) must be <= 65ms", skippedAt4xMs <= 65.0f)
+    }
+
+    @Test
+    fun `tuned libvlc scaletempo geometry significantly improves simulated speech phase coherence over legacy 48ms stride at 1_5x to 4_0x`() {
+        val sampleRate = 16_000
+        val totalSamples = (sampleRate * 2.0).toInt()
+        // Realistic multi-syllable speech waveform: gliding f0 (120Hz +/- 20Hz), moving vocal formants, syllable envelope
+        val speech = DoubleArray(totalSamples)
+        var phase = 0.0
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / sampleRate.toDouble()
+            val syl = maxOf(0.0, sin(2.0 * PI * 3.4 * t))
+            val env = 0.12 + 0.88 * sqrt(syl)
+            val f0 = 120.0 + 20.0 * sin(2.0 * PI * 1.1 * t)
+            phase += 2.0 * PI * f0 / sampleRate.toDouble()
+            val f1 = 520.0 + 260.0 * sin(2.0 * PI * 2.5 * t)
+            val f2 = 1480.0 + 480.0 * cos(2.0 * PI * 1.8 * t)
+            var v = 0.0
+            for (h in 1..10) {
+                val fh = h * f0
+                val g1 = 1.0 / (1.0 + ((fh - f1) / 140.0) * ((fh - f1) / 140.0))
+                val g2 = 0.6 / (1.0 + ((fh - f2) / 220.0) * ((fh - f2) / 220.0))
+                v += (g1 + g2) / sqrt(h.toDouble()) * sin(h * phase)
+            }
+            speech[i] = v * env
+        }
+
+        val tunedStride = LibVlcOptionsBuilder.SCALETEMPO_STRIDE_MS
+        val tunedOverlap = LibVlcOptionsBuilder.SCALETEMPO_OVERLAP_RATIO.toDouble()
+        val tunedSearch = LibVlcOptionsBuilder.SCALETEMPO_SEARCH_MS
+
+        for (speed in listOf(1.5, 2.0, 3.0, 4.0)) {
+            val legacyCorr = measureVlcScaletempoSpeechCorrelation(speech, sampleRate, speed, 48, 0.35, 18)
+            val tunedCorr = measureVlcScaletempoSpeechCorrelation(speech, sampleRate, speed, tunedStride, tunedOverlap, tunedSearch)
+            assertTrue(
+                "Tuned scaletempo ($tunedStride/$tunedOverlap/$tunedSearch) must outperform legacy 48/0.35/18 at ${speed}x (tuned=$tunedCorr, legacy=$legacyCorr)",
+                tunedCorr > legacyCorr + 0.08
+            )
+            if (speed <= 2.0) {
+                assertTrue("Expected high phase coherence >= 0.85 at ${speed}x, measured $tunedCorr", tunedCorr >= 0.85)
+            }
+        }
+    }
+
+    /** Faithful model of VLC 3.0 modules/audio_filter/scaletempo.c best_overlap_offset_float alignment. */
+    private fun measureVlcScaletempoSpeechCorrelation(
+        signal: DoubleArray,
+        sampleRate: Int,
+        scale: Double,
+        strideMs: Int,
+        overlapRatio: Double,
+        searchMs: Int
+    ): Double {
+        val framesStride = maxOf(1, (strideMs * sampleRate / 1000.0).toInt())
+        val framesOverlap = (framesStride * overlapRatio).toInt()
+        val framesSearch = maxOf(0, (searchMs * sampleRate / 1000.0).toInt())
+        val window = DoubleArray(framesOverlap) { i ->
+            val raw = i.toDouble() * (framesOverlap - i).toDouble()
+            raw
+        }
+        val maxW = window.maxOrNull()?.takeIf { it > 0.0 } ?: 1.0
+        for (i in window.indices) window[i] /= maxW
+
+        val bufOverlap = DoubleArray(framesOverlap)
+        var pos = 0.0
+        val strideScaled = framesStride * scale
+        var corrSum = 0.0
+        var corrCount = 0
+
+        while (true) {
+            val ipos = pos.toInt()
+            if (ipos + framesStride + framesOverlap + framesSearch >= signal.size) break
+            var bestOff = 0
+            var bestScore = Double.NEGATIVE_INFINITY
+            for (off in 0..framesSearch step 2) {
+                var c = 0.0
+                val base = ipos + off
+                for (i in 0 until framesOverlap) {
+                    c += bufOverlap[i] * window[i] * signal[base + i]
+                }
+                if (c > bestScore) {
+                    bestScore = c
+                    bestOff = off
+                }
+            }
+            for (off in listOf(bestOff - 1, bestOff + 1)) {
+                if (off in 0..framesSearch) {
+                    var c = 0.0
+                    val base = ipos + off
+                    for (i in 0 until framesOverlap) {
+                        c += bufOverlap[i] * window[i] * signal[base + i]
+                    }
+                    if (c > bestScore) {
+                        bestScore = c
+                        bestOff = off
+                    }
+                }
+            }
+
+            val base = ipos + bestOff
+            var dot = 0.0
+            var na = 0.0
+            var nb = 0.0
+            for (i in 0 until framesOverlap) {
+                val a = bufOverlap[i]
+                val b = signal[base + i]
+                dot += a * b
+                na += a * a
+                nb += b * b
+            }
+            val denom = sqrt(na * nb)
+            if (denom > 1e-4) {
+                corrSum += dot / denom
+                corrCount++
+            }
+            for (i in 0 until framesOverlap) {
+                bufOverlap[i] = signal[ipos + bestOff + framesStride + i]
+            }
+            pos += strideScaled
+        }
+        return if (corrCount > 0) corrSum / corrCount else 0.0
     }
 
     @Test
