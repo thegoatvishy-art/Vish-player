@@ -372,6 +372,7 @@ class PreferencesRepository(context: Context) {
         val SETTINGS_SEARCH_DOCK_BOTTOM_OFFSET_DP = intPreferencesKey("settings_search_dock_bottom_offset_dp")
         val SETTINGS_SEARCH_DOCK_OPACITY = floatPreferencesKey("settings_search_dock_opacity")
         val SETTINGS_SEARCH_DOCK_LENGTH_FRACTION = floatPreferencesKey("settings_search_dock_length_fraction")
+        val SETTINGS_SEARCH_DOCK_SIZE_SCALE = floatPreferencesKey("settings_search_dock_size_scale")
 
         // Independent Dock Surface Appearances (Main Bottom Dock, Music Control Pill, Mini Player Pill)
         val MAIN_DOCK_STYLE = stringPreferencesKey("main_dock_visual_style")
@@ -1018,7 +1019,9 @@ class PreferencesRepository(context: Context) {
                 opacity = prefs[Keys.SETTINGS_SEARCH_DOCK_OPACITY]
                     ?: SettingsSearchDockConfig.DEFAULT_OPACITY,
                 lengthFraction = prefs[Keys.SETTINGS_SEARCH_DOCK_LENGTH_FRACTION]
-                    ?: SettingsSearchDockConfig.DEFAULT_LENGTH_FRACTION
+                    ?: SettingsSearchDockConfig.DEFAULT_LENGTH_FRACTION,
+                sizeScale = prefs[Keys.SETTINGS_SEARCH_DOCK_SIZE_SCALE]
+                    ?: SettingsSearchDockConfig.DEFAULT_SIZE_SCALE
             ).normalized()
         )
     }.onEach { cachedLatestPrefs = it }
@@ -1279,6 +1282,7 @@ class PreferencesRepository(context: Context) {
             it[Keys.SETTINGS_SEARCH_DOCK_BOTTOM_OFFSET_DP] = norm.bottomOffsetDp
             it[Keys.SETTINGS_SEARCH_DOCK_OPACITY] = norm.opacity
             it[Keys.SETTINGS_SEARCH_DOCK_LENGTH_FRACTION] = norm.lengthFraction
+            it[Keys.SETTINGS_SEARCH_DOCK_SIZE_SCALE] = norm.sizeScale
         }
     }
 
@@ -2520,6 +2524,7 @@ class PreferencesRepository(context: Context) {
             prefs[Keys.SETTINGS_SEARCH_DOCK_BOTTOM_OFFSET_DP] = searchDock.bottomOffsetDp
             prefs[Keys.SETTINGS_SEARCH_DOCK_OPACITY] = searchDock.opacity
             prefs[Keys.SETTINGS_SEARCH_DOCK_LENGTH_FRACTION] = searchDock.lengthFraction
+            prefs[Keys.SETTINGS_SEARCH_DOCK_SIZE_SCALE] = searchDock.sizeScale
             prefs[Keys.UPDATE_AUTO_CHECK] = snapshot.updatePreferences.autoCheckEnabled
         }
     }

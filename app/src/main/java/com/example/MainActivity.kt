@@ -116,25 +116,29 @@ class MainActivity : ComponentActivity() {
     }
 
     private var lastAppliedWindowStyle: Pair<Boolean, Boolean>? = null
+    private var hasInitializedEdgeToEdge: Boolean = false
 
     private fun applyRootSystemBars(useDarkTheme: Boolean, isAmoledBlack: Boolean) {
         val stylePair = useDarkTheme to isAmoledBlack
         if (lastAppliedWindowStyle == stylePair) return
         lastAppliedWindowStyle = stylePair
 
-        val transparentArgb = android.graphics.Color.TRANSPARENT
-        enableEdgeToEdge(
-            statusBarStyle = if (useDarkTheme) {
-                SystemBarStyle.dark(transparentArgb)
-            } else {
-                SystemBarStyle.light(transparentArgb, transparentArgb)
-            },
-            navigationBarStyle = if (useDarkTheme) {
-                SystemBarStyle.dark(transparentArgb)
-            } else {
-                SystemBarStyle.light(transparentArgb, transparentArgb)
-            }
-        )
+        if (!hasInitializedEdgeToEdge) {
+            hasInitializedEdgeToEdge = true
+            val transparentArgb = android.graphics.Color.TRANSPARENT
+            enableEdgeToEdge(
+                statusBarStyle = if (useDarkTheme) {
+                    SystemBarStyle.dark(transparentArgb)
+                } else {
+                    SystemBarStyle.light(transparentArgb, transparentArgb)
+                },
+                navigationBarStyle = if (useDarkTheme) {
+                    SystemBarStyle.dark(transparentArgb)
+                } else {
+                    SystemBarStyle.light(transparentArgb, transparentArgb)
+                }
+            )
+        }
         val windowBgArgb = when {
             isAmoledBlack -> android.graphics.Color.BLACK
             useDarkTheme -> 0xFF131117.toInt()
@@ -233,13 +237,7 @@ class MainActivity : ComponentActivity() {
             }
             val isAmoledBlack = rootTheme.themeMode == ThemeMode.AMOLED_BLACK
 
-            var hasAppliedInitialSystemBars by remember { mutableStateOf(false) }
             LaunchedEffect(useDarkTheme, isAmoledBlack) {
-                if (hasAppliedInitialSystemBars && !rootTheme.reducedMotion) {
-                    // Let the Compose full-page theme slide sweep past the top before flipping system bar icon contrast
-                    kotlinx.coroutines.delay(180L)
-                }
-                hasAppliedInitialSystemBars = true
                 applyRootSystemBars(useDarkTheme = useDarkTheme, isAmoledBlack = isAmoledBlack)
             }
 

@@ -472,6 +472,53 @@ fun VideoPlayerScreen(
         tuning = controlsTuning,
         glassTintColor = MaterialTheme.colorScheme.primary
     )
+    // Dedicated appearance/visuals for the 4 player side windows (3-dot Menu, Subtitle, Audio Track,
+    // Decoder): governed strictly by the app's Global Glass/Material theme, NEVER by the 3-dot Controls slider.
+    val isPlayerWindowsGlobalGlass = localGlobalAppearance == com.example.data.model.GlobalAppearanceMode.GLASS
+    val isPlayerWindowAmoled = com.example.ui.theme.LocalIsAmoledBlack.current
+    val isPlayerWindowLight = !isPlayerWindowAmoled && MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val playerWindowsAppearance = remember(isPlayerWindowsGlobalGlass) {
+        com.example.data.model.DockSurfaceAppearance(
+            style = if (isPlayerWindowsGlobalGlass) {
+                com.example.data.model.DockVisualStyle.GLASS
+            } else {
+                com.example.data.model.DockVisualStyle.MATERIAL_3
+            },
+            followsGlobalAppearance = true,
+            opacity = if (isPlayerWindowsGlobalGlass) 0.86f else 1f,
+            lengthFraction = 1f,
+            cornerRadiusDp = 24,
+            glassBlurDp = 18f
+        )
+    }
+    val playerWindowsM3Base = when {
+        isPlayerWindowAmoled -> androidx.compose.ui.graphics.lerp(
+            Color(0xFF121318),
+            MaterialTheme.colorScheme.surfaceContainerHigh,
+            0.28f
+        )
+        isPlayerWindowLight -> androidx.compose.ui.graphics.lerp(
+            Color.White,
+            MaterialTheme.colorScheme.surfaceContainerLowest,
+            0.08f
+        )
+        else -> androidx.compose.ui.graphics.lerp(
+            MaterialTheme.colorScheme.surfaceContainerHigh,
+            MaterialTheme.colorScheme.surfaceContainerLowest,
+            0.22f
+        )
+    }
+    val playerWindowsVisuals = com.example.ui.components.rememberGlobalGlassVisuals(
+        m3BaseColor = playerWindowsM3Base,
+        m3BorderColor = null,
+        m3ShadowElevation = 0.dp,
+        m3TonalElevation = 0.dp,
+        glassTintColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        isOnDarkMediaBackdrop = !isPlayerWindowLight,
+        glassOpacity = 0.86f,
+        glassBlurDp = 18f,
+        forceGlass = isPlayerWindowsGlobalGlass
+    )
     val m3ControlGrayBg = controlsVisuals.containerColor
     val inactiveControlIconTint = com.example.ui.components.resolveVideoControlIconTint(
         isActive = false,
@@ -497,12 +544,14 @@ fun VideoPlayerScreen(
     val hasVisibleGlassOverlays = supportsLiveVideoBackdrop &&
         isLifecycleStarted && (
             (showControls && (controlsVisuals.isGlass || anyButtonGlassOverride)) ||
-                (controlsVisuals.isGlass && (
-                    showZoomPanel ||
-                        activeSheet == PlayerSheetType.MORE ||
+                (playerWindowsVisuals.isGlass && (
+                    activeSheet == PlayerSheetType.MORE ||
                         activeSheet == PlayerSheetType.SUBTITLES ||
                         activeSheet == PlayerSheetType.AUDIO ||
-                        activeSheet == PlayerSheetType.DECODER ||
+                        activeSheet == PlayerSheetType.DECODER
+                    )) ||
+                (controlsVisuals.isGlass && (
+                    showZoomPanel ||
                         pendingVolumeBoostWarningTarget != null ||
                         isGestureHudVisible ||
                         uiState.isLongPressBoostActive ||
@@ -1650,12 +1699,12 @@ fun VideoPlayerScreen(
             )
         }
 
-        // 8.5. Live Right-Side Video Player Controls Editor (opened by Three-Dot Menu)
+        // 8.5. Live Right-Side Video Player Controls Editor (governed by app Global Glass/Material theme)
         VideoPlayerControlsEditorPanel(
             visible = !isInPipMode && activeSheet == PlayerSheetType.MORE,
             preferences = uiState.preferences,
-            controlsAppearance = controlsAppearance,
-            controlsVisuals = controlsVisuals,
+            controlsAppearance = playerWindowsAppearance,
+            controlsVisuals = playerWindowsVisuals,
             reducedMotion = controlsReducedMotion,
             onToggleVideoGlassUi = { enabled ->
                 playerViewModel.setVideoControlsGlassEnabled(enabled)
@@ -1735,11 +1784,11 @@ fun VideoPlayerScreen(
             }
         )
 
-        // 8.55. Redesigned Right-Side Floating Subtitle Window (shared shell with Three-Dot Editor)
+        // 8.55. Redesigned Right-Side Floating Subtitle Window (governed by app Global Glass/Material theme)
         VideoPlayerSubtitleWindow(
             visible = !isInPipMode && activeSheet == PlayerSheetType.SUBTITLES,
-            controlsAppearance = controlsAppearance,
-            controlsVisuals = controlsVisuals,
+            controlsAppearance = playerWindowsAppearance,
+            controlsVisuals = playerWindowsVisuals,
             reducedMotion = controlsReducedMotion,
             embeddedTracks = uiState.embeddedSubtitleTracks,
             downloadedSubtitles = uiState.downloadedSubtitles,
@@ -1844,11 +1893,11 @@ fun VideoPlayerScreen(
             }
         )
 
-        // 8.56. Live Right-Side Floating Audio Track Window
+        // 8.56. Live Right-Side Floating Audio Track Window (governed by app Global Glass/Material theme)
         FloatingAudioTracksPanel(
             visible = !isInPipMode && activeSheet == PlayerSheetType.AUDIO,
-            controlsAppearance = controlsAppearance,
-            controlsVisuals = controlsVisuals,
+            controlsAppearance = playerWindowsAppearance,
+            controlsVisuals = playerWindowsVisuals,
             reducedMotion = controlsReducedMotion,
             tracks = uiState.audioTracks,
             isAudioDisabled = uiState.isAudioDisabled,
@@ -1884,11 +1933,11 @@ fun VideoPlayerScreen(
             }
         )
 
-        // 8.57. Live Right-Side Floating Decoder Window
+        // 8.57. Live Right-Side Floating Decoder Window (governed by app Global Glass/Material theme)
         FloatingDecoderSelectionPanel(
             visible = !isInPipMode && activeSheet == PlayerSheetType.DECODER,
-            controlsAppearance = controlsAppearance,
-            controlsVisuals = controlsVisuals,
+            controlsAppearance = playerWindowsAppearance,
+            controlsVisuals = playerWindowsVisuals,
             reducedMotion = controlsReducedMotion,
             videoMode = uiState.videoDecoderMode,
             audioMode = uiState.audioDecoderMode,

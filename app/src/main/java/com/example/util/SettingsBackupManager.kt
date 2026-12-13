@@ -144,6 +144,7 @@ data class SettingsBackupData(
     val settingsSearchDockBottomOffsetDp: Int = SettingsSearchDockConfig.DEFAULT_BOTTOM_OFFSET_DP,
     val settingsSearchDockOpacity: Float = SettingsSearchDockConfig.DEFAULT_OPACITY,
     val settingsSearchDockLengthFraction: Float = SettingsSearchDockConfig.DEFAULT_LENGTH_FRACTION,
+    val settingsSearchDockSizeScale: Float = SettingsSearchDockConfig.DEFAULT_SIZE_SCALE,
     val mainDockAppearance: DockAppearanceBackupDto = DockAppearanceBackupDto(),
     val musicControlPillAppearance: DockAppearanceBackupDto = DockAppearanceBackupDto(),
     val miniPlayerPillAppearance: DockAppearanceBackupDto = DockAppearanceBackupDto(),
@@ -484,6 +485,7 @@ object SettingsBackupManager {
         settingsSearchDockBottomOffsetDp = settingsSearchDockConfig.normalized().bottomOffsetDp,
         settingsSearchDockOpacity = settingsSearchDockConfig.normalized().opacity,
         settingsSearchDockLengthFraction = settingsSearchDockConfig.normalized().lengthFraction,
+        settingsSearchDockSizeScale = settingsSearchDockConfig.normalized().sizeScale,
         mainDockAppearance = mainDockAppearance.toDto(),
         musicControlPillAppearance = musicControlPillAppearance.toDto(),
         miniPlayerPillAppearance = miniPlayerPillAppearance.toDto(),
@@ -691,7 +693,8 @@ object SettingsBackupManager {
         settingsSearchDockConfig = SettingsSearchDockConfig(
             bottomOffsetDp = settingsSearchDockBottomOffsetDp,
             opacity = settingsSearchDockOpacity,
-            lengthFraction = settingsSearchDockLengthFraction
+            lengthFraction = settingsSearchDockLengthFraction,
+            sizeScale = settingsSearchDockSizeScale
         ).normalized(),
         mainDockAppearance = mainDockAppearance.toModel(),
         musicControlPillAppearance = musicControlPillAppearance.toModel(),

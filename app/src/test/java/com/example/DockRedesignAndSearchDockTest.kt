@@ -423,4 +423,123 @@ class DockRedesignAndSearchDockTest {
         assertEquals(2, slideController.triggerCount)
         assertEquals(-1, slideController.lastSlideDirection)
     }
+
+    @Test
+    fun `search bar sizeScale persists and cards customizer exposes length and width sliders`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val repo = PreferencesRepository(app)
+
+        runBlocking {
+            val custom = SettingsSearchDockConfig(
+                bottomOffsetDp = 30,
+                opacity = 1.0f, // 0% transparency = 100% solid opaque
+                lengthFraction = 0.84f,
+                sizeScale = 1.24f
+            )
+            repo.updateSettingsSearchDockConfig(custom)
+            val saved = repo.preferencesFlow.first().settingsSearchDockConfig
+            assertEquals(1.0f, saved.opacity, 0.001f)
+            assertEquals(0.0f, saved.transparency, 0.001f)
+            assertEquals(1.24f, saved.sizeScale, 0.01f)
+
+            val json = SettingsBackupManager.exportToJson(repo.preferencesFlow.first())
+            val restored = (SettingsBackupManager.parseAndValidate(json, PlayerPreferences()) as BackupValidationResult.Valid)
+                .restoredPreferences.settingsSearchDockConfig
+            assertEquals(1.24f, restored.sizeScale, 0.01f)
+            assertEquals(0.0f, restored.transparency, 0.001f)
+        }
+
+        val viewModel = LibraryViewModel(app)
+        composeRule.setContent {
+            VishPlayerTheme(globalAppearanceMode = GlobalAppearanceMode.GLASS) {
+                SettingsScreen(
+                    viewModel = viewModel,
+                    onBack = {},
+                    onOpenCategory = {},
+                    onOpenUpdates = {},
+                    onOpenCreatorProfile = {},
+                    onOpenBuyMeACoffee = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("settings_cards_customizer_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_customizer_search_transparency_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_customizer_search_length_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_customizer_search_width_slider").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `background color intensity visibly changes settings canvas color in glass dark and amoled themes`() {
+        var darkZero = androidx.compose.ui.graphics.Color.Unspecified
+        var darkFull = androidx.compose.ui.graphics.Color.Unspecified
+        var amoledZero = androidx.compose.ui.graphics.Color.Unspecified
+        var amoledFull = androidx.compose.ui.graphics.Color.Unspecified
+
+        composeRule.setContent {
+            VishPlayerTheme(
+                darkTheme = true,
+                amoledBlack = false,
+                globalAppearanceMode = GlobalAppearanceMode.GLASS
+            ) {
+                darkZero = com.example.ui.settings.rememberLook1CanvasColor(0f)
+                darkFull = com.example.ui.settings.rememberLook1CanvasColor(1f)
+            }
+            VishPlayerTheme(
+                darkTheme = true,
+                amoledBlack = true,
+                globalAppearanceMode = GlobalAppearanceMode.GLASS
+            ) {
+                amoledZero = com.example.ui.settings.rememberLook1CanvasColor(0f)
+                amoledFull = com.example.ui.settings.rememberLook1CanvasColor(1f)
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(
+            "Expected Dark Glass canvas color to visibly respond to Background Color Intensity (0%=$darkZero, 100%=$darkFull)",
+            darkZero != darkFull
+        )
+        assertEquals(androidx.compose.ui.graphics.Color.Black, amoledZero)
+        assertTrue(
+            "Expected AMOLED Glass canvas color to respond when Background Color Intensity is raised (100%=$amoledFull)",
+            amoledZero != amoledFull
+        )
+    }
+
+    @Test
+    fun `dock lens stays strictly within dock surface vertical bounds during tap and hold`() {
+        var selected by mutableStateOf(DockDestination.MUSIC_PLAYER)
+        composeRule.setContent {
+            VishPlayerTheme(globalAppearanceMode = GlobalAppearanceMode.GLASS) {
+                VishFloatingBottomDock(
+                    selectedDestination = selected,
+                    onSelectDestination = { selected = it },
+                    dockConfig = DockCustomizationConfig(
+                        designStyle = DockDesignStyle.LIQUID_LENS,
+                        lensSizeScale = 1.25f
+                    ),
+                    reducedMotion = false
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("dock_liquid_lens_surface").performTouchInput {
+            down(Offset(width * 0.36f, height * 0.5f))
+            advanceEventTime(180L)
+            moveTo(Offset(width * 0.37f, height * 0.5f))
+        }
+        composeRule.waitForIdle()
+
+        val dockBounds = composeRule.onNodeWithTag("dock_liquid_lens_surface").getUnclippedBoundsInRoot()
+        val lensBounds = composeRule.onNodeWithTag("dock_liquid_lens_zoom_active").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected lens top (${lensBounds.top}) to stay inside dock top (${dockBounds.top})",
+            lensBounds.top >= dockBounds.top
+        )
+        assertTrue(
+            "Expected lens bottom (${lensBounds.bottom}) to stay inside dock bottom (${dockBounds.bottom})",
+            lensBounds.bottom <= dockBounds.bottom
+        )
+    }
 }

@@ -205,14 +205,17 @@ fun SettingsScreen(
                 ) {
                     Box(
                         contentAlignment = Alignment.TopCenter,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(canvasColor)
                     ) {
+                        val searchBarReserveHeightDp = (48f * searchDockConfig.sizeScale).dp.coerceIn(38.dp, 64.dp)
                         LazyColumn(
                             contentPadding = PaddingValues(
                                 start = listHorizontalPadding + safeDrawingPadding.calculateStartPadding(layoutDirection),
                                 end = listHorizontalPadding + safeDrawingPadding.calculateEndPadding(layoutDirection),
                                 top = safeDrawingPadding.calculateTopPadding() + 8.dp,
-                                bottom = navBarBottomPadding + searchDockConfig.bottomOffsetDp.dp + 84.dp
+                                bottom = navBarBottomPadding + searchDockConfig.bottomOffsetDp.dp + searchBarReserveHeightDp + 36.dp
                             ),
                             verticalArrangement = Arrangement.spacedBy(tileGapDp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -770,7 +773,11 @@ fun SettingsScreen(
                 onCornerRadiusChange = { viewModel.setSettingsCardsCornerRadiusDp(it) },
                 onColorIntensityChange = { viewModel.setSettingsCardColorIntensity(it) },
                 onBackgroundColorIntensityChange = { viewModel.setSettingsBackgroundColorIntensity(it) },
-                onReset = { viewModel.resetSettingsCardsCustomization() }
+                onSearchDockConfigChange = { viewModel.updateSettingsSearchDockConfig(it) },
+                onReset = {
+                    viewModel.resetSettingsCardsCustomization()
+                    viewModel.resetSettingsSearchDockConfig()
+                }
             )
         }
     }
@@ -778,22 +785,39 @@ fun SettingsScreen(
 
 /**
  * Canvas color tuned to always maintain unmistakable contrast behind tile cards across
- * Light Mode, Dark Mode, AMOLED Black, driven strictly by [backgroundColorIntensity] (0..1)
- * without ever altering the Settings cards themselves.
+ * Light Mode, Dark Mode, AMOLED Black, and Glass Theme, driven strictly by
+ * [backgroundColorIntensity] (0..1) without ever altering the Settings cards themselves.
  */
 @Composable
-private fun rememberLook1CanvasColor(backgroundColorIntensity: Float): Color {
+internal fun rememberLook1CanvasColor(backgroundColorIntensity: Float): Color {
     val scheme = MaterialTheme.colorScheme
     val isAmoled = LocalIsAmoledBlack.current
-    if (isAmoled) return Color.Black
+    val isGlass = com.example.ui.theme.LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS
+    val t = backgroundColorIntensity.coerceIn(0f, 1f)
     val isDark = scheme.background.luminance() < 0.35f
-    return if (isDark) {
-        val baseDark = lerp(scheme.surfaceContainerLowest, Color.Black, 0.42f)
-        lerp(baseDark, scheme.primaryContainer, backgroundColorIntensity * 0.36f).copy(alpha = 1f)
-    } else {
-        val baseTint = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.12f + backgroundColorIntensity * 0.56f)
-        val extraDepth = backgroundColorIntensity * 0.14f
-        lerp(baseTint, scheme.primary, extraDepth).copy(alpha = 1f)
+
+    return when {
+        isAmoled -> {
+            if (t <= 0.01f) {
+                Color.Black
+            } else {
+                val richAccentDark = lerp(scheme.primaryContainer, scheme.primary, if (isGlass) 0.30f else 0.18f)
+                lerp(Color.Black, richAccentDark, t * (if (isGlass) 0.62f else 0.44f)).copy(alpha = 1f)
+            }
+        }
+        isDark -> {
+            val baseDark = lerp(scheme.surfaceContainerLowest, Color.Black, if (isGlass) 0.24f else 0.32f)
+            val accentTarget = lerp(scheme.primaryContainer, scheme.primary, if (isGlass) 0.36f else 0.22f)
+            val tintStrength = t * (if (isGlass) 0.88f else 0.72f)
+            lerp(baseDark, accentTarget, tintStrength).copy(alpha = 1f)
+        }
+        else -> {
+            val baseLight = scheme.surfaceContainerLow
+            val containerMix = if (isGlass) (0.10f + t * 0.74f) else (0.12f + t * 0.64f)
+            val baseTint = lerp(baseLight, scheme.primaryContainer, containerMix.coerceIn(0f, 0.92f))
+            val extraDepth = t * (if (isGlass) 0.24f else 0.16f)
+            lerp(baseTint, scheme.primary, extraDepth).copy(alpha = 1f)
+        }
     }
 }
 
@@ -969,37 +993,47 @@ internal fun SettingsFloatingSearchDock(
     val isAmoled = LocalIsAmoledBlack.current
     val isLightSurface = !isAmoled && MaterialTheme.colorScheme.background.luminance() > 0.5f
 
-    val surfaceAlpha = norm.opacity
-    // Keep icons & text cleanly legible while visually reflecting the transparency slider
-    val contentAlpha = (0.34f + surfaceAlpha * 0.66f).coerceIn(0.34f, 1f)
-    val placeholderAlpha = (0.28f + surfaceAlpha * 0.52f).coerceIn(0.28f, 0.80f)
+    // opacity = 1f when transparency == 0% (100% solid opaque); opacity = 0f when transparency == 100%
+    val surfaceAlpha = norm.opacity.coerceIn(0f, 1f)
+    val isFullyOpaque = surfaceAlpha >= 0.99f
+    // Solid fill blend for Glass mode as transparency approaches 0%, reaching exact 1.0f at 0% transparency
+    val glassSolidOverlayAlpha = ((surfaceAlpha - 0.65f) / 0.35f).coerceIn(0f, 1f)
+    val contentAlpha = (0.48f + surfaceAlpha * 0.52f).coerceIn(0.48f, 1f)
+    val placeholderAlpha = (0.38f + surfaceAlpha * 0.44f).coerceIn(0.38f, 0.82f)
+
+    // Resizable geometry for the search bar AND both left Tune & right Search circular buttons
+    val barSizeDp = (48f * norm.sizeScale).dp.coerceIn(38.dp, 64.dp)
+    val iconSizeDp = (21f * norm.sizeScale).dp.coerceIn(17.dp, 28.dp)
+    val itemGapDp = (10f * norm.sizeScale).dp.coerceIn(6.dp, 14.dp)
+    val barHorizontalPadDp = (16f * norm.sizeScale).dp.coerceIn(12.dp, 22.dp)
 
     val glassAppearance = remember(isGlass, surfaceAlpha, norm.lengthFraction) {
         DockSurfaceAppearance(
             style = if (isGlass) DockVisualStyle.GLASS else DockVisualStyle.MATERIAL_3,
             followsGlobalAppearance = false,
-            opacity = surfaceAlpha,
+            opacity = surfaceAlpha.coerceAtLeast(0.02f),
             lengthFraction = norm.lengthFraction,
             cornerRadiusDp = 28,
             glassBlurDp = 18f
         )
     }
 
-    val m3IdleSurface = if (isAmoled) {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (surfaceAlpha * 0.78f).coerceIn(0.10f, 0.88f))
-    } else if (isLightSurface) {
-        MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = (surfaceAlpha * 0.86f).coerceIn(0.12f, 0.94f))
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = (surfaceAlpha * 0.84f).coerceIn(0.12f, 0.92f))
+    val solidIdleBaseColor = when {
+        isAmoled -> MaterialTheme.colorScheme.surfaceContainerHigh
+        isLightSurface -> MaterialTheme.colorScheme.surfaceContainerLowest
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
-    val m3ActiveSurface = MaterialTheme.colorScheme.primaryContainer.copy(
-        alpha = (surfaceAlpha * 0.90f).coerceIn(0.22f, 0.96f)
-    )
+    val solidActiveBaseColor = MaterialTheme.colorScheme.primaryContainer
+
+    // Exact surfaceAlpha mapping: 0% transparency -> alpha = 1.0f (100% solid opaque, zero card bleed-through)
+    val m3IdleSurface = solidIdleBaseColor.copy(alpha = surfaceAlpha)
+    val m3ActiveSurface = solidActiveBaseColor.copy(alpha = if (isFullyOpaque) 1f else surfaceAlpha.coerceAtLeast(0.16f))
     val floatingShadowDp = when {
         isAmoled -> 0.dp
-        isGlass -> 0.dp
-        isLightSurface -> (4f + surfaceAlpha * 8f).dp
-        else -> (2f + surfaceAlpha * 5f).dp
+        isGlass && !isFullyOpaque -> 0.dp
+        surfaceAlpha <= 0.08f -> 0.dp
+        isLightSurface -> (2f + surfaceAlpha * 8f).dp
+        else -> (1f + surfaceAlpha * 5f).dp
     }
 
     val pillVisuals = rememberDockResolvedVisuals(
@@ -1007,8 +1041,8 @@ internal fun SettingsFloatingSearchDock(
         m3BaseColor = m3IdleSurface,
         m3BorderColor = null,
         m3ShadowElevation = floatingShadowDp,
-        m3TonalElevation = if (isAmoled || isGlass) 0.dp else 2.dp,
-        glassTintColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        m3TonalElevation = if (isAmoled || (isGlass && !isFullyOpaque)) 0.dp else 2.dp,
+        glassTintColor = solidIdleBaseColor,
         activeHighlightColor = if (query.isNotEmpty()) MaterialTheme.colorScheme.primary else null
     )
     val tuneVisuals = rememberDockResolvedVisuals(
@@ -1016,12 +1050,8 @@ internal fun SettingsFloatingSearchDock(
         m3BaseColor = if (showCardsCustomizer) m3ActiveSurface else m3IdleSurface,
         m3BorderColor = null,
         m3ShadowElevation = floatingShadowDp,
-        m3TonalElevation = if (isAmoled || isGlass) 0.dp else 2.dp,
-        glassTintColor = if (showCardsCustomizer) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
+        m3TonalElevation = if (isAmoled || (isGlass && !isFullyOpaque)) 0.dp else 2.dp,
+        glassTintColor = if (showCardsCustomizer) solidActiveBaseColor else solidIdleBaseColor,
         activeHighlightColor = if (showCardsCustomizer) MaterialTheme.colorScheme.primary else null
     )
     val searchBtnVisuals = rememberDockResolvedVisuals(
@@ -1029,27 +1059,24 @@ internal fun SettingsFloatingSearchDock(
         m3BaseColor = if (query.isNotEmpty()) m3ActiveSurface else m3IdleSurface,
         m3BorderColor = null,
         m3ShadowElevation = floatingShadowDp,
-        m3TonalElevation = if (isAmoled || isGlass) 0.dp else 2.dp,
-        glassTintColor = if (query.isNotEmpty()) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
+        m3TonalElevation = if (isAmoled || (isGlass && !isFullyOpaque)) 0.dp else 2.dp,
+        glassTintColor = if (query.isNotEmpty()) solidActiveBaseColor else solidIdleBaseColor,
         activeHighlightColor = if (query.isNotEmpty()) MaterialTheme.colorScheme.primary else null
     )
 
     val tuneIconTint = when {
-        showCardsCustomizer && isGlass -> MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha)
+        showCardsCustomizer && isGlass && !isFullyOpaque -> MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha)
         showCardsCustomizer -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = contentAlpha)
         else -> MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
     }
     val searchIconTint = when {
-        query.isNotEmpty() && isGlass -> MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha)
+        query.isNotEmpty() && isGlass && !isFullyOpaque -> MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha)
         query.isNotEmpty() -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = contentAlpha)
         else -> MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
     }
     val rimTopAlpha = if (isLightSurface) 0.50f else 0.24f
     val rimBottomAlpha = if (isLightSurface) 0.14f else 0.10f
+    val showGlassBackdrop = isGlass && !isFullyOpaque && surfaceAlpha > 0.02f
 
     BoxWithConstraints(
         contentAlignment = Alignment.Center,
@@ -1061,29 +1088,39 @@ internal fun SettingsFloatingSearchDock(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(itemGapDp),
             modifier = Modifier
                 .widthIn(max = dockWidth)
                 .fillMaxWidth(norm.lengthFraction)
                 .let { base -> if (isPreview) base else base.testTag("settings_bottom_dock_bar") }
         ) {
             // Left floating circular customization icon (Tune)
+            val tuneSurfaceColor = when {
+                isFullyOpaque -> if (showCardsCustomizer) solidActiveBaseColor else solidIdleBaseColor
+                isGlass -> Color.Transparent
+                showCardsCustomizer -> m3ActiveSurface
+                else -> m3IdleSurface
+            }
             Surface(
                 onClick = onOpenCustomizer,
                 shape = CircleShape,
-                color = if (isGlass) Color.Transparent else {
-                    if (showCardsCustomizer) m3ActiveSurface else m3IdleSurface
-                },
-                shadowElevation = tuneVisuals.shadowElevation,
-                tonalElevation = tuneVisuals.tonalElevation,
+                color = tuneSurfaceColor,
+                shadowElevation = if (isFullyOpaque) floatingShadowDp else tuneVisuals.shadowElevation,
+                tonalElevation = if (isFullyOpaque) 0.dp else tuneVisuals.tonalElevation,
                 border = null,
                 modifier = Modifier
-                    .size(48.dp)
-                    .liquidGlassAmbientShadow(visuals = tuneVisuals, shape = CircleShape)
+                    .size(barSizeDp)
+                    .then(
+                        if (showGlassBackdrop) {
+                            Modifier.liquidGlassAmbientShadow(visuals = tuneVisuals, shape = CircleShape)
+                        } else {
+                            Modifier
+                        }
+                    )
                     .let { base -> if (isPreview) base else base.testTag("settings_cards_customizer_button") }
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (isGlass) {
+                    if (showGlassBackdrop) {
                         DockGlassBackdropLayer(
                             visuals = tuneVisuals,
                             shape = CircleShape,
@@ -1091,6 +1128,16 @@ internal fun SettingsFloatingSearchDock(
                             interaction = GlassInteractionState(isSelected = showCardsCustomizer),
                             modifier = Modifier.matchParentSize()
                         )
+                        if (glassSolidOverlayAlpha > 0.01f) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .background(
+                                        (if (showCardsCustomizer) solidActiveBaseColor else solidIdleBaseColor)
+                                            .copy(alpha = glassSolidOverlayAlpha)
+                                    )
+                            )
+                        }
                         Canvas(modifier = Modifier.matchParentSize()) {
                             drawCircle(
                                 brush = Brush.verticalGradient(
@@ -1108,27 +1155,38 @@ internal fun SettingsFloatingSearchDock(
                         imageVector = VishIcons.Tune,
                         contentDescription = "Cards settings",
                         tint = tuneIconTint,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(iconSizeDp)
                     )
                 }
             }
 
-            // Center transparent floating search bar pill
+            // Center floating search bar pill
             val pillShape = RoundedCornerShape(50)
+            val pillSurfaceColor = when {
+                isFullyOpaque -> solidIdleBaseColor
+                isGlass -> Color.Transparent
+                else -> m3IdleSurface
+            }
             Surface(
                 shape = pillShape,
-                color = if (isGlass) Color.Transparent else m3IdleSurface,
-                shadowElevation = pillVisuals.shadowElevation,
-                tonalElevation = pillVisuals.tonalElevation,
+                color = pillSurfaceColor,
+                shadowElevation = if (isFullyOpaque) floatingShadowDp else pillVisuals.shadowElevation,
+                tonalElevation = if (isFullyOpaque) 0.dp else pillVisuals.tonalElevation,
                 border = null,
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
-                    .liquidGlassAmbientShadow(visuals = pillVisuals, shape = pillShape)
+                    .height(barSizeDp)
+                    .then(
+                        if (showGlassBackdrop) {
+                            Modifier.liquidGlassAmbientShadow(visuals = pillVisuals, shape = pillShape)
+                        } else {
+                            Modifier
+                        }
+                    )
                     .let { base -> if (isPreview) base else base.testTag("settings_search_bar") }
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    if (isGlass) {
+                    if (showGlassBackdrop) {
                         DockGlassBackdropLayer(
                             visuals = pillVisuals,
                             shape = pillShape,
@@ -1136,6 +1194,13 @@ internal fun SettingsFloatingSearchDock(
                             interaction = GlassInteractionState(isSelected = query.isNotEmpty()),
                             modifier = Modifier.matchParentSize()
                         )
+                        if (glassSolidOverlayAlpha > 0.01f) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .background(solidIdleBaseColor.copy(alpha = glassSolidOverlayAlpha))
+                            )
+                        }
                         Canvas(modifier = Modifier.matchParentSize()) {
                             val r = size.height * 0.5f
                             drawRoundRect(
@@ -1156,7 +1221,7 @@ internal fun SettingsFloatingSearchDock(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = barHorizontalPadDp)
                     ) {
                         Box(modifier = Modifier.weight(1f)) {
                             if (query.isEmpty()) {
@@ -1208,22 +1273,32 @@ internal fun SettingsFloatingSearchDock(
             }
 
             // Right floating circular search icon button
+            val searchBtnSurfaceColor = when {
+                isFullyOpaque -> if (query.isNotEmpty()) solidActiveBaseColor else solidIdleBaseColor
+                isGlass -> Color.Transparent
+                query.isNotEmpty() -> m3ActiveSurface
+                else -> m3IdleSurface
+            }
             Surface(
                 onClick = onFocusSearch,
                 shape = CircleShape,
-                color = if (isGlass) Color.Transparent else {
-                    if (query.isNotEmpty()) m3ActiveSurface else m3IdleSurface
-                },
-                shadowElevation = searchBtnVisuals.shadowElevation,
-                tonalElevation = searchBtnVisuals.tonalElevation,
+                color = searchBtnSurfaceColor,
+                shadowElevation = if (isFullyOpaque) floatingShadowDp else searchBtnVisuals.shadowElevation,
+                tonalElevation = if (isFullyOpaque) 0.dp else searchBtnVisuals.tonalElevation,
                 border = null,
                 modifier = Modifier
-                    .size(48.dp)
-                    .liquidGlassAmbientShadow(visuals = searchBtnVisuals, shape = CircleShape)
+                    .size(barSizeDp)
+                    .then(
+                        if (showGlassBackdrop) {
+                            Modifier.liquidGlassAmbientShadow(visuals = searchBtnVisuals, shape = CircleShape)
+                        } else {
+                            Modifier
+                        }
+                    )
                     .let { base -> if (isPreview) base else base.testTag("settings_bottom_search_button") }
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (isGlass) {
+                    if (showGlassBackdrop) {
                         DockGlassBackdropLayer(
                             visuals = searchBtnVisuals,
                             shape = CircleShape,
@@ -1231,6 +1306,16 @@ internal fun SettingsFloatingSearchDock(
                             interaction = GlassInteractionState(isSelected = query.isNotEmpty()),
                             modifier = Modifier.matchParentSize()
                         )
+                        if (glassSolidOverlayAlpha > 0.01f) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .background(
+                                        (if (query.isNotEmpty()) solidActiveBaseColor else solidIdleBaseColor)
+                                            .copy(alpha = glassSolidOverlayAlpha)
+                                    )
+                            )
+                        }
                         Canvas(modifier = Modifier.matchParentSize()) {
                             drawCircle(
                                 brush = Brush.verticalGradient(
@@ -1248,7 +1333,7 @@ internal fun SettingsFloatingSearchDock(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = "Search settings",
                         tint = searchIconTint,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(iconSizeDp)
                     )
                 }
             }

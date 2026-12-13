@@ -381,7 +381,7 @@ fun rememberDockResolvedVisuals(
             shadowElevation = if (isAmoledBlack || translucent) 0.dp else m3ShadowElevation,
             tonalElevation = if (isAmoledBlack || translucent) 0.dp else m3TonalElevation,
             blurRadiusDp = 0.dp,
-            isLightGlassSurface = false,
+            isLightGlassSurface = isLightSurface,
             glassInnerBezelTopLeftColor = Color.Transparent,
             glassInnerBezelBottomRightColor = Color.Transparent,
             glassAmbientShadowColor = Color.Transparent,

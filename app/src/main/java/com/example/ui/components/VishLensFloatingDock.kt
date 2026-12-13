@@ -15,7 +15,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -288,8 +287,11 @@ internal fun VishLensFloatingDock(
     val dockSurfaceColor = if (resolvedVisuals.isGlass) Color.Transparent else resolvedVisuals.containerColor
 
     val dockScale by animateFloatAsState(
-        targetValue = if (isZoomLensEngaged && !useInstantMotion) 1.02f else 1f,
-        animationSpec = if (useInstantMotion) snap() else VishMotion.snappySpring(),
+        targetValue = if (isZoomLensEngaged && !useInstantMotion) 1.065f else 1f,
+        animationSpec = if (useInstantMotion) snap() else spring(
+            dampingRatio = 0.64f,
+            stiffness = 380f
+        ),
         label = "lens_dock_scale"
     )
 
@@ -313,7 +315,6 @@ internal fun VishLensFloatingDock(
             .navigationBarsPadding()
             .padding(horizontal = 16.dp)
             .padding(bottom = dockConfig.clampedBottomOffsetDp.dp)
-            .graphicsLayer { clip = false }
             .testTag("vish_floating_bottom_dock")
     ) {
         BoxWithConstraints(
@@ -321,7 +322,6 @@ internal fun VishLensFloatingDock(
             modifier = Modifier
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
-                .graphicsLayer { clip = false }
         ) {
             val pillWidthDp = computeInterpolatedPillWidthDp(
                 availableWidth = (maxWidth - playButtonAllowance).coerceAtLeast(196.dp),
@@ -333,22 +333,19 @@ internal fun VishLensFloatingDock(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer { clip = false }
+                modifier = Modifier.fillMaxWidth()
             ) {
                 val density = LocalDensity.current
                 val innerHorizontalPad = 6.dp
-                val innerVerticalPad = 5.dp
+                val innerVerticalPad = 4.dp
 
-                // Outer unclipped pill Box so the tap-and-hold zoom lens can bloom cleanly
-                // beyond the dock's top/bottom rim without being sliced off by Surface clipping.
+                // Pill dock container: gently expands with the lens on tap-and-hold while keeping
+                // the lens strictly contained inside the rounded dock bounds.
                 Box(
                     modifier = Modifier
                         .width(pillWidthDp)
                         .height(pillHeight)
                         .graphicsLayer {
-                            clip = false
                             scaleX = dockScale
                             scaleY = dockScale
                             translationX = if (useInstantMotion) 0f else edgeOverdragRatio * 6.dp.toPx()
@@ -356,7 +353,7 @@ internal fun VishLensFloatingDock(
                         .zIndex(if (isZoomLensEngaged) 6f else 1f)
                         .testTag("dock_liquid_lens_surface")
                 ) {
-                    // Clipped dock pill shell (glass/Material backdrop + top specular rim)
+                    // Clipped dock pill shell (glass/Material backdrop + subtle specular rim)
                     Surface(
                         color = dockSurfaceColor,
                         shape = pillShape,
@@ -388,14 +385,14 @@ internal fun VishLensFloatingDock(
                             if (resolvedVisuals.isGlass) {
                                 Canvas(modifier = Modifier.matchParentSize()) {
                                     val cornerPx = pillCornerRadius.toPx().coerceAtMost(size.height * 0.5f)
-                                    val topRimAlpha = if (isLightSurface) 0.54f else 0.26f
-                                    val bottomRimAlpha = if (isLightSurface) 0.16f else 0.12f
+                                    val topRimAlpha = if (isLightSurface) 0.50f else 0.24f
+                                    val bottomRimAlpha = if (isLightSurface) 0.14f else 0.10f
                                     drawRoundRect(
                                         brush = Brush.verticalGradient(
                                             colorStops = arrayOf(
                                                 0.0f to Color.White.copy(alpha = topRimAlpha),
                                                 0.35f to Color.Transparent,
-                                                0.78f to accentPrimary.copy(alpha = 0.06f),
+                                                0.78f to accentPrimary.copy(alpha = 0.05f),
                                                 1.0f to Color.White.copy(alpha = bottomRimAlpha)
                                             )
                                         ),
@@ -407,12 +404,12 @@ internal fun VishLensFloatingDock(
                         }
                     }
 
-                    // Unclipped interactive tap-and-hold zoom lens & destinations container
+                    // Clipped interactive zoom lens & destinations container so the lens NEVER exits the dock
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
+                            .clip(pillShape)
                             .padding(horizontal = innerHorizontalPad, vertical = innerVerticalPad)
-                            .graphicsLayer { clip = false }
                             .pointerInput(count, useInstantMotion) {
                                 val touchSlop = viewConfiguration.touchSlop.coerceAtLeast(8f)
                                 awaitEachGesture {
@@ -648,46 +645,41 @@ internal fun VishLensFloatingDock(
                         val slotHeightDp = maxHeight
                         val slotWidthPx = with(density) { slotWidthDp.toPx() }
 
-                        // Optical Magnifying Glass Zoom Lens Indicator (unclipped so hold-bloom pops
-                        // cleanly above & below the dock pill just like MeeTube's optical lens!)
+                        // Optical Magnifying Glass Zoom Lens Indicator — stays strictly inside the
+                        // dock pill bounds while gently expanding in sync with the dock on tap-and-hold.
                         if (hasPillSelection || isZoomLensEngaged) {
-                            val jellyStretchBonus = if (lensStyle == DockLensIndicatorStyle.MINIMAL_JELLY) 1.35f else 1f
+                            val jellyStretchBonus = if (lensStyle == DockLensIndicatorStyle.MINIMAL_JELLY) 1.25f else 1f
                             Box(
                                 modifier = Modifier
                                     .width(slotWidthDp)
                                     .height(slotHeightDp)
                                     .graphicsLayer {
-                                        clip = false
                                         val pos = effectivePosition()
                                         translationX = pos * slotWidthPx
                                         val velMag = abs(smoothVelocity).coerceIn(0f, 1f)
-                                        val liftBoost = combinedLensLift.coerceIn(0f, 1.15f)
-                                        val zoomBloom = zoomLensProgress.coerceIn(0f, 1.2f)
-                                        // Base lens size * optical hold bloom (expands noticeably beyond dock rim)
-                                        val baseW = (0.94f + (lensSizeScale - 1f) * 0.42f).coerceIn(0.84f, 1.16f)
-                                        val baseH = (0.94f + (lensSizeScale - 1f) * 0.55f).coerceIn(0.84f, 1.22f)
-                                        val holdBloomX = zoomBloom * (0.20f + 0.08f * (lensSizeScale - 0.85f))
-                                        val holdBloomY = zoomBloom * (0.34f + 0.14f * (lensSizeScale - 0.85f))
-                                        val stretchX = baseW + holdBloomX + (liftBoost * 0.05f) +
-                                            (velMag * 0.16f * jellyStretchBonus)
-                                        val stretchY = (baseH + holdBloomY + (liftBoost * 0.06f) -
-                                            (velMag * 0.07f * jellyStretchBonus)).coerceAtLeast(0.86f)
+                                        val liftBoost = combinedLensLift.coerceIn(0f, 1.0f)
+                                        val zoomBloom = zoomLensProgress.coerceIn(0f, 1.0f)
+                                        // Resting lens sits comfortably inset inside the dock;
+                                        // on tap-and-hold it expands slightly while remaining 100% inside the pill.
+                                        val baseW = (0.86f + (lensSizeScale - 1f) * 0.22f).coerceIn(0.76f, 0.94f)
+                                        val baseH = (0.86f + (lensSizeScale - 1f) * 0.18f).coerceIn(0.76f, 0.92f)
+                                        val holdBloomX = zoomBloom * (0.10f + 0.03f * (lensSizeScale - 0.85f))
+                                        val holdBloomY = zoomBloom * (0.10f + 0.03f * (lensSizeScale - 0.85f))
+                                        val stretchX = (baseW + holdBloomX + (liftBoost * 0.02f) +
+                                            (velMag * 0.06f * jellyStretchBonus)).coerceIn(0.76f, 1.02f)
+                                        val stretchY = (baseH + holdBloomY + (liftBoost * 0.02f) -
+                                            (velMag * 0.04f * jellyStretchBonus)).coerceIn(0.76f, 1.00f)
                                         scaleX = if (useInstantMotion) {
-                                            if (isZoomLensEngaged) baseW + 0.22f else baseW
+                                            if (isZoomLensEngaged) (baseW + 0.10f).coerceAtMost(1.02f) else baseW
                                         } else {
                                             stretchX
                                         }
                                         scaleY = if (useInstantMotion) {
-                                            if (isZoomLensEngaged) baseH + 0.34f else baseH
+                                            if (isZoomLensEngaged) (baseH + 0.10f).coerceAtMost(1.00f) else baseH
                                         } else {
                                             stretchY
                                         }
-                                        // Slight upward float while held so the magnifying glass hovers cleanly
-                                        translationY = if (useInstantMotion) {
-                                            0f
-                                        } else {
-                                            -(zoomBloom * 2.5.dp.toPx())
-                                        }
+                                        translationY = 0f
                                     }
                                     .zIndex(if (isZoomLensEngaged) 1.5f else 1f)
                                     .semantics {
@@ -737,7 +729,6 @@ internal fun VishLensFloatingDock(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer { clip = false }
                                 .zIndex(3f)
                         ) {
                             orderedDestinations.forEachIndexed { index, destination ->
@@ -850,43 +841,22 @@ private fun MeeTubeOpticalLensCapsule(
     val opticalPresence = if (isGlass) 1f else zoom.coerceIn(0f, 1f)
     val useLiveGlassLens = isGlass || zoom > 0.12f
 
+    // Clean clipped lens body with zero black drop-shadow halo or elevation ring
     Box(
-        modifier = modifier.graphicsLayer { clip = false }
+        modifier = modifier.clip(shape)
     ) {
-        // Soft hovering drop-shadow halo drawn OUTSIDE the clipped lens capsule when zoomed
-        if (zoom > 0.02f) {
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val expandX = size.width * (0.06f * zoom)
-                val expandY = size.height * (0.10f * zoom)
-                val radius = (size.height + expandY * 2f) * 0.5f
-                val shadowAlpha = (if (isLightSurface) 0.18f else 0.36f) * zoom
-                drawRoundRect(
-                    color = Color.Black.copy(alpha = shadowAlpha),
-                    topLeft = Offset(-expandX, 3.dp.toPx() * zoom - expandY * 0.35f),
-                    size = Size(size.width + expandX * 2f, size.height + expandY * 1.4f),
-                    cornerRadius = CornerRadius(radius, radius)
-                )
-            }
+        // Base Material 3 resting pill (zero shadowElevation so no dark halo appears around the lens)
+        if (!isGlass) {
+            val m3RestAlpha = ((0.92f - zoom * (0.72f - frost * 0.28f))).coerceIn(0.10f, 0.96f)
+            Surface(
+                color = materialContainerColor.copy(alpha = m3RestAlpha),
+                shape = shape,
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
+                border = null,
+                modifier = Modifier.matchParentSize()
+            ) {}
         }
-
-        // Clipped lens body
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .clip(shape)
-        ) {
-            // Base Material 3 resting pill (cross-fades down to crystal clear when held as a zoom lens!)
-            if (!isGlass) {
-                val m3RestAlpha = ((0.92f - zoom * (0.76f - frost * 0.32f))).coerceIn(0.08f, 0.96f)
-                Surface(
-                    color = materialContainerColor.copy(alpha = m3RestAlpha),
-                    shape = shape,
-                    shadowElevation = (1.5f + lift * 2.5f).dp,
-                    tonalElevation = if (zoom > 0.3f) 0.dp else 2.dp,
-                    border = null,
-                    modifier = Modifier.matchParentSize()
-                ) {}
-            }
 
             // Live AGSL optical magnification & blur lens sampler
             if (useLiveGlassLens) {
@@ -993,41 +963,79 @@ private fun MeeTubeOpticalLensCapsule(
                     )
                 }
 
-                // 4. Prismatic meniscus rim (cyan -> bright specular white -> violet/accent dispersion)
-                val rimBase = (if (isLightSurface) 0.42f else 0.34f) + zoom * 0.42f + lift * 0.12f
-                val rimAlpha = (rimBase * (0.35f + refraction * 0.85f) * optStrength).coerceIn(0.12f, 0.96f)
-                val strokeWidthPx = (
-                    (if (lensStyle == DockLensIndicatorStyle.MINIMAL_JELLY) 0.95f else 1.25f) +
-                        zoom * 0.75f +
-                        refraction * 0.35f
-                    ).dp.toPx()
-
-                if (refraction >= 0.15f && (isGlass || zoom > 0.08f)) {
-                    // Outer chromatic prism rim
+                // 4. Luminous Glass Edge Glow strictly around the lens perimeter on tap-and-hold
+                if (zoom > 0.02f) {
+                    val glowTint = lerp(Color.White, accentColor, 0.36f)
+                    val cyanTint = Color(0xFF7DE8FF)
+                    val outerGlowStrokePx = (4.0f + zoom * 3.2f).dp.toPx()
+                    val outerGlowInset = outerGlowStrokePx * 0.45f
                     drawRoundRect(
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                Color(0xFF67E8F9).copy(alpha = (rimAlpha * 0.82f).coerceAtMost(0.95f)),
-                                Color.White.copy(alpha = rimAlpha),
-                                lerp(accentColor, Color(0xFFC084FC), 0.42f).copy(alpha = (rimAlpha * 0.86f).coerceAtMost(0.95f)),
-                                Color.White.copy(alpha = (rimAlpha * 0.78f).coerceAtMost(0.92f))
+                                Color.White.copy(alpha = (0.34f * zoom).coerceAtMost(0.42f)),
+                                cyanTint.copy(alpha = (0.28f * zoom).coerceAtMost(0.36f)),
+                                glowTint.copy(alpha = (0.34f * zoom).coerceAtMost(0.42f)),
+                                Color.White.copy(alpha = (0.28f * zoom).coerceAtMost(0.36f))
                             ),
                             start = Offset(0f, 0f),
                             end = Offset(size.width, size.height)
                         ),
-                        cornerRadius = corner,
+                        topLeft = Offset(outerGlowInset, outerGlowInset),
+                        size = Size(
+                            (size.width - outerGlowInset * 2f).coerceAtLeast(1f),
+                            (size.height - outerGlowInset * 2f).coerceAtLeast(1f)
+                        ),
+                        cornerRadius = CornerRadius(
+                            (radiusPx - outerGlowInset).coerceAtLeast(2f),
+                            (radiusPx - outerGlowInset).coerceAtLeast(2f)
+                        ),
+                        style = Stroke(width = outerGlowStrokePx)
+                    )
+                }
+
+                // 5. Crisp specular glass meniscus rim (luminous cyan-white edge glow when held)
+                val rimBase = (if (isLightSurface) 0.42f else 0.34f) + zoom * 0.50f + lift * 0.10f
+                val rimAlpha = (rimBase * (0.42f + refraction * 0.72f) * optStrength).coerceIn(0.16f, 0.98f)
+                val strokeWidthPx = (
+                    (if (lensStyle == DockLensIndicatorStyle.MINIMAL_JELLY) 0.95f else 1.20f) +
+                        zoom * 0.85f +
+                        refraction * 0.30f
+                    ).dp.toPx()
+
+                if (zoom > 0.04f || (refraction >= 0.15f && isGlass)) {
+                    val halfStroke = strokeWidthPx * 0.5f
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = (rimAlpha * (0.86f + zoom * 0.14f)).coerceAtMost(0.98f)),
+                                Color(0xFF8BE9FD).copy(alpha = (rimAlpha * (0.72f + zoom * 0.24f)).coerceAtMost(0.96f)),
+                                lerp(Color.White, accentColor, 0.42f).copy(alpha = (rimAlpha * 0.90f).coerceAtMost(0.96f)),
+                                Color.White.copy(alpha = (rimAlpha * 0.84f).coerceAtMost(0.95f))
+                            ),
+                            start = Offset(0f, 0f),
+                            end = Offset(size.width, size.height)
+                        ),
+                        topLeft = Offset(halfStroke, halfStroke),
+                        size = Size(
+                            (size.width - strokeWidthPx).coerceAtLeast(1f),
+                            (size.height - strokeWidthPx).coerceAtLeast(1f)
+                        ),
+                        cornerRadius = CornerRadius(
+                            (radiusPx - halfStroke).coerceAtLeast(2f),
+                            (radiusPx - halfStroke).coerceAtLeast(2f)
+                        ),
                         style = Stroke(width = strokeWidthPx)
                     )
-                    // Crisp inner white specular meniscus hairline during tap-and-hold zoom
-                    if (zoom > 0.12f) {
-                        val inset = strokeWidthPx * 0.9f
+                    // Bright inner glass catchlight hairline during tap-and-hold
+                    if (zoom > 0.10f) {
+                        val inset = strokeWidthPx * 1.1f
                         drawRoundRect(
                             brush = Brush.verticalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to Color.White.copy(alpha = (0.72f * zoom).coerceAtMost(0.82f)),
+                                    0.0f to Color.White.copy(alpha = (0.78f * zoom).coerceAtMost(0.88f)),
                                     0.42f to Color.Transparent,
-                                    0.85f to Color.White.copy(alpha = (0.28f * zoom).coerceAtMost(0.38f)),
-                                    1.0f to Color.White.copy(alpha = (0.48f * zoom).coerceAtMost(0.56f))
+                                    0.85f to Color.White.copy(alpha = (0.34f * zoom).coerceAtMost(0.44f)),
+                                    1.0f to Color.White.copy(alpha = (0.56f * zoom).coerceAtMost(0.66f))
                                 )
                             ),
                             topLeft = Offset(inset, inset),
@@ -1039,17 +1047,17 @@ private fun MeeTubeOpticalLensCapsule(
                                 (radiusPx - inset).coerceAtLeast(2f),
                                 (radiusPx - inset).coerceAtLeast(2f)
                             ),
-                            style = Stroke(width = 0.85.dp.toPx())
+                            style = Stroke(width = 0.9.dp.toPx())
                         )
                     }
                 } else {
-                    // Clean minimal highlight rim when refraction is dialed down in Material 3 resting mode
+                    // Clean minimal highlight rim when resting in Material 3 mode
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to Color.White.copy(alpha = if (isLightSurface) 0.46f else 0.22f),
+                                0.0f to Color.White.copy(alpha = if (isLightSurface) 0.44f else 0.20f),
                                 0.55f to Color.Transparent,
-                                1.0f to accentColor.copy(alpha = 0.16f)
+                                1.0f to accentColor.copy(alpha = 0.14f)
                             )
                         ),
                         cornerRadius = corner,
@@ -1058,7 +1066,6 @@ private fun MeeTubeOpticalLensCapsule(
                 }
             }
         }
-    }
 }
 
 /**
@@ -1217,11 +1224,10 @@ private fun LensDockDestinationItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = modifier
-            .graphicsLayer { clip = false }
             .clickable(
                 enabled = !isZoomLensEngaged,
                 interactionSource = interactionSource,
-                indication = LocalIndication.current,
+                indication = null,
                 role = Role.Tab,
                 onClick = {
                     performDockHaptic(
@@ -1242,21 +1248,20 @@ private fun LensDockDestinationItem(
                 contentDescription = destination.accessibilityLabel
             }
             .graphicsLayer {
-                clip = false
                 val pos = positionProvider()
                 val signedDist = itemIndex - pos
                 val lensFocus = (1f - abs(signedDist)).coerceIn(0f, 1f)
-                val lift = lensLiftProvider().coerceIn(0f, 1.15f)
-                val zoom = zoomProgressProvider().coerceIn(0f, 1.15f)
+                val lift = lensLiftProvider().coerceIn(0f, 1.0f)
+                val zoom = zoomProgressProvider().coerceIn(0f, 1.0f)
                 val vel = velocityProvider().coerceIn(-1f, 1f)
 
-                // Optical magnifying glass zoom: strong magnification bloom when holding the lens
-                val restingMagnification = 0.16f * zoomIntensity * lensFocus
-                val holdZoomMagnification = (0.36f * zoom + 0.08f * lift) * zoomIntensity * lensFocus
+                // Smooth optical magnification centered cleanly inside the lens & dock
+                val restingMagnification = 0.10f * zoomIntensity * lensFocus
+                val holdZoomMagnification = (0.18f * zoom + 0.04f * lift) * zoomIntensity * lensFocus
                 val zoomedScale = if (reducedMotion) {
-                    if (isPreviewed) 1.18f else 1f
+                    if (isPreviewed) 1.12f else 1f
                 } else {
-                    (0.92f + restingMagnification + holdZoomMagnification).coerceIn(0.88f, 1.62f)
+                    (0.94f + restingMagnification + holdZoomMagnification).coerceIn(0.90f, 1.28f)
                 }
                 val finalScale = pressScale * zoomedScale
                 scaleX = finalScale
@@ -1267,15 +1272,14 @@ private fun LensDockDestinationItem(
                     0f
                 } else {
                     val radialCurve = sin(signedDist.coerceIn(-1f, 1f) * PI).toFloat()
-                    radialCurve * (2.6f * zoom * (0.4f + refractionStrength * 0.8f)).dp.toPx()
+                    radialCurve * (2.0f * zoom * (0.4f + refractionStrength * 0.7f)).dp.toPx()
                 }
-                // Upward optical lift inside the floating magnifying bubble
                 translationY = if (reducedMotion) {
                     0f
                 } else {
-                    -(lensFocus * (1.5f + zoom * 3.8f + lift * 1.2f)).dp.toPx()
+                    -(lensFocus * (0.6f + zoom * 1.2f)).dp.toPx()
                 }
-                rotationZ = if (reducedMotion) 0f else (vel * 6.5f * lensFocus)
+                rotationZ = if (reducedMotion) 0f else (vel * 5.0f * lensFocus)
             }
             .padding(horizontal = 2.dp, vertical = 2.dp)
             .testTag("dock_item_${destination.name.lowercase()}")

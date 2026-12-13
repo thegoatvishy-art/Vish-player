@@ -27,17 +27,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.PlayerPreferences
 import com.example.data.model.SettingsCardStylePreset
+import com.example.data.model.SettingsSearchDockConfig
 import com.example.ui.theme.OutfitFontFamily
 import kotlin.math.roundToInt
 
 /**
- * Live top-bar Settings Cards customizer sheet.
- * Uses a light scrim so users can watch Settings Home tiles resize in real time across:
+ * Live bottom-dock Settings Cards & Search Bar customizer sheet.
+ * Uses a light scrim so users can watch Settings Home tiles and the floating search bar
+ * resize and recolor in real time across:
  * - Style preset (Bento, Rectangle, Square, Compact)
- * - Card Height scale (vertical resize)
- * - Card Width scale (horizontal resize)
- * - Corners Radius (independent Settings Cards radius)
- * - Background Color Intensity (for all Settings tile cards across Light, Dark & AMOLED)
+ * - Card Height & Width scales, Corners Radius
+ * - Background Color Intensity & Setting Card Color Intensity
+ * - Search Bar Transparency (0% = solid opaque), Length, and Width / Size (including Tune & Search icons)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,10 +51,12 @@ fun SettingsCardsCustomizerSheet(
     onCornerRadiusChange: (Int) -> Unit,
     onColorIntensityChange: (Float) -> Unit,
     onBackgroundColorIntensityChange: (Float) -> Unit = {},
+    onSearchDockConfigChange: (SettingsSearchDockConfig) -> Unit = {},
     onReset: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val reducedMotion = preferences.reducedMotion
+    val searchDockConfig = preferences.settingsSearchDockConfig.normalized()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -86,7 +89,7 @@ fun SettingsCardsCustomizerSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Resize tiles, pick shape style, corners & tint intensity live",
+                        text = "Resize tiles, search bar, corners & tint intensity live",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -157,7 +160,7 @@ fun SettingsCardsCustomizerSheet(
             // 5. Background Color Intensity (Settings screen canvas ONLY — never applies to cards)
             CompactSettingsSliderRow(
                 title = "Background Color Intensity",
-                subtitle = "Accent color richness for the Settings background only",
+                subtitle = "Accent color richness for the Settings background in Material & Glass themes",
                 valueLabel = "${(preferences.settingsBackgroundColorIntensity * 100).roundToInt()}%",
                 value = preferences.settingsBackgroundColorIntensity,
                 valueRange = PlayerPreferences.MIN_SETTINGS_BACKGROUND_COLOR_INTENSITY..PlayerPreferences.MAX_SETTINGS_BACKGROUND_COLOR_INTENSITY,
@@ -176,6 +179,55 @@ fun SettingsCardsCustomizerSheet(
                 onValueChange = onColorIntensityChange,
                 reducedMotion = reducedMotion,
                 sliderTestTag = "settings_card_color_intensity_slider"
+            )
+
+            // 7. Search Bar & Icons Resize & Transparency
+            Text(
+                text = "Search Bar & Icons",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+
+            CompactSettingsSliderRow(
+                title = "Search Bar Transparency",
+                subtitle = "0% is completely solid opaque; 100% is clear transparent",
+                valueLabel = "${(searchDockConfig.transparency * 100f).roundToInt()}%",
+                value = searchDockConfig.transparency,
+                valueRange = 0f..1f,
+                onValueChange = { transparency ->
+                    onSearchDockConfigChange(
+                        searchDockConfig.copy(opacity = (1f - transparency).coerceIn(0f, 1f))
+                    )
+                },
+                reducedMotion = reducedMotion,
+                sliderTestTag = "settings_customizer_search_transparency_slider"
+            )
+
+            CompactSettingsSliderRow(
+                title = "Search Bar Length",
+                subtitle = "Horizontal length of the search bar and icons dock",
+                valueLabel = "${(searchDockConfig.lengthFraction * 100f).roundToInt()}%",
+                value = searchDockConfig.lengthFraction,
+                valueRange = SettingsSearchDockConfig.MIN_LENGTH_FRACTION..SettingsSearchDockConfig.MAX_LENGTH_FRACTION,
+                onValueChange = {
+                    onSearchDockConfigChange(searchDockConfig.copy(lengthFraction = it))
+                },
+                reducedMotion = reducedMotion,
+                sliderTestTag = "settings_customizer_search_length_slider"
+            )
+
+            CompactSettingsSliderRow(
+                title = "Search Bar Width / Size",
+                subtitle = "Resizes search bar thickness and both customization & search icons",
+                valueLabel = "${(searchDockConfig.sizeScale * 100f).roundToInt()}%",
+                value = searchDockConfig.sizeScale,
+                valueRange = SettingsSearchDockConfig.MIN_SIZE_SCALE..SettingsSearchDockConfig.MAX_SIZE_SCALE,
+                onValueChange = {
+                    onSearchDockConfigChange(searchDockConfig.copy(sizeScale = it))
+                },
+                reducedMotion = reducedMotion,
+                sliderTestTag = "settings_customizer_search_width_slider"
             )
 
             Spacer(Modifier.height(4.dp))

@@ -407,14 +407,14 @@ fun LayoutsSettingsSection(
             )
 
             CompactSettingsSliderRow(
-                title = "Search Bar & Icon Opacity",
-                subtitle = "Controls transparency of the search bar, customization icon, and search icon",
-                valueLabel = "${(searchDockConfig.opacity * 100f).roundToInt()}%",
-                value = searchDockConfig.opacity,
-                valueRange = SettingsSearchDockConfig.MIN_OPACITY..SettingsSearchDockConfig.MAX_OPACITY,
-                onValueChange = {
+                title = "Search Bar Transparency",
+                subtitle = "0% is completely solid opaque; 100% makes search bar and icons clear transparent",
+                valueLabel = "${(searchDockConfig.transparency * 100f).roundToInt()}%",
+                value = searchDockConfig.transparency,
+                valueRange = 0f..1f,
+                onValueChange = { transparency ->
                     viewModel.updateSettingsSearchDockConfig(
-                        searchDockConfig.copy(opacity = it)
+                        searchDockConfig.copy(opacity = (1f - transparency).coerceIn(0f, 1f))
                     )
                 },
                 reducedMotion = reducedMotion,
@@ -423,7 +423,7 @@ fun LayoutsSettingsSection(
 
             CompactSettingsSliderRow(
                 title = "Search Bar Length",
-                subtitle = "Controls horizontal width of the floating Settings search dock",
+                subtitle = "Controls horizontal length of the floating Settings search dock",
                 valueLabel = "${(searchDockConfig.lengthFraction * 100f).roundToInt()}%",
                 value = searchDockConfig.lengthFraction,
                 valueRange = SettingsSearchDockConfig.MIN_LENGTH_FRACTION..SettingsSearchDockConfig.MAX_LENGTH_FRACTION,
@@ -434,6 +434,21 @@ fun LayoutsSettingsSection(
                 },
                 reducedMotion = reducedMotion,
                 sliderTestTag = "layouts_search_dock_length_slider"
+            )
+
+            CompactSettingsSliderRow(
+                title = "Search Bar Width / Size",
+                subtitle = "Resizes search bar height and both customization & search circular icons",
+                valueLabel = "${(searchDockConfig.sizeScale * 100f).roundToInt()}%",
+                value = searchDockConfig.sizeScale,
+                valueRange = SettingsSearchDockConfig.MIN_SIZE_SCALE..SettingsSearchDockConfig.MAX_SIZE_SCALE,
+                onValueChange = {
+                    viewModel.updateSettingsSearchDockConfig(
+                        searchDockConfig.copy(sizeScale = it)
+                    )
+                },
+                reducedMotion = reducedMotion,
+                sliderTestTag = "layouts_search_dock_size_slider"
             )
 
             Row(

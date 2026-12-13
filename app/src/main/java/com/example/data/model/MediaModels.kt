@@ -1847,12 +1847,18 @@ data class DockCustomizationConfig(
 data class SettingsSearchDockConfig(
     val bottomOffsetDp: Int = DEFAULT_BOTTOM_OFFSET_DP,
     val opacity: Float = DEFAULT_OPACITY,
-    val lengthFraction: Float = DEFAULT_LENGTH_FRACTION
+    val lengthFraction: Float = DEFAULT_LENGTH_FRACTION,
+    val sizeScale: Float = DEFAULT_SIZE_SCALE
 ) {
+    /** 0f = 100% solid opaque; 1f = completely transparent. */
+    val transparency: Float
+        get() = (1f - opacity.coerceIn(MIN_OPACITY, MAX_OPACITY)).coerceIn(0f, 1f)
+
     fun normalized(): SettingsSearchDockConfig = copy(
         bottomOffsetDp = bottomOffsetDp.coerceIn(MIN_BOTTOM_OFFSET_DP, MAX_BOTTOM_OFFSET_DP),
         opacity = opacity.coerceIn(MIN_OPACITY, MAX_OPACITY),
-        lengthFraction = lengthFraction.coerceIn(MIN_LENGTH_FRACTION, MAX_LENGTH_FRACTION)
+        lengthFraction = lengthFraction.coerceIn(MIN_LENGTH_FRACTION, MAX_LENGTH_FRACTION),
+        sizeScale = sizeScale.coerceIn(MIN_SIZE_SCALE, MAX_SIZE_SCALE)
     )
 
     companion object {
@@ -1860,13 +1866,17 @@ data class SettingsSearchDockConfig(
         const val MAX_BOTTOM_OFFSET_DP = 56
         const val DEFAULT_BOTTOM_OFFSET_DP = 26
 
-        const val MIN_OPACITY = 0.12f
+        const val MIN_OPACITY = 0.0f
         const val MAX_OPACITY = 1.0f
         const val DEFAULT_OPACITY = 0.58f
 
         const val MIN_LENGTH_FRACTION = 0.62f
         const val MAX_LENGTH_FRACTION = 1.0f
         const val DEFAULT_LENGTH_FRACTION = 0.92f
+
+        const val MIN_SIZE_SCALE = 0.78f
+        const val MAX_SIZE_SCALE = 1.32f
+        const val DEFAULT_SIZE_SCALE = 1.0f
     }
 }
 

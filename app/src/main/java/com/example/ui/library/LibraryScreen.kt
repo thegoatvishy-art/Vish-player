@@ -1640,9 +1640,13 @@ fun SwipeableBrandTitleThemeSwitcher(
     val hostView = LocalView.current
     val hapticsEnabled = com.example.ui.theme.LocalHapticsEnabled.current
     val themeSlideController = com.example.ui.theme.LocalThemeSlideTransition.current
-    val latestBackground by androidx.compose.runtime.rememberUpdatedState(MaterialTheme.colorScheme.background)
-    val latestSurface by androidx.compose.runtime.rememberUpdatedState(MaterialTheme.colorScheme.surfaceContainerLow)
+    val latestScheme by androidx.compose.runtime.rememberUpdatedState(MaterialTheme.colorScheme)
     var liveDragOffsetPx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val smoothDragOffsetPx by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = liveDragOffsetPx,
+        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 120),
+        label = "brand_title_drag_smooth"
+    )
     var lastSwipeDirection by remember { androidx.compose.runtime.mutableIntStateOf(1) }
     var activeTransitionLabel by remember { mutableStateOf<String?>(null) }
     var transitionSeq by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -1683,11 +1687,13 @@ fun SwipeableBrandTitleThemeSwitcher(
                         hapticsEnabled = latestHapticsEnabled,
                         isBoundary = true
                     )
-                    // Trigger full-page directional slide transition behind all text and layouts
+                    // Trigger unified single-clock full-page directional slide & color flow
+                    val snapshot = latestScheme
                     themeSlideController?.triggerThemeSlide(
-                        fromBackground = latestBackground,
-                        fromSurface = latestSurface,
-                        direction = dir
+                        fromBackground = snapshot.background,
+                        fromSurface = snapshot.surfaceContainerLow,
+                        direction = dir,
+                        fromScheme = snapshot
                     )
                     latestOnSelect(nextMode)
                     liveDragOffsetPx = 0f
@@ -1701,7 +1707,7 @@ fun SwipeableBrandTitleThemeSwitcher(
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
                         accumX += dragAmount
-                        liveDragOffsetPx = (accumX * 0.30f).coerceIn(-22f, 22f)
+                        liveDragOffsetPx = (accumX * 0.28f).coerceIn(-18f, 18f)
                         if (!triggeredInGesture && kotlin.math.abs(accumX) >= thresholdPx) {
                             commitSwipe(swipeLeft = accumX < 0f)
                         }
@@ -1718,7 +1724,7 @@ fun SwipeableBrandTitleThemeSwitcher(
                 )
             }
             .graphicsLayer {
-                translationX = liveDragOffsetPx
+                translationX = smoothDragOffsetPx
             }
             .padding(vertical = 6.dp, horizontal = 4.dp)
     ) {
@@ -1729,14 +1735,15 @@ fun SwipeableBrandTitleThemeSwitcher(
                     fadeIn(snap()) togetherWith fadeOut(snap())
                 } else {
                     val dir = lastSwipeDirection
+                    val easing = com.example.ui.theme.ThemeSlideFlowEasing
                     (slideInHorizontally(
-                        animationSpec = tween(durationMillis = 240)
-                    ) { fullWidth -> dir * (fullWidth / 2).coerceAtLeast(36) } +
-                        fadeIn(animationSpec = tween(durationMillis = 200))) togetherWith
+                        animationSpec = tween(durationMillis = 320, easing = easing)
+                    ) { fullWidth -> dir * (fullWidth / 2).coerceAtLeast(32) } +
+                        fadeIn(animationSpec = tween(durationMillis = 260, easing = easing))) togetherWith
                         (slideOutHorizontally(
-                            animationSpec = tween(durationMillis = 200)
-                        ) { fullWidth -> -dir * (fullWidth / 2).coerceAtLeast(36) } +
-                            fadeOut(animationSpec = tween(durationMillis = 160)))
+                            animationSpec = tween(durationMillis = 240, easing = easing)
+                        ) { fullWidth -> -dir * (fullWidth / 2).coerceAtLeast(32) } +
+                            fadeOut(animationSpec = tween(durationMillis = 180)))
                 }
             },
             label = "brand_title_theme_slide"

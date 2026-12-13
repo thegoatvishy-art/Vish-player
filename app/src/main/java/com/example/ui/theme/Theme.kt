@@ -720,12 +720,13 @@ fun VishPlayerTheme(
         intensity = accentColorIntensity,
         amoledBlack = amoledBlack
     )
-    val animatedColorScheme = rememberAnimatedColorScheme(
-        target = targetColorScheme,
-        reducedMotion = reducedMotion
-    )
     val existingSlideController = LocalThemeSlideTransition.current
     val slideController = existingSlideController ?: remember { ThemeSlideTransitionController() }
+    val animatedColorScheme = rememberAnimatedColorScheme(
+        target = targetColorScheme,
+        slideController = slideController,
+        reducedMotion = reducedMotion
+    )
 
     CompositionLocalProvider(
         LocalIsAmoledBlack provides amoledBlack,
@@ -758,53 +759,48 @@ fun VishPlayerTheme(
 @Composable
 private fun rememberAnimatedColorScheme(
     target: ColorScheme,
+    slideController: ThemeSlideTransitionController,
     reducedMotion: Boolean
 ): ColorScheme {
     if (reducedMotion || !ValueAnimator.areAnimatorsEnabled()) {
         return target
     }
-    val spec = tween<Color>(durationMillis = 380, easing = FastOutSlowInEasing)
-    val background by animateColorAsState(target.background, spec, label = "theme_bg")
-    val onBackground by animateColorAsState(target.onBackground, spec, label = "theme_on_bg")
-    val surface by animateColorAsState(target.surface, spec, label = "theme_surface")
-    val onSurface by animateColorAsState(target.onSurface, spec, label = "theme_on_surface")
-    val surfaceVariant by animateColorAsState(target.surfaceVariant, spec, label = "theme_surface_var")
-    val onSurfaceVariant by animateColorAsState(target.onSurfaceVariant, spec, label = "theme_on_surface_var")
-    val surfaceContainerLowest by animateColorAsState(target.surfaceContainerLowest, spec, label = "theme_sc_lowest")
-    val surfaceContainerLow by animateColorAsState(target.surfaceContainerLow, spec, label = "theme_sc_low")
-    val surfaceContainer by animateColorAsState(target.surfaceContainer, spec, label = "theme_sc")
-    val surfaceContainerHigh by animateColorAsState(target.surfaceContainerHigh, spec, label = "theme_sc_high")
-    val surfaceContainerHighest by animateColorAsState(target.surfaceContainerHighest, spec, label = "theme_sc_highest")
-    val primary by animateColorAsState(target.primary, spec, label = "theme_primary")
-    val onPrimary by animateColorAsState(target.onPrimary, spec, label = "theme_on_primary")
-    val primaryContainer by animateColorAsState(target.primaryContainer, spec, label = "theme_primary_c")
-    val onPrimaryContainer by animateColorAsState(target.onPrimaryContainer, spec, label = "theme_on_primary_c")
-    val secondary by animateColorAsState(target.secondary, spec, label = "theme_secondary")
-    val secondaryContainer by animateColorAsState(target.secondaryContainer, spec, label = "theme_secondary_c")
-    val onSecondaryContainer by animateColorAsState(target.onSecondaryContainer, spec, label = "theme_on_secondary_c")
-    val outline by animateColorAsState(target.outline, spec, label = "theme_outline")
-    val outlineVariant by animateColorAsState(target.outlineVariant, spec, label = "theme_outline_var")
+    // During an active full-page brand-title theme slide, lock color interpolation strictly to the
+    // master slide clock so background sweep, layouts, and text flow together with zero jitter.
+    val activeRequest = slideController.pendingRequest
+    val slideFromScheme = activeRequest?.fromScheme
+    if (slideController.isSliding && slideFromScheme != null) {
+        return lerpColorScheme(
+            start = slideFromScheme,
+            end = target,
+            fraction = slideController.slideProgress
+        )
+    }
 
-    return target.copy(
-        background = background,
-        onBackground = onBackground,
-        surface = surface,
-        onSurface = onSurface,
-        surfaceVariant = surfaceVariant,
-        onSurfaceVariant = onSurfaceVariant,
-        surfaceContainerLowest = surfaceContainerLowest,
-        surfaceContainerLow = surfaceContainerLow,
-        surfaceContainer = surfaceContainer,
-        surfaceContainerHigh = surfaceContainerHigh,
-        surfaceContainerHighest = surfaceContainerHighest,
-        primary = primary,
-        onPrimary = onPrimary,
-        primaryContainer = primaryContainer,
-        onPrimaryContainer = onPrimaryContainer,
-        secondary = secondary,
-        secondaryContainer = secondaryContainer,
-        onSecondaryContainer = onSecondaryContainer,
-        outline = outline,
-        outlineVariant = outlineVariant
+    // Standard theme changes (e.g. from Settings): single lightweight Animatable instead of 20 animators
+    val previousSchemeState = remember { androidx.compose.runtime.mutableStateOf(target) }
+    val settledSchemeState = remember { androidx.compose.runtime.mutableStateOf(target) }
+    val transitionProgress = remember { androidx.compose.animation.core.Animatable(1f) }
+
+    androidx.compose.runtime.LaunchedEffect(target) {
+        if (target == settledSchemeState.value) return@LaunchedEffect
+        previousSchemeState.value = lerpColorScheme(
+            previousSchemeState.value,
+            settledSchemeState.value,
+            transitionProgress.value
+        )
+        settledSchemeState.value = target
+        transitionProgress.snapTo(0f)
+        transitionProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 360, easing = ThemeSlideFlowEasing)
+        )
+        previousSchemeState.value = target
+    }
+
+    return lerpColorScheme(
+        start = previousSchemeState.value,
+        end = settledSchemeState.value,
+        fraction = transitionProgress.value
     )
 }
