@@ -424,6 +424,8 @@ internal fun sanitizeSubtitleText(raw: String, overrideAssSsa: Boolean): String 
 }
 
 private fun SubtitleFontWeight.toComposeFontWeight(): FontWeight = when (this) {
+    SubtitleFontWeight.EXTRA_LIGHT -> FontWeight.ExtraLight
+    SubtitleFontWeight.LIGHT -> FontWeight.Light
     SubtitleFontWeight.REGULAR -> FontWeight.Normal
     SubtitleFontWeight.MEDIUM -> FontWeight.Medium
     SubtitleFontWeight.SEMI_BOLD -> FontWeight.SemiBold
@@ -566,24 +568,24 @@ fun DualSubtitleOverlay(
         primarySpec.fontWeight,
         primarySpec.isItalic
     ) {
-        SubtitleFontScanner.loadStyledTypeface(
+        SubtitleFontScanner.resolveComposeFontFamily(
             context = context,
             fontUriString = primarySpec.effectiveFontUri,
             fontWeight = primarySpec.fontWeight,
             isItalic = primarySpec.isItalic
-        )?.let { FontFamily(it) }
+        )
     }
     val secondaryFontFamily = remember(
         secondarySpec.effectiveFontUri,
         secondarySpec.fontWeight,
         secondarySpec.isItalic
     ) {
-        SubtitleFontScanner.loadStyledTypeface(
+        SubtitleFontScanner.resolveComposeFontFamily(
             context = context,
             fontUriString = secondarySpec.effectiveFontUri,
             fontWeight = secondarySpec.fontWeight,
             isItalic = secondarySpec.isItalic
-        )?.let { FontFamily(it) }
+        )
     }
 
     var primaryBoxHeightPx by remember { mutableFloatStateOf(0f) }

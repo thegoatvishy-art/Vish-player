@@ -5,9 +5,13 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.util.LruCache
+import androidx.compose.ui.text.font.FontFamily
+import androidx.core.content.res.ResourcesCompat
 import androidx.documentfile.provider.DocumentFile
+import com.example.R
 import com.example.data.model.DiscoveredSubtitleFont
 import com.example.data.model.SubtitleFontWeight
+import com.example.ui.theme.OswaldFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -15,16 +19,35 @@ import java.util.Locale
 
 /**
  * Scans user-selected SAF Fonts Folders (or local directories) for `.ttf` / `.otf`
- * subtitle font files and caches loaded Android [Typeface] instances for flicker-free
+ * subtitle font files, exposes bundled offline subtitle fonts (including Oswald with
+ * weight support 200–700), and caches loaded Android [Typeface] instances for flicker-free
  * real-time subtitle rendering.
  */
 object SubtitleFontScanner {
+
+    const val BUILT_IN_OSWALD_URI = "vish-builtin://oswald"
+    const val BUILT_IN_OSWALD_NAME = "Oswald"
+
+    val BUILT_IN_FONTS: List<DiscoveredSubtitleFont> = listOf(
+        DiscoveredSubtitleFont(
+            uri = BUILT_IN_OSWALD_URI,
+            displayName = BUILT_IN_OSWALD_NAME
+        )
+    )
 
     private const val MAX_FONTS = 80
     private const val MAX_DEPTH = 2
     private val typefaceCache = LruCache<String, Typeface>(16)
     private val styledTypefaceCache = LruCache<String, Typeface>(32)
     private val cacheLock = Any()
+
+    fun isBuiltInFontUri(uri: String?): Boolean {
+        return uri?.trim().equals(BUILT_IN_OSWALD_URI, ignoreCase = true)
+    }
+
+    fun withBuiltInFonts(discoveredFonts: List<DiscoveredSubtitleFont>): List<DiscoveredSubtitleFont> {
+        return (BUILT_IN_FONTS + discoveredFonts).distinctBy { it.uri }
+    }
 
     fun isSupportedFontFileName(name: String?): Boolean {
         val lower = name?.trim()?.lowercase(Locale.ROOT) ?: return false
@@ -113,7 +136,8 @@ object SubtitleFontScanner {
     }
 
     /**
-     * Loads and caches a [Typeface] from a `content://` or `file://` font URI.
+     * Loads and caches a [Typeface] from a built-in bundled font URI (`vish-builtin://...`),
+     * `content://`, or `file://` font URI.
      * Copies `content://` streams to a deterministic cache file so `Typeface.createFromFile`
      * works consistently across Android API versions and Robolectric.
      */
@@ -126,16 +150,20 @@ object SubtitleFontScanner {
         }
 
         val loaded = runCatching {
-            val uri = Uri.parse(raw)
-            val fontFile: File? = when {
-                raw.startsWith("/") -> File(raw)
-                uri.scheme.equals("file", ignoreCase = true) -> uri.path?.let { File(it) }
-                else -> copyContentFontToCache(context.applicationContext, uri, raw)
-            }
-            if (fontFile != null && fontFile.exists() && fontFile.length() > 0L) {
-                Typeface.createFromFile(fontFile)
+            if (isBuiltInFontUri(raw)) {
+                ResourcesCompat.getFont(context.applicationContext, R.font.oswald)
             } else {
-                null
+                val uri = Uri.parse(raw)
+                val fontFile: File? = when {
+                    raw.startsWith("/") -> File(raw)
+                    uri.scheme.equals("file", ignoreCase = true) -> uri.path?.let { File(it) }
+                    else -> copyContentFontToCache(context.applicationContext, uri, raw)
+                }
+                if (fontFile != null && fontFile.exists() && fontFile.length() > 0L) {
+                    Typeface.createFromFile(fontFile)
+                } else {
+                    null
+                }
             }
         }.getOrNull()
 
@@ -148,9 +176,9 @@ object SubtitleFontScanner {
     }
 
     /**
-     * Loads a custom [Typeface] and applies the requested [SubtitleFontWeight] and [isItalic]
-     * styling even for single-file `.ttf`/`.otf` fonts that do not bundle multiple static font
-     * family members. Falls back gracefully if the font file is unavailable or corrupt.
+     * Loads a bundled or custom [Typeface] and applies the requested [SubtitleFontWeight]
+     * (weights 200 through 700) and [isItalic] styling.
+     * Falls back gracefully if the font file is unavailable or corrupt.
      */
     fun loadStyledTypeface(
         context: Context,
@@ -170,19 +198,13 @@ object SubtitleFontScanner {
         val styled = if (fontWeight == SubtitleFontWeight.REGULAR && !isItalic) {
             base
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val numericWeight = when (fontWeight) {
-                SubtitleFontWeight.REGULAR -> 400
-                SubtitleFontWeight.MEDIUM -> 500
-                SubtitleFontWeight.SEMI_BOLD -> 600
-                SubtitleFontWeight.BOLD -> 700
-            }
-            runCatching { Typeface.create(base, numericWeight, isItalic) }.getOrElse {
-                val isBold = fontWeight == SubtitleFontWeight.SEMI_BOLD || fontWeight == SubtitleFontWeight.BOLD
+            runCatching { Typeface.create(base, fontWeight.numericWeight, isItalic) }.getOrElse {
+                val isBold = fontWeight.numericWeight >= 600
                 val mask = ((if (isBold) Typeface.BOLD else 0) or (if (isItalic) Typeface.ITALIC else 0))
                 runCatching { Typeface.create(base, mask) }.getOrDefault(base)
             }
         } else {
-            val isBold = fontWeight == SubtitleFontWeight.SEMI_BOLD || fontWeight == SubtitleFontWeight.BOLD
+            val isBold = fontWeight.numericWeight >= 600
             val mask = when {
                 isBold && isItalic -> Typeface.BOLD_ITALIC
                 isBold -> Typeface.BOLD
@@ -196,6 +218,23 @@ object SubtitleFontScanner {
             styledTypefaceCache.put(cacheKey, styled)
         }
         return styled
+    }
+
+    /**
+     * Resolves a Compose [FontFamily] for subtitle preview and video overlay rendering,
+     * supporting both bundled local fonts (Oswald) and user-selected `.ttf`/`.otf` files.
+     */
+    fun resolveComposeFontFamily(
+        context: Context,
+        fontUriString: String?,
+        fontWeight: SubtitleFontWeight,
+        isItalic: Boolean
+    ): FontFamily? {
+        val raw = fontUriString?.trim().orEmpty()
+        if (raw.isBlank()) return null
+        loadStyledTypeface(context, raw, fontWeight, isItalic)?.let { return FontFamily(it) }
+        if (isBuiltInFontUri(raw)) return OswaldFontFamily
+        return null
     }
 
     private fun copyContentFontToCache(context: Context, uri: Uri, key: String): File? {

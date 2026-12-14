@@ -138,7 +138,8 @@ fun VideoPlayerControlsEditorPanel(
     onLiquidFrostChange: (Float) -> Unit = {},
     onLiquidTransparencyChange: (Float) -> Unit = {},
     onLiquidEffectChange: (Float) -> Unit = {},
-    onSelectVolumeBrightnessSliderStyle: (VolumeBrightnessSliderStyle) -> Unit = {}
+    onSelectVolumeBrightnessSliderStyle: (VolumeBrightnessSliderStyle) -> Unit = {},
+    isPlayerControlsGlass: Boolean = controlsVisuals.isGlass
 ) {
     FloatingPlayerSidePanel(
         visible = visible,
@@ -149,8 +150,9 @@ fun VideoPlayerControlsEditorPanel(
         panelTestTag = "video_controls_editor_panel",
         scrimTestTag = "video_controls_editor_scrim",
         modifier = modifier
-    ) { isGlass, sectionCardBg ->
+    ) { _, sectionCardBg ->
         val primary = MaterialTheme.colorScheme.primary
+        val controlsAreGlass = isPlayerControlsGlass
         var expandedSection by rememberSaveable { mutableStateOf<EditorSectionId?>(EditorSectionId.APPEARANCE) }
 
         Column(
@@ -182,7 +184,7 @@ fun VideoPlayerControlsEditorPanel(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (isGlass) "Liquid Glass • Live preview" else "Material UI • Live preview",
+                                    text = if (controlsAreGlass) "Liquid Glass • Live preview" else "Material UI • Live preview",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = panelInk.secondaryText,
                                     maxLines = 1,
@@ -219,7 +221,7 @@ fun VideoPlayerControlsEditorPanel(
                             val appearanceTuning = preferences.videoControlsAppearanceTuning.normalized()
                             ExpandableEditorSection(
                                 title = "Appearance",
-                                subtitle = if (isGlass) {
+                                subtitle = if (controlsAreGlass) {
                                     "Liquid Glass • ${(appearanceTuning.liquidFrost * 100).roundToInt()}% Blur"
                                 } else {
                                     "Material UI • ${(appearanceTuning.materialOpacity * 100).roundToInt()}%"
@@ -250,7 +252,7 @@ fun VideoPlayerControlsEditorPanel(
                                         ) {
                                             AppearanceModePillOption(
                                                 label = "Material UI",
-                                                selected = !isGlass,
+                                                selected = !controlsAreGlass,
                                                 accentColor = primary,
                                                 isLiquidOption = false,
                                                 testTag = "editor_material_ui_option",
@@ -259,7 +261,7 @@ fun VideoPlayerControlsEditorPanel(
                                             )
                                             AppearanceModePillOption(
                                                 label = "Liquid Glass",
-                                                selected = isGlass,
+                                                selected = controlsAreGlass,
                                                 accentColor = primary,
                                                 isLiquidOption = true,
                                                 testTag = "editor_glass_ui_switch",
@@ -269,8 +271,8 @@ fun VideoPlayerControlsEditorPanel(
                                         }
                                     }
 
-                                    // Show ONLY the active mode's settings (each mode retains independent values)
-                                    if (!isGlass) {
+                                    // Show ONLY the active player controls mode's settings across all 4 app/control theme combinations
+                                    if (!controlsAreGlass) {
                                         AppearancePercentSliderRow(
                                             label = "Background Transparency",
                                             value = appearanceTuning.materialOpacity,

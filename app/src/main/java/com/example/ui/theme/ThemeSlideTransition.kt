@@ -4,11 +4,9 @@ import android.animation.ValueAnimator
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,16 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
-import kotlin.math.PI
-import kotlin.math.sin
 
 internal val ThemeSlideFlowEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
@@ -39,16 +29,14 @@ data class ThemeSlideRequest(
     val id: Int,
     val fromBackground: Color,
     val fromSurface: Color,
-    val direction: Int, // +1 = swipe left (incoming enters from right), -1 = swipe right (incoming enters from left)
+    val direction: Int, // +1 = swipe left, -1 = swipe right
     val fromScheme: ColorScheme? = null
 )
 
 /**
- * Coordinates silky, single-clock full-page directional slide theme transitions triggered by
- * swiping the VISH PLAYER brand title left or right:
- * - Flips [isSliding] and resets [slideProgress] synchronously on swipe commit so zero frame flash occurs.
- * - Drives background sweep, curved below-to-left/right layout flow, and unified color interpolation
- *   from one single monotonic progress value.
+ * Coordinates smooth color-scheme crossfades when switching themes via the brand title slider.
+ * The full-page sliding canvas/translation effect was removed to eliminate screen jitter;
+ * only the brand title text slider animates directionally while colors crossfade smoothly.
  */
 @Stable
 class ThemeSlideTransitionController {
@@ -79,7 +67,6 @@ class ThemeSlideTransitionController {
         nextId += 1
         triggerCount += 1
         lastSlideDirection = normDir
-        // Synchronous activation prevents a 1-frame solid-background flash before LaunchedEffect starts
         isSliding = true
         slideProgress = 0f
         pendingRequest = ThemeSlideRequest(
@@ -135,13 +122,9 @@ internal fun lerpColorScheme(start: ColorScheme, end: ColorScheme, fraction: Flo
 }
 
 /**
- * Hosts the unified full-page directional slide transition behind all screens, text, headers, and layouts.
- * When [ThemeSlideTransitionController.triggerThemeSlide] fires:
- * - The incoming theme page backdrop sweeps cleanly from right/left with a wide feathered edge.
- * - Page layouts and text glide smoothly from slightly below toward the swipe direction using
- *   pure GPU `graphicsLayer` transforms (zero relayout jitter).
- * - [ThemeSlideTransitionController.slideProgress] stays locked to this exact curve so theme colors
- *   flow in perfect harmony with the sliding background.
+ * Hosts stationary screen content while smoothly driving the single-clock color crossfade
+ * when the user changes themes via the swipeable brand title text slider.
+ * No full-page translation, alpha dip, or canvas sweep is applied so page transitions never jitter.
  */
 @Composable
 fun ThemeSlideTransitionBackdropHost(
@@ -153,7 +136,7 @@ fun ThemeSlideTransitionBackdropHost(
     content: @Composable () -> Unit
 ) {
     val request = controller.pendingRequest
-    val slideAnim = remember { Animatable(1f) }
+    val progressAnim = remember { Animatable(1f) }
     val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
 
     LaunchedEffect(request?.id) {
@@ -166,11 +149,11 @@ fun ThemeSlideTransitionBackdropHost(
         controller.isSliding = true
         controller.slideProgress = 0f
         try {
-            slideAnim.snapTo(0f)
-            slideAnim.animateTo(
+            progressAnim.snapTo(0f)
+            progressAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = 440,
+                    durationMillis = 280,
                     easing = ThemeSlideFlowEasing
                 )
             ) {
@@ -182,93 +165,7 @@ fun ThemeSlideTransitionBackdropHost(
         }
     }
 
-    val isActive = request != null && controller.isSliding
-    val p = if (isActive) controller.slideProgress.coerceIn(0f, 1f) else 1f
-    val accentGlow = MaterialTheme.colorScheme.primary
-
     Box(modifier = modifier.fillMaxSize()) {
-        // Full-page directional slide backdrop behind ALL text, headers, cards, and layouts
-        if (isActive) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("full_page_theme_slide_backdrop")
-            ) {
-                val w = size.width
-                val h = size.height
-                val dir = request.direction
-                // dir == +1 (swipe left): incoming theme enters smoothly right -> left (seam travels w -> 0)
-                // dir == -1 (swipe right): incoming theme enters smoothly left -> right (seam travels 0 -> w)
-                val seamX = if (dir > 0) w * (1f - p) else w * p
-
-                // Outgoing theme backdrop on the trailing side of the sweep
-                val outgoingLeft = if (dir > 0) 0f else seamX
-                val outgoingWidth = if (dir > 0) seamX else (w - seamX)
-                if (outgoingWidth > 0.5f) {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(request.fromBackground, request.fromSurface, request.fromBackground)
-                        ),
-                        topLeft = Offset(outgoingLeft, 0f),
-                        size = Size(outgoingWidth, h)
-                    )
-                }
-
-                // Incoming theme backdrop sliding smoothly across the full page
-                val incomingLeft = if (dir > 0) seamX else 0f
-                val incomingWidth = if (dir > 0) (w - seamX) else seamX
-                if (incomingWidth > 0.5f) {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(targetBackgroundColor, targetSurfaceColor, targetBackgroundColor)
-                        ),
-                        topLeft = Offset(incomingLeft, 0f),
-                        size = Size(incomingWidth, h)
-                    )
-                }
-
-                // Wide silky optical feather bridging outgoing and incoming theme edges (zero harsh seam)
-                val featherHalf = 68.dp.toPx()
-                val seamStrength = sin(p * PI).toFloat().coerceIn(0f, 1f)
-                if (seamStrength > 0.01f) {
-                    val leftColor = if (dir > 0) request.fromBackground else targetBackgroundColor
-                    val rightColor = if (dir > 0) targetBackgroundColor else request.fromBackground
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Transparent,
-                                0.30f to leftColor.copy(alpha = 0.52f * seamStrength),
-                                0.50f to lerp(leftColor, rightColor, 0.5f).copy(alpha = 0.65f * seamStrength),
-                                0.54f to accentGlow.copy(alpha = 0.08f * seamStrength),
-                                0.70f to rightColor.copy(alpha = 0.52f * seamStrength),
-                                1.0f to Color.Transparent
-                            ),
-                            startX = seamX - featherHalf,
-                            endX = seamX + featherHalf
-                        ),
-                        topLeft = Offset((seamX - featherHalf).coerceAtLeast(0f), 0f),
-                        size = Size((featherHalf * 2f).coerceAtMost(w), h)
-                    )
-                }
-            }
-        }
-
-        // Page content flowing smoothly from slightly below toward the swipe direction via GPU graphicsLayer
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    if (isActive && !reducedMotion) {
-                        val remaining = (1f - p).coerceIn(0f, 1f)
-                        val dir = request.direction
-                        // Smooth curved flow: enters slightly from below & right/left, gliding cleanly into place
-                        translationX = dir * remaining * 34.dp.toPx()
-                        translationY = remaining * 16.dp.toPx()
-                        alpha = 0.88f + 0.12f * p
-                    }
-                }
-        ) {
-            content()
-        }
+        content()
     }
 }

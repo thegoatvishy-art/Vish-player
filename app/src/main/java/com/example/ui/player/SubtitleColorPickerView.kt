@@ -85,6 +85,378 @@ private val HUE_SPECTRUM_COLORS = listOf(
 )
 
 /**
+ * Reusable interactive color picker body (Picker / Wheel / Sliders modes + Checkerboard preview +
+ * editable HEX field) shared directly with [SubtitleColorPickerView] and Appearance custom color
+ * profile customization so both screens share the exact same color-picker component and interaction.
+ */
+@Composable
+fun SharedInteractiveColorPickerBody(
+    colorArgb: Long,
+    onColorChange: (Long) -> Unit,
+    sectionCardBg: Color,
+    modifier: Modifier = Modifier,
+    onSurfaceColor: Color = MaterialTheme.colorScheme.onSurface,
+    inputContainerBg: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    allowAlpha: Boolean = false
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val normalizedArgb = if (allowAlpha) (colorArgb and 0xFFFFFFFFL) else (colorArgb or 0xFF000000L)
+    var pickerMode by remember { mutableStateOf(SubtitleColorPickerMode.PICKER) }
+    var preservedHue by remember {
+        mutableFloatStateOf(SubtitleColorMath.argbToHsv(normalizedArgb).hue)
+    }
+    val hsv = remember(normalizedArgb, preservedHue) {
+        SubtitleColorMath.argbToHsv(normalizedArgb, fallbackHue = preservedHue)
+    }
+    val rgb = remember(normalizedArgb) { SubtitleColorMath.argbToRgbChannels(normalizedArgb) }
+    val latestOnColorChange by rememberUpdatedState(onColorChange)
+
+    fun formatHex(argb: Long): String = if (allowAlpha) {
+        SubtitleColorMath.formatArgbHex(argb)
+    } else {
+        String.format("#%06X", (argb and 0xFFFFFFL).toInt())
+    }
+
+    var hexDraft by remember { mutableStateOf(formatHex(normalizedArgb)) }
+    var hexError by remember { mutableStateOf(false) }
+
+    LaunchedEffect(normalizedArgb) {
+        val canonical = formatHex(normalizedArgb)
+        val parsedDraft = SubtitleColorMath.parseHexColor(
+            rawInput = hexDraft,
+            fallbackAlpha = if (allowAlpha) rgb.alpha else 0xFF
+        )?.let { if (allowAlpha) it else (it or 0xFF000000L) }
+        if (parsedDraft != normalizedArgb) {
+            hexDraft = canonical
+            hexError = false
+        }
+    }
+
+    fun emitHsv(next: HsvColor) {
+        preservedHue = next.hue.coerceIn(0f, 360f)
+        val raw = SubtitleColorMath.hsvToArgb(if (allowAlpha) next else next.copy(alpha = 1f))
+        latestOnColorChange(if (allowAlpha) raw else (raw or 0xFF000000L))
+    }
+
+    fun emitRgb(r: Int, g: Int, b: Int, a: Int) {
+        val effA = if (allowAlpha) a else 0xFF
+        val nextArgb = SubtitleColorMath.rgbChannelsToArgb(r, g, b, effA)
+        val nextHsv = SubtitleColorMath.argbToHsv(nextArgb, fallbackHue = preservedHue)
+        preservedHue = nextHsv.hue
+        latestOnColorChange(if (allowAlpha) nextArgb else (nextArgb or 0xFF000000L))
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        // Mode selector (Wheel | Picker | Sliders)
+        Surface(
+            color = sectionCardBg,
+            shape = RoundedCornerShape(50),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp)
+            ) {
+                SubtitleColorPickerMode.entries.forEach { mode ->
+                    val isSelected = pickerMode == mode
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (isSelected) primary else Color.Transparent)
+                            .clickable(role = Role.Tab) { pickerMode = mode }
+                            .testTag("color_mode_${mode.name.lowercase()}")
+                    ) {
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = if (isSelected) onPrimary else onSurfaceColor.copy(alpha = 0.82f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // Interactive Color Picker Area (Picker / Wheel / Sliders)
+        when (pickerMode) {
+            SubtitleColorPickerMode.PICKER -> {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(176.dp)
+                ) {
+                    SaturationBrightnessCanvas(
+                        hue = hsv.hue,
+                        saturation = hsv.saturation,
+                        value = hsv.value,
+                        onSaturationValueChange = { sat, value ->
+                            emitHsv(hsv.copy(saturation = sat, value = value))
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("color_picker_sv_area")
+                    )
+
+                    VerticalHueSpectrumBar(
+                        hue = hsv.hue,
+                        onHueChange = { newHue ->
+                            emitHsv(hsv.copy(hue = newHue))
+                        },
+                        modifier = Modifier
+                            .width(26.dp)
+                            .fillMaxHeight()
+                            .testTag("color_picker_hue_bar")
+                    )
+                }
+            }
+
+            SubtitleColorPickerMode.WHEEL -> {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(176.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        CircularHueWheelCanvas(
+                            hue = hsv.hue,
+                            saturation = hsv.saturation,
+                            value = hsv.value,
+                            onHueSaturationChange = { nextHue, nextSat ->
+                                emitHsv(hsv.copy(hue = nextHue, saturation = nextSat))
+                            },
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .aspectRatio(1f)
+                                .testTag("color_picker_wheel_canvas")
+                        )
+                    }
+
+                    VerticalValueBar(
+                        hue = hsv.hue,
+                        saturation = hsv.saturation,
+                        value = hsv.value,
+                        onValueChange = { nextVal ->
+                            emitHsv(hsv.copy(value = nextVal))
+                        },
+                        modifier = Modifier
+                            .width(26.dp)
+                            .fillMaxHeight()
+                            .testTag("color_picker_wheel_value_bar")
+                    )
+                }
+            }
+
+            SubtitleColorPickerMode.SLIDERS -> {
+                Surface(
+                    color = sectionCardBg,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("color_picker_sliders_panel")
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        CompactColorSliderRow(
+                            label = "Hue",
+                            valueText = "${hsv.hue.roundToInt()}°",
+                            value = hsv.hue,
+                            valueRange = 0f..360f,
+                            accent = primary,
+                            onSurfaceColor = onSurfaceColor,
+                            onValueChange = { emitHsv(hsv.copy(hue = it)) },
+                            testTag = "color_slider_hue"
+                        )
+                        CompactColorSliderRow(
+                            label = "Saturation",
+                            valueText = "${(hsv.saturation * 100f).roundToInt()}%",
+                            value = hsv.saturation,
+                            valueRange = 0f..1f,
+                            accent = primary,
+                            onSurfaceColor = onSurfaceColor,
+                            onValueChange = { emitHsv(hsv.copy(saturation = it)) },
+                            testTag = "color_slider_saturation"
+                        )
+                        CompactColorSliderRow(
+                            label = "Brightness",
+                            valueText = "${(hsv.value * 100f).roundToInt()}%",
+                            value = hsv.value,
+                            valueRange = 0f..1f,
+                            accent = primary,
+                            onSurfaceColor = onSurfaceColor,
+                            onValueChange = { emitHsv(hsv.copy(value = it)) },
+                            testTag = "color_slider_brightness"
+                        )
+                        CompactColorSliderRow(
+                            label = "Red",
+                            valueText = "${rgb.red}",
+                            value = rgb.red.toFloat(),
+                            valueRange = 0f..255f,
+                            accent = Color(0xFFFF5252),
+                            onSurfaceColor = onSurfaceColor,
+                            onValueChange = { emitRgb(it.roundToInt(), rgb.green, rgb.blue, rgb.alpha) },
+                            testTag = "color_slider_red"
+                        )
+                        CompactColorSliderRow(
+                            label = "Green",
+                            valueText = "${rgb.green}",
+                            value = rgb.green.toFloat(),
+                            valueRange = 0f..255f,
+                            accent = Color(0xFF4CAF50),
+                            onSurfaceColor = onSurfaceColor,
+                            onValueChange = { emitRgb(rgb.red, it.roundToInt(), rgb.blue, rgb.alpha) },
+                            testTag = "color_slider_green"
+                        )
+                        CompactColorSliderRow(
+                            label = "Blue",
+                            valueText = "${rgb.blue}",
+                            value = rgb.blue.toFloat(),
+                            valueRange = 0f..255f,
+                            accent = Color(0xFF448AFF),
+                            onSurfaceColor = onSurfaceColor,
+                            onValueChange = { emitRgb(rgb.red, rgb.green, it.roundToInt(), rgb.alpha) },
+                            testTag = "color_slider_blue"
+                        )
+                        if (allowAlpha) {
+                            CompactColorSliderRow(
+                                label = "Alpha",
+                                valueText = "${(hsv.alpha * 100f).roundToInt()}%",
+                                value = hsv.alpha,
+                                valueRange = 0f..1f,
+                                accent = primary,
+                                onSurfaceColor = onSurfaceColor,
+                                onValueChange = { emitHsv(hsv.copy(alpha = it)) },
+                                testTag = "color_slider_alpha"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Selected Color Info Card (Checkerboard Preview + Editable HEX)
+        val focusManager = LocalFocusManager.current
+        Surface(
+            color = sectionCardBg,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("selected_color_info_card")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                CheckerboardColorPreviewCircle(
+                    color = Color(normalizedArgb.toInt()),
+                    modifier = Modifier
+                        .size(46.dp)
+                        .testTag("selected_color_checkerboard_preview")
+                )
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "Selected Color",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = onSurfaceColor
+                    )
+
+                    Surface(
+                        color = inputContainerBg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            BasicTextField(
+                                value = hexDraft,
+                                onValueChange = { input ->
+                                    val maxChars = if (allowAlpha) 9 else 7
+                                    val filtered = input.uppercase().take(maxChars)
+                                    hexDraft = filtered
+                                    val parsed = SubtitleColorMath.parseHexColor(
+                                        rawInput = filtered,
+                                        fallbackAlpha = if (allowAlpha) rgb.alpha else 0xFF
+                                    )
+                                    if (parsed != null) {
+                                        hexError = false
+                                        val finalArgb = if (allowAlpha) parsed else (parsed or 0xFF000000L)
+                                        val nextHsv = SubtitleColorMath.argbToHsv(finalArgb, fallbackHue = preservedHue)
+                                        preservedHue = nextHsv.hue
+                                        latestOnColorChange(finalArgb)
+                                    } else {
+                                        hexError = filtered.isNotBlank()
+                                    }
+                                },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    color = if (hexError) MaterialTheme.colorScheme.error else onSurfaceColor,
+                                    fontSize = 13.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                cursorBrush = SolidColor(primary),
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Characters,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { focusManager.clearFocus() }
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("selected_color_hex_input")
+                            )
+                            Text(
+                                text = if (hexError) "Invalid" else if (allowAlpha) "ARGB" else "HEX",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (hexError) MaterialTheme.colorScheme.error else onSurfaceColor.copy(alpha = 0.55f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * Reference-based Advanced Subtitle Color Picker embedded inside the right-side floating
  * subtitle window. Edits Text, Shadow, and Subtitle Background independently with live
  * video updates, Wheel / Picker / Sliders modes, checkerboard preview + editable ARGB HEX,

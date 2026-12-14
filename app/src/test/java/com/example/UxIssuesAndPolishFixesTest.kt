@@ -188,12 +188,10 @@ class UxIssuesAndPolishFixesTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("appearance_corner_radius_header").performScrollTo().performClick()
-        composeRule.waitForIdle()
-
+        composeRule.onNodeWithTag("appearance_corner_radius_header").assertDoesNotExist()
         composeRule.onNodeWithTag("settings_cards_radius_slider").assertDoesNotExist()
-        composeRule.onNodeWithTag("settings_layout_radius_slider").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("dock_radius_slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_layout_radius_slider").assertDoesNotExist()
+        assertEquals(36, PlayerPreferences.DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP)
     }
 
     @Test

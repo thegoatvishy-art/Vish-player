@@ -247,11 +247,13 @@ enum class SubtitleEdgeStyle(val label: String) {
     SHADOW("Shadow")
 }
 
-enum class SubtitleFontWeight(val label: String) {
-    REGULAR("Regular"),
-    MEDIUM("Medium"),
-    SEMI_BOLD("Semi-Bold"),
-    BOLD("Bold")
+enum class SubtitleFontWeight(val label: String, val numericWeight: Int) {
+    EXTRA_LIGHT("ExtraLight", 200),
+    LIGHT("Light", 300),
+    REGULAR("Regular", 400),
+    MEDIUM("Medium", 500),
+    SEMI_BOLD("Semi-Bold", 600),
+    BOLD("Bold", 700)
 }
 
 enum class SubtitleTextAlignment(val label: String) {
@@ -815,19 +817,30 @@ data class LiquidGlassConfig(
     companion object {
         const val MIN_FROST = 0f
         const val MAX_FROST = 24f
-        const val DEFAULT_FROST = 14.4f
+        const val DEFAULT_FROST = 24f
 
         const val MIN_BACKDROP_OPACITY = 0.35f
         const val MAX_BACKDROP_OPACITY = 1.0f
-        const val DEFAULT_BACKDROP_OPACITY = 0.86f
+        const val DEFAULT_BACKDROP_OPACITY = 0.36f
 
         const val MIN_REFRACTION_EDGE_WIDTH = 0.12f
         const val MAX_REFRACTION_EDGE_WIDTH = 0.48f
-        const val DEFAULT_REFRACTION_EDGE_WIDTH = 0.30f
+        const val DEFAULT_REFRACTION_EDGE_WIDTH = 0.48f
 
         const val MIN_REFRACTION_STRENGTH = 0.0f
         const val MAX_REFRACTION_STRENGTH = 1.5f
-        const val DEFAULT_REFRACTION_STRENGTH = 1.0f
+        const val DEFAULT_REFRACTION_STRENGTH = 0.0f
+
+        /** Prior v2 defaults preserved for upgrading installations whose keys were unset. */
+        val Phase2Default = LiquidGlassConfig(
+            frost = 14.4f,
+            backdropOpacity = 0.86f,
+            refractionEdgeWidth = 0.30f,
+            refractionStrength = 1.0f,
+            depthEffect = true,
+            chromaticAberration = true,
+            glassGlow = true
+        )
     }
 }
 
@@ -1155,6 +1168,16 @@ data class DockSurfaceAppearance(
         const val DEFAULT_GLASS_BLUR_DP = MAX_BLUR_DP * DEFAULT_GLASS_BLUR_PERCENT // 14.4f (60% blur)
 
         val DefaultMainDock = DockSurfaceAppearance(
+            style = DockVisualStyle.MATERIAL_3,
+            opacity = 1.0f,
+            lengthFraction = 0.83f,
+            cornerRadiusDp = 36,
+            glassBlurDp = DEFAULT_GLASS_BLUR_DP,
+            followsGlobalAppearance = true
+        )
+
+        /** Prior v2 Main Dock default preserved for upgrading installations. */
+        val Phase2MainDock = DockSurfaceAppearance(
             style = DockVisualStyle.MATERIAL_3,
             opacity = 1.0f,
             lengthFraction = 0.76f,
@@ -1810,8 +1833,8 @@ data class DockCustomizationConfig(
     val indicatorAnimation: DockIndicatorAnimation = DockIndicatorAnimation.JELLY_SPRING,
     val dockSpacingDp: Int = 16,
     val searchButtonStyle: DockSearchButtonStyle = DockSearchButtonStyle.PRIMARY_CIRCLE,
-    val iconScale: Float = 1.16f,
-    val bottomOffsetDp: Int = 10,
+    val iconScale: Float = 1.19f,
+    val bottomOffsetDp: Int = 21,
     val dockOrder: List<DockDestination> = DockDestination.DEFAULT_ORDER
 ) {
     val showPlayResumeButton: Boolean get() = showSearchButton
@@ -1868,15 +1891,23 @@ data class SettingsSearchDockConfig(
 
         const val MIN_OPACITY = 0.0f
         const val MAX_OPACITY = 1.0f
-        const val DEFAULT_OPACITY = 0.58f
+        const val DEFAULT_OPACITY = 0.81f
 
         const val MIN_LENGTH_FRACTION = 0.62f
         const val MAX_LENGTH_FRACTION = 1.0f
-        const val DEFAULT_LENGTH_FRACTION = 0.92f
+        const val DEFAULT_LENGTH_FRACTION = 1.0f
 
         const val MIN_SIZE_SCALE = 0.78f
         const val MAX_SIZE_SCALE = 1.32f
         const val DEFAULT_SIZE_SCALE = 1.0f
+
+        /** Prior v2 Search Bar Dock default preserved for upgrading installations. */
+        val Phase2Default = SettingsSearchDockConfig(
+            bottomOffsetDp = DEFAULT_BOTTOM_OFFSET_DP,
+            opacity = 0.58f,
+            lengthFraction = 0.92f,
+            sizeScale = 1.0f
+        )
     }
 }
 

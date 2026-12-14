@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -37,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.LyricsConfig
 import com.example.data.model.LyricsFontStyle
 import com.example.data.model.LyricsTranslationCatalog
@@ -68,8 +68,58 @@ import com.example.ui.theme.AmoledOutlineVariant
 import com.example.ui.theme.AmoledSurfaceContainer
 import com.example.ui.theme.AmoledSurfaceHigh
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalGlobalAppearanceMode
 import com.example.ui.theme.LocalIsAmoledBlack
 import com.example.ui.theme.SpaceGroteskFontFamily
+
+@Immutable
+private data class LyricsSheetPalette(
+    val sheetContainer: Color,
+    val cardContainer: Color,
+    val elevatedCardContainer: Color,
+    val outline: Color,
+    val outlineVariant: Color,
+    val primaryText: Color,
+    val secondaryText: Color
+)
+
+@Composable
+private fun rememberLyricsSheetPalette(): LyricsSheetPalette {
+    val scheme = MaterialTheme.colorScheme
+    val isAmoled = LocalIsAmoledBlack.current
+    val isGlass = LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS
+    return remember(scheme, isAmoled, isGlass) {
+        when {
+            isAmoled -> LyricsSheetPalette(
+                sheetContainer = AmoledBlack,
+                cardContainer = AmoledSurfaceContainer,
+                elevatedCardContainer = AmoledSurfaceHigh,
+                outline = AmoledOutline,
+                outlineVariant = AmoledOutlineVariant,
+                primaryText = scheme.onSurface,
+                secondaryText = scheme.onSurfaceVariant
+            )
+            isGlass -> LyricsSheetPalette(
+                sheetContainer = scheme.surfaceContainerLow.copy(alpha = 0.94f),
+                cardContainer = scheme.surfaceContainer.copy(alpha = 0.86f),
+                elevatedCardContainer = scheme.surfaceContainerHigh.copy(alpha = 0.90f),
+                outline = scheme.outline.copy(alpha = 0.42f),
+                outlineVariant = scheme.outlineVariant.copy(alpha = 0.55f),
+                primaryText = scheme.onSurface,
+                secondaryText = scheme.onSurfaceVariant
+            )
+            else -> LyricsSheetPalette(
+                sheetContainer = scheme.surfaceContainerLow,
+                cardContainer = scheme.surfaceContainer,
+                elevatedCardContainer = scheme.surfaceContainerHigh,
+                outline = scheme.outline.copy(alpha = 0.45f),
+                outlineVariant = scheme.outlineVariant.copy(alpha = 0.65f),
+                primaryText = scheme.onSurface,
+                secondaryText = scheme.onSurfaceVariant
+            )
+        }
+    }
+}
 
 internal fun lyricsFontFamily(fontStyle: LyricsFontStyle): FontFamily = when (fontStyle) {
     LyricsFontStyle.BOLD_EXPRESSIVE -> FontFamily.Default
@@ -99,7 +149,7 @@ internal fun LyricsSettingsSheet(
     BackHandler(enabled = true) { onDismiss() }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val isAmoledBlack = LocalIsAmoledBlack.current
+    val palette = rememberLyricsSheetPalette()
     val selectedLang = remember(lyricsConfig.translationLanguageCode) {
         LyricsTranslationCatalog.findByCode(lyricsConfig.translationLanguageCode)
     }
@@ -119,8 +169,8 @@ internal fun LyricsSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        containerColor = palette.sheetContainer,
+        contentColor = palette.primaryText,
         tonalElevation = 0.dp
     ) {
         Column(
@@ -137,12 +187,12 @@ internal fun LyricsSettingsSheet(
                 Text(
                     text = stringResource(R.string.lyrics_settings_sheet_title),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = palette.primaryText
                 )
                 Text(
                     text = stringResource(R.string.lyrics_settings_sheet_subtitle),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = palette.secondaryText
                 )
             }
 
@@ -152,6 +202,7 @@ internal fun LyricsSettingsSheet(
                 lyricsConfig = lyricsConfig,
                 selectedLanguage = selectedLang,
                 hasTranslationForSelected = hasTranslationForSelected,
+                palette = palette,
                 translationState = translationState,
                 onRetryTranslation = onRetryTranslation
             )
@@ -169,12 +220,12 @@ internal fun LyricsSettingsSheet(
                         color = if (selected) {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
                         } else {
-                            AmoledSurfaceContainer
+                            palette.cardContainer
                         },
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(
                             width = if (selected) 1.4.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else AmoledOutlineVariant
+                            color = if (selected) MaterialTheme.colorScheme.primary else palette.outlineVariant
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -205,7 +256,7 @@ internal fun LyricsSettingsSheet(
                                     color = if (selected) {
                                         MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {
-                                        MaterialTheme.colorScheme.onSurface
+                                        palette.primaryText
                                     }
                                 )
                                 Text(
@@ -214,7 +265,7 @@ internal fun LyricsSettingsSheet(
                                     color = if (selected) {
                                         MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                        palette.secondaryText
                                     }
                                 )
                             }
@@ -230,9 +281,9 @@ internal fun LyricsSettingsSheet(
                 color = MaterialTheme.colorScheme.primary
             )
             Surface(
-                color = AmoledSurfaceHigh,
+                color = palette.elevatedCardContainer,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, AmoledOutline),
+                border = BorderStroke(1.dp, palette.outline),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
@@ -260,7 +311,7 @@ internal fun LyricsSettingsSheet(
                         Text(
                             text = "${selectedLang.displayName} • ${selectedLang.nativeName}",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = palette.primaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -284,7 +335,7 @@ internal fun LyricsSettingsSheet(
                         Text(
                             text = trackLanguagesNote,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = palette.secondaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -305,11 +356,11 @@ internal fun LyricsSettingsSheet(
                             color = if (badgeHighlighted) {
                                 MaterialTheme.colorScheme.primaryContainer
                             } else {
-                                AmoledSurfaceContainer
+                                palette.cardContainer
                             },
                             shape = CircleShape,
                             border = if (!badgeHighlighted) {
-                                BorderStroke(1.dp, AmoledOutlineVariant)
+                                BorderStroke(1.dp, palette.outlineVariant)
                             } else null
                         ) {
                             Text(
@@ -318,7 +369,7 @@ internal fun LyricsSettingsSheet(
                                 color = if (badgeHighlighted) {
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                    palette.secondaryText
                                 },
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
@@ -327,12 +378,12 @@ internal fun LyricsSettingsSheet(
                     Icon(
                         imageVector = VishIcons.ChevronRight,
                         contentDescription = stringResource(R.string.lyrics_language_sheet_title),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = palette.secondaryText
                     )
                 }
             }
 
-            HorizontalDivider(color = AmoledOutlineVariant)
+            HorizontalDivider(color = palette.outlineVariant)
 
             // Font Choices
             Text(
@@ -355,12 +406,12 @@ internal fun LyricsSettingsSheet(
                                 color = if (selected) {
                                     MaterialTheme.colorScheme.primaryContainer
                                 } else {
-                                    AmoledSurfaceContainer
+                                    palette.cardContainer
                                 },
                                 shape = RoundedCornerShape(16.dp),
                                 border = BorderStroke(
                                     width = if (selected) 1.4.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else AmoledOutlineVariant
+                                    color = if (selected) MaterialTheme.colorScheme.primary else palette.outlineVariant
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -386,7 +437,7 @@ internal fun LyricsSettingsSheet(
                                         color = if (selected) {
                                             MaterialTheme.colorScheme.onPrimaryContainer
                                         } else {
-                                            MaterialTheme.colorScheme.onSurface
+                                            palette.primaryText
                                         },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -397,7 +448,7 @@ internal fun LyricsSettingsSheet(
                                         color = if (selected) {
                                             MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f)
                                         } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                            palette.secondaryText
                                         },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -418,6 +469,7 @@ private fun LyricsLivePreviewCard(
     lyricsConfig: LyricsConfig,
     selectedLanguage: LyricsTranslationLanguage,
     hasTranslationForSelected: Boolean,
+    palette: LyricsSheetPalette,
     translationState: LyricsTranslationState = LyricsTranslationState(),
     onRetryTranslation: (() -> Unit)? = null
 ) {
@@ -440,9 +492,9 @@ private fun LyricsLivePreviewCard(
     }
 
     Surface(
-        color = AmoledSurfaceContainer,
+        color = palette.cardContainer,
         shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, AmoledOutlineVariant),
+        border = BorderStroke(1.dp, palette.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("lyrics_settings_preview_card")
@@ -468,7 +520,7 @@ private fun LyricsLivePreviewCard(
                             fontWeight = fontWeight,
                             fontSize = 18.sp
                         ),
-                        color = Color.White,
+                        color = palette.primaryText,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -482,7 +534,7 @@ private fun LyricsLivePreviewCard(
                             fontWeight = fontWeight,
                             fontSize = 17.sp
                         ),
-                        color = Color.White,
+                        color = palette.primaryText,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -494,7 +546,7 @@ private fun LyricsLivePreviewCard(
                                 fontWeight = FontWeight.Normal,
                                 fontSize = 14.sp
                             ),
-                            color = Color(0xFFBDC5D1),
+                            color = palette.secondaryText,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -511,7 +563,7 @@ private fun LyricsLivePreviewCard(
                         Text(
                             text = errorDetail,
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = palette.secondaryText,
                             modifier = Modifier.then(
                                 if (onRetryTranslation != null) {
                                     Modifier.clickable(onClick = onRetryTranslation)
@@ -525,7 +577,7 @@ private fun LyricsLivePreviewCard(
                                 selectedLanguage.displayName
                             ),
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = palette.secondaryText
                         )
                     }
                 }
@@ -539,7 +591,7 @@ private fun LyricsLivePreviewCard(
                             fontWeight = fontWeight,
                             fontSize = 18.sp
                         ),
-                        color = Color.White,
+                        color = palette.primaryText,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -556,7 +608,7 @@ private fun LyricsLivePreviewCard(
                         Text(
                             text = errorDetail,
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = palette.secondaryText,
                             modifier = Modifier.then(
                                 if (onRetryTranslation != null) {
                                     Modifier.clickable(onClick = onRetryTranslation)
@@ -570,7 +622,7 @@ private fun LyricsLivePreviewCard(
                                 selectedLanguage.displayName
                             ),
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = palette.secondaryText
                         )
                     }
                 }
@@ -590,7 +642,7 @@ internal fun LyricsLanguageSelectionSheet(
     BackHandler(enabled = true) { onDismiss() }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val isAmoledBlack = LocalIsAmoledBlack.current
+    val palette = rememberLyricsSheetPalette()
     var query by remember { mutableStateOf("") }
 
     val filteredLanguages = remember(query) {
@@ -609,8 +661,8 @@ internal fun LyricsLanguageSelectionSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        containerColor = palette.sheetContainer,
+        contentColor = palette.primaryText,
         tonalElevation = 0.dp
     ) {
         Column(
@@ -624,7 +676,7 @@ internal fun LyricsLanguageSelectionSheet(
             Text(
                 text = stringResource(R.string.lyrics_language_sheet_title),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface
+                color = palette.primaryText
             )
 
             OutlinedTextField(
@@ -655,10 +707,12 @@ internal fun LyricsLanguageSelectionSheet(
                 },
                 shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = AmoledSurfaceContainer,
-                    unfocusedContainerColor = AmoledSurfaceContainer,
+                    focusedContainerColor = palette.cardContainer,
+                    unfocusedContainerColor = palette.cardContainer,
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = AmoledOutlineVariant
+                    unfocusedBorderColor = palette.outlineVariant,
+                    focusedTextColor = palette.primaryText,
+                    unfocusedTextColor = palette.primaryText
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -677,7 +731,7 @@ internal fun LyricsLanguageSelectionSheet(
                     Text(
                         text = stringResource(R.string.lyrics_language_empty_search),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = palette.secondaryText
                     )
                 }
             } else {
@@ -698,12 +752,12 @@ internal fun LyricsLanguageSelectionSheet(
                             color = if (isSelected) {
                                 MaterialTheme.colorScheme.primaryContainer
                             } else {
-                                AmoledSurfaceContainer
+                                palette.cardContainer
                             },
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(
                                 width = if (isSelected) 1.3.dp else 1.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else AmoledOutlineVariant
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else palette.outlineVariant
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -735,7 +789,7 @@ internal fun LyricsLanguageSelectionSheet(
                                         color = if (isSelected) {
                                             MaterialTheme.colorScheme.onPrimaryContainer
                                         } else {
-                                            MaterialTheme.colorScheme.onSurface
+                                            palette.primaryText
                                         }
                                     )
                                     Text(
@@ -744,7 +798,7 @@ internal fun LyricsLanguageSelectionSheet(
                                         color = if (isSelected) {
                                             MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                                         } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                            palette.secondaryText
                                         }
                                     )
                                 }

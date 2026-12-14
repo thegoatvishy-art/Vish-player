@@ -12,9 +12,11 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.VishDatabase
 import com.example.data.model.FileActionResult
@@ -226,6 +228,8 @@ class Phase4FolderAndFileManagementTest {
         assertEquals(listOf("movies_bucket"), openedFolders)
 
         // Deselecting the last selected folder automatically exits selection mode
+        composeRule.onNodeWithTag("library_folders_list").performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("folder_card_clips_bucket").performTouchInput { longClick() }
         composeRule.waitForIdle()
         assertTrue(vm.uiState.value.isFolderSelectionMode)

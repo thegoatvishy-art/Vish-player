@@ -21,13 +21,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -37,9 +39,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -446,29 +451,6 @@ fun AppearanceSettingsSection(
             }
         }
 
-        // 4. Independent Corner Radius Controls ↓
-        ExpandableSettingsSection(
-            title = "Corner Radius",
-            subtitle = "Layout ${prefs.settingsLayoutCornerRadiusDp}dp • Dock ${prefs.mainDockAppearance.cornerRadiusDp}dp",
-            icon = VishIcons.DockView,
-            initiallyExpanded = false,
-            reducedMotion = reducedMotion,
-            headerTestTag = "appearance_corner_radius_header",
-            contentTestTag = "appearance_corner_radius_content"
-        ) {
-            IndependentCornerRadiusControlsContent(
-                preferences = prefs,
-                onSettingsCardsRadiusChange = { viewModel.setSettingsCardsCornerRadiusDp(it) },
-                onSettingsLayoutRadiusChange = { viewModel.setSettingsLayoutCornerRadiusDp(it) },
-                onDockRadiusChange = { viewModel.setDockCornerRadiusDp(it) },
-                onMusicPlayerRadiusChange = { viewModel.setMusicPlayerCornerRadiusDp(it) },
-                onMiniPlayerRadiusChange = { viewModel.setMiniPlayerCornerRadiusDp(it) },
-                onVideoPlayerControlsRadiusChange = { viewModel.setVideoPlayerControlsCornerRadiusDp(it) },
-                reducedMotion = reducedMotion,
-                includeSettingsCardsRadius = false
-            )
-        }
-
         Spacer(Modifier.height(4.dp))
     }
 
@@ -656,142 +638,166 @@ private fun MaterialMakeCustomPaletteItem(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CustomMonetColorPickerDialog(
     initialHex: Long,
     onDismiss: () -> Unit,
     onApply: (Long) -> Unit
 ) {
-    val initialHsv = remember(initialHex) {
-        FloatArray(3).also { AndroidColor.colorToHSV((initialHex or 0xFF000000L).toInt(), it) }
-    }
-    var hue by remember { mutableFloatStateOf(initialHsv[0]) }
-    var saturation by remember { mutableFloatStateOf(initialHsv[1].coerceIn(0.30f, 0.95f)) }
-
-    val selectedColor = remember(hue, saturation) {
-        Color(AndroidColor.HSVToColor(floatArrayOf(hue, saturation, 0.92f)))
-    }
-    val bottomLeftColor = remember(hue, saturation) {
-        Color(AndroidColor.HSVToColor(floatArrayOf(hue, (saturation * 0.65f).coerceIn(0.20f, 0.75f), 0.28f)))
-    }
-    val bottomRightColor = remember(hue, saturation) {
-        Color(AndroidColor.HSVToColor(floatArrayOf((hue + 150f) % 360f, (saturation * 0.75f).coerceIn(0.28f, 0.85f), 0.92f)))
+    var selectedArgb by remember(initialHex) {
+        mutableLongStateOf((initialHex or 0xFF000000L) and 0xFFFFFFFFL)
     }
 
-    val quickSeeds = remember {
-        listOf(
-            0xFF7BE8FFL, 0xFF8ECAFFL, 0xFFB8C8FFL, 0xFFD3BCFFL,
-            0xFFF59BFFL, 0xFFFF9BC2L, 0xFFFFB38AL, 0xFFF3C677L,
-            0xFFADE276L, 0xFF64E8DEL
+    val hsvPreview = remember(selectedArgb) {
+        FloatArray(3).also { AndroidColor.colorToHSV(selectedArgb.toInt(), it) }
+    }
+    val selectedColor = Color(selectedArgb.toInt())
+    val bottomLeftColor = remember(hsvPreview[0], hsvPreview[1]) {
+        Color(
+            AndroidColor.HSVToColor(
+                floatArrayOf(hsvPreview[0], (hsvPreview[1] * 0.65f).coerceIn(0.20f, 0.75f), 0.28f)
+            )
+        )
+    }
+    val bottomRightColor = remember(hsvPreview[0], hsvPreview[1]) {
+        Color(
+            AndroidColor.HSVToColor(
+                floatArrayOf((hsvPreview[0] + 150f) % 360f, (hsvPreview[1] * 0.75f).coerceIn(0.28f, 0.85f), 0.92f)
+            )
         )
     }
 
-    AlertDialog(
+    val isAmoled = LocalIsAmoledBlack.current
+    val dialogContainer = if (isAmoled) {
+        Color(0xFF0D0E12)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val sectionCardBg = if (isAmoled) {
+        Color(0xFF171920)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val inputBg = if (isAmoled) {
+        Color(0xFF0A0B0F)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Make Custom Palette",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
-            )
-        },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = dialogContainer,
+            shape = RoundedCornerShape(26.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .widthIn(max = 460.dp)
+                .testTag("custom_palette_picker_dialog")
+        ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("custom_palette_picker_dialog")
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp)
             ) {
-                // Live 3-color Monet preview disc
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Canvas(modifier = Modifier.size(56.dp)) {
-                        val d = size.minDimension
-                        val arcSize = Size(d, d)
-                        drawArc(selectedColor, 180f, 180f, true, Offset.Zero, arcSize)
-                        drawArc(bottomLeftColor, 90f, 90f, true, Offset.Zero, arcSize)
-                        drawArc(bottomRightColor, 0f, 90f, true, Offset.Zero, arcSize)
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Custom Accent Seed",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = String.format("#%06X", selectedColor.toArgb() and 0xFFFFFF),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Text(
+                        text = "Make Custom Palette",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close color picker",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                // Live 3-color Monet palette preview header
+                Surface(
+                    color = sectionCardBg,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    quickSeeds.forEach { hex ->
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(Color(hex))
-                                .clickable {
-                                    val hsv = FloatArray(3)
-                                    AndroidColor.colorToHSV(hex.toInt(), hsv)
-                                    hue = hsv[0]
-                                    saturation = hsv[1].coerceIn(0.30f, 0.95f)
-                                }
-                                .testTag("custom_palette_seed_${String.format("%06x", hex and 0xFFFFFF)}")
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Canvas(modifier = Modifier.size(48.dp)) {
+                            val d = size.minDimension
+                            val arcSize = Size(d, d)
+                            drawArc(selectedColor, 180f, 180f, true, Offset.Zero, arcSize)
+                            drawArc(bottomLeftColor, 90f, 90f, true, Offset.Zero, arcSize)
+                            drawArc(bottomRightColor, 0f, 90f, true, Offset.Zero, arcSize)
+                        }
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "Custom Accent Seed",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = String.format("#%06X", (selectedArgb and 0xFFFFFFL).toInt()),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = { selectedArgb = PlayerPreferences.DEFAULT_CUSTOM_ACCENT_COLOR_HEX }
+                        ) {
+                            Text("Reset")
+                        }
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Hue (${hue.roundToInt()}°)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Slider(
-                        value = hue,
-                        onValueChange = { hue = it },
-                        valueRange = 0f..360f,
-                        modifier = Modifier.testTag("custom_palette_hue_slider")
-                    )
-                }
+                // Shared Subtitle Window Color Picker component (Picker / Wheel / Sliders + HEX + Checkerboard)
+                com.example.ui.player.SharedInteractiveColorPickerBody(
+                    colorArgb = selectedArgb,
+                    onColorChange = { nextArgb ->
+                        selectedArgb = (nextArgb or 0xFF000000L) and 0xFFFFFFFFL
+                    },
+                    sectionCardBg = sectionCardBg,
+                    onSurfaceColor = MaterialTheme.colorScheme.onSurface,
+                    inputContainerBg = inputBg,
+                    allowAlpha = false
+                )
 
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Vibrancy (${(saturation * 100f).roundToInt()}%)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Slider(
-                        value = saturation,
-                        onValueChange = { saturation = it },
-                        valueRange = 0.30f..0.95f,
-                        modifier = Modifier.testTag("custom_palette_saturation_slider")
-                    )
+                Row(
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        onClick = { onApply(selectedArgb) },
+                        modifier = Modifier.testTag("custom_palette_apply_button")
+                    ) {
+                        Text("Apply")
+                    }
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onApply(selectedColor.toArgb().toLong() and 0xFFFFFFFFL) },
-                modifier = Modifier.testTag("custom_palette_apply_button")
-            ) {
-                Text("Apply")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
             }
         }
-    )
+    }
 }

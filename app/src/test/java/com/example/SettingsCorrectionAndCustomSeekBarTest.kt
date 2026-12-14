@@ -486,7 +486,7 @@ class SettingsCorrectionAndCustomSeekBarTest {
             withTimeout(5_000) {
                 while (
                     viewModel.uiState.value.preferences.settingsCardWidthScale > 0.86f ||
-                    viewModel.uiState.value.preferences.settingsCardColorIntensity < 0.80f
+                    kotlin.math.abs(viewModel.uiState.value.preferences.settingsCardColorIntensity - 0.85f) > 0.01f
                 ) {
                     Shadows.shadowOf(Looper.getMainLooper()).idle()
                     delay(20)
@@ -511,8 +511,8 @@ class SettingsCorrectionAndCustomSeekBarTest {
             assertEquals(0.85f, restored.settingsCardColorIntensity, 0.01f)
         }
 
-        // Tap Reset in sheet and verify all values return to defaults
-        composeRule.onNodeWithTag("settings_cards_customizer_reset").performScrollTo().performClick()
+        // Tap Reset in full-window customizer top bar and verify all values return to defaults
+        composeRule.onNodeWithTag("settings_cards_customizer_reset").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         runBlocking {
             withTimeout(5_000) {

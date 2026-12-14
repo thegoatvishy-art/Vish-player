@@ -253,6 +253,7 @@ fun LiquidPillProgressBackground(
     }
 
     val elapsedPath = remember { Path() }
+    val waveEdgePath = remember { Path() }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -279,16 +280,34 @@ fun LiquidPillProgressBackground(
                 val steps = 16
 
                 elapsedPath.rewind()
+                waveEdgePath.rewind()
                 elapsedPath.moveTo(0f, 0f)
                 for (step in 0..steps) {
                     val y = h * step / steps
                     val x = (edge + waveAmp * sin(2f * PI.toFloat() * y / wavelengthPx + phase.floatValue))
                         .coerceIn(0f, w)
                     elapsedPath.lineTo(x, y)
+                    if (step == 0) {
+                        waveEdgePath.moveTo(x, y)
+                    } else {
+                        waveEdgePath.lineTo(x, y)
+                    }
                 }
                 elapsedPath.lineTo(0f, h)
                 elapsedPath.close()
                 drawPath(path = elapsedPath, color = elapsedColor, alpha = strength)
+
+                // Crisp leading-edge wave crest for clear played/unplayed separation across Light/Dark/AMOLED/Glass
+                val crestColor = androidx.compose.ui.graphics.lerp(
+                    elapsedColor.copy(alpha = 1f),
+                    Color.White,
+                    0.35f
+                ).copy(alpha = (0.48f * strength).coerceIn(0f, 0.55f))
+                drawPath(
+                    path = waveEdgePath,
+                    color = crestColor,
+                    style = Stroke(width = 1.6.dp.toPx())
+                )
             }
     )
 }

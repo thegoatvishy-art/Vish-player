@@ -174,28 +174,28 @@ data class PlayerPreferences(
     val includeDiagnosticsInFeedback: Boolean = false,
     val diagnosticLoggingEnabled: Boolean = false,
     val diagnosticLogsFolderUri: String? = null,
-    val volumeBrightnessSliderStyle: VolumeBrightnessSliderStyle = VolumeBrightnessSliderStyle.CURRENT,
+    val volumeBrightnessSliderStyle: VolumeBrightnessSliderStyle = VolumeBrightnessSliderStyle.SEGMENTED,
     val videoControlsAppearanceTuning: VideoControlsAppearanceTuning = VideoControlsAppearanceTuning(),
-    val playerInteractionEffect: PlayerInteractionEffect = PlayerInteractionEffect.RIPPLE,
+    val playerInteractionEffect: PlayerInteractionEffect = PlayerInteractionEffect.GLOW,
     val settingsSearchDockConfig: SettingsSearchDockConfig = SettingsSearchDockConfig()
 ) {
     companion object {
         const val MIN_SETTINGS_CORNER_RADIUS_DP = 8
         const val MAX_SETTINGS_CORNER_RADIUS_DP = 36
-        const val DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP = 24
-        const val DEFAULT_SETTINGS_LAYOUT_CORNER_RADIUS_DP = 24
+        const val DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP = 36
+        const val DEFAULT_SETTINGS_LAYOUT_CORNER_RADIUS_DP = 36
         const val MIN_SETTINGS_CARD_HEIGHT_SCALE = 0.65f
         const val MAX_SETTINGS_CARD_HEIGHT_SCALE = 1.85f
-        const val DEFAULT_SETTINGS_CARD_HEIGHT_SCALE = 1.0f
+        const val DEFAULT_SETTINGS_CARD_HEIGHT_SCALE = 1.09f
         const val MIN_SETTINGS_CARD_WIDTH_SCALE = 0.55f
         const val MAX_SETTINGS_CARD_WIDTH_SCALE = 1.00f
         const val DEFAULT_SETTINGS_CARD_WIDTH_SCALE = 1.0f
         const val MIN_SETTINGS_CARD_COLOR_INTENSITY = 0.0f
         const val MAX_SETTINGS_CARD_COLOR_INTENSITY = 1.0f
-        const val DEFAULT_SETTINGS_CARD_COLOR_INTENSITY = 0.45f
+        const val DEFAULT_SETTINGS_CARD_COLOR_INTENSITY = 1.0f
         const val MIN_SETTINGS_BACKGROUND_COLOR_INTENSITY = 0.0f
         const val MAX_SETTINGS_BACKGROUND_COLOR_INTENSITY = 1.0f
-        const val DEFAULT_SETTINGS_BACKGROUND_COLOR_INTENSITY = 0.45f
+        const val DEFAULT_SETTINGS_BACKGROUND_COLOR_INTENSITY = 0.0f
         const val DEFAULT_CUSTOM_ACCENT_COLOR_HEX = 0xFF64E8DEL
         const val MIN_ACCENT_COLOR_INTENSITY = 0.25f
         const val MAX_ACCENT_COLOR_INTENSITY = 1.0f
@@ -536,6 +536,9 @@ class PreferencesRepository(context: Context) {
             (prefs.asMap().isNotEmpty() && prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] == null)
         val isPhase1Fallback = !isLegacyFallback &&
             prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] == 1
+        val isPhase2Fallback = !isLegacyFallback &&
+            prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] == 2
+        val isPrePhase3Fallback = isLegacyFallback || isPhase1Fallback || isPhase2Fallback
 
         val fallbackThemeMode = if (isLegacyFallback) ThemeMode.SYSTEM else ThemeMode.DARK
         val fallbackGlobalAppearance = when {
@@ -560,12 +563,18 @@ class PreferencesRepository(context: Context) {
             defDock.pillStyle
         }
         val fallbackDockSpacingDp = if (isLegacyFallback || isPhase1Fallback) 12 else defDock.dockSpacingDp
-        val fallbackIconScale = if (isLegacyFallback || isPhase1Fallback) 1.0f else defDock.iconScale
+        val fallbackIconScale = when {
+            isLegacyFallback || isPhase1Fallback -> 1.0f
+            isPhase2Fallback -> 1.16f
+            else -> defDock.iconScale
+        }
+        val fallbackDockBottomOffsetDp = if (isPrePhase3Fallback) 10 else defDock.bottomOffsetDp
         val fallbackRemovePlayerBgPill = !(isLegacyFallback || isPhase1Fallback)
 
         val fallbackMainDock = when {
             isLegacyFallback -> DockSurfaceAppearance.LegacyMainDock
             isPhase1Fallback -> DockSurfaceAppearance.Phase1MainDock
+            isPhase2Fallback -> DockSurfaceAppearance.Phase2MainDock
             else -> DockSurfaceAppearance.DefaultMainDock
         }
         val fallbackMusicCtrl = when {
@@ -582,6 +591,51 @@ class PreferencesRepository(context: Context) {
             isLegacyFallback -> DockSurfaceAppearance.LegacyPlayerControls
             isPhase1Fallback -> DockSurfaceAppearance.Phase1PlayerControls
             else -> DockSurfaceAppearance.DefaultPlayerControls
+        }
+        val fallbackLiquidGlass = if (isPrePhase3Fallback) {
+            LiquidGlassConfig.Phase2Default
+        } else {
+            LiquidGlassConfig()
+        }
+        val fallbackSettingsCardsCornerDp = if (isPrePhase3Fallback) {
+            24
+        } else {
+            PlayerPreferences.DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP
+        }
+        val fallbackSettingsLayoutCornerDp = if (isPrePhase3Fallback) {
+            24
+        } else {
+            PlayerPreferences.DEFAULT_SETTINGS_LAYOUT_CORNER_RADIUS_DP
+        }
+        val fallbackSettingsCardHeightScale = if (isPrePhase3Fallback) {
+            1.0f
+        } else {
+            PlayerPreferences.DEFAULT_SETTINGS_CARD_HEIGHT_SCALE
+        }
+        val fallbackSettingsCardColorIntensity = if (isPrePhase3Fallback) {
+            0.45f
+        } else {
+            PlayerPreferences.DEFAULT_SETTINGS_CARD_COLOR_INTENSITY
+        }
+        val fallbackSettingsBgColorIntensity = if (isPrePhase3Fallback) {
+            0.45f
+        } else {
+            PlayerPreferences.DEFAULT_SETTINGS_BACKGROUND_COLOR_INTENSITY
+        }
+        val fallbackSearchDock = if (isPrePhase3Fallback) {
+            SettingsSearchDockConfig.Phase2Default
+        } else {
+            SettingsSearchDockConfig()
+        }
+        val fallbackVolumeBrightnessSliderStyle = if (isPrePhase3Fallback) {
+            VolumeBrightnessSliderStyle.CURRENT
+        } else {
+            VolumeBrightnessSliderStyle.SEGMENTED
+        }
+        val fallbackPlayerInteractionEffect = if (isPrePhase3Fallback) {
+            PlayerInteractionEffect.RIPPLE
+        } else {
+            PlayerInteractionEffect.GLOW
         }
 
         PlayerPreferences(
@@ -733,7 +787,7 @@ class PreferencesRepository(context: Context) {
                 dockSpacingDp = (prefs[Keys.DOCK_SPACING_DP] ?: fallbackDockSpacingDp).coerceIn(6, 24),
                 searchButtonStyle = prefs[Keys.DOCK_SEARCH_STYLE]?.let { n -> DockSearchButtonStyle.entries.find { it.name == n } } ?: defDock.searchButtonStyle,
                 iconScale = (prefs[Keys.DOCK_ICON_SCALE] ?: fallbackIconScale).coerceIn(0.85f, 1.25f),
-                bottomOffsetDp = (prefs[Keys.DOCK_BOTTOM_OFFSET_DP] ?: defDock.bottomOffsetDp)
+                bottomOffsetDp = (prefs[Keys.DOCK_BOTTOM_OFFSET_DP] ?: fallbackDockBottomOffsetDp)
                     .coerceIn(DockCustomizationConfig.MIN_BOTTOM_OFFSET_DP, DockCustomizationConfig.MAX_BOTTOM_OFFSET_DP),
                 dockOrder = parsedDockOrder
             ),
@@ -852,17 +906,17 @@ class PreferencesRepository(context: Context) {
                 pendingDownloadedVersion = prefs[Keys.UPDATE_PENDING_APK_VERSION].orEmpty()
             ),
             liquidGlassConfig = LiquidGlassConfig(
-                frost = (prefs[Keys.GLASS_FROST] ?: LiquidGlassConfig.DEFAULT_FROST)
+                frost = (prefs[Keys.GLASS_FROST] ?: fallbackLiquidGlass.frost)
                     .coerceIn(LiquidGlassConfig.MIN_FROST, LiquidGlassConfig.MAX_FROST),
-                backdropOpacity = (prefs[Keys.GLASS_BACKDROP_OPACITY] ?: LiquidGlassConfig.DEFAULT_BACKDROP_OPACITY)
+                backdropOpacity = (prefs[Keys.GLASS_BACKDROP_OPACITY] ?: fallbackLiquidGlass.backdropOpacity)
                     .coerceIn(LiquidGlassConfig.MIN_BACKDROP_OPACITY, LiquidGlassConfig.MAX_BACKDROP_OPACITY),
-                refractionEdgeWidth = (prefs[Keys.GLASS_REFRACTION_EDGE_WIDTH] ?: LiquidGlassConfig.DEFAULT_REFRACTION_EDGE_WIDTH)
+                refractionEdgeWidth = (prefs[Keys.GLASS_REFRACTION_EDGE_WIDTH] ?: fallbackLiquidGlass.refractionEdgeWidth)
                     .coerceIn(LiquidGlassConfig.MIN_REFRACTION_EDGE_WIDTH, LiquidGlassConfig.MAX_REFRACTION_EDGE_WIDTH),
-                refractionStrength = (prefs[Keys.GLASS_REFRACTION_STRENGTH] ?: LiquidGlassConfig.DEFAULT_REFRACTION_STRENGTH)
+                refractionStrength = (prefs[Keys.GLASS_REFRACTION_STRENGTH] ?: fallbackLiquidGlass.refractionStrength)
                     .coerceIn(LiquidGlassConfig.MIN_REFRACTION_STRENGTH, LiquidGlassConfig.MAX_REFRACTION_STRENGTH),
-                depthEffect = prefs[Keys.GLASS_DEPTH_EFFECT] ?: true,
-                chromaticAberration = prefs[Keys.GLASS_CHROMATIC_ABERRATION] ?: true,
-                glassGlow = prefs[Keys.GLASS_GLOW] ?: true
+                depthEffect = prefs[Keys.GLASS_DEPTH_EFFECT] ?: fallbackLiquidGlass.depthEffect,
+                chromaticAberration = prefs[Keys.GLASS_CHROMATIC_ABERRATION] ?: fallbackLiquidGlass.chromaticAberration,
+                glassGlow = prefs[Keys.GLASS_GLOW] ?: fallbackLiquidGlass.glassGlow
             ),
             showNewVideoLabel = prefs[Keys.SHOW_NEW_VIDEO_LABEL] ?: true,
             newVideoLabelDays = (prefs[Keys.NEW_VIDEO_LABEL_DAYS] ?: NewVideoLabelPolicy.DEFAULT_DAYS)
@@ -878,13 +932,13 @@ class PreferencesRepository(context: Context) {
             showNetworkThumbnails = prefs[Keys.SHOW_NETWORK_THUMBNAILS] ?: false,
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
             settingsCardsCornerRadiusDp = (prefs[Keys.SETTINGS_CARDS_CORNER_RADIUS_DP]
-                ?: PlayerPreferences.DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP)
+                ?: fallbackSettingsCardsCornerDp)
                 .coerceIn(
                     PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
                     PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
                 ),
             settingsLayoutCornerRadiusDp = (prefs[Keys.SETTINGS_LAYOUT_CORNER_RADIUS_DP]
-                ?: PlayerPreferences.DEFAULT_SETTINGS_LAYOUT_CORNER_RADIUS_DP)
+                ?: fallbackSettingsLayoutCornerDp)
                 .coerceIn(
                     PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
                     PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
@@ -893,7 +947,7 @@ class PreferencesRepository(context: Context) {
                 SettingsCardStylePreset.entries.find { it.name == n }
             } ?: SettingsCardStylePreset.BENTO,
             settingsCardHeightScale = (prefs[Keys.SETTINGS_CARD_HEIGHT_SCALE]
-                ?: PlayerPreferences.DEFAULT_SETTINGS_CARD_HEIGHT_SCALE)
+                ?: fallbackSettingsCardHeightScale)
                 .coerceIn(
                     PlayerPreferences.MIN_SETTINGS_CARD_HEIGHT_SCALE,
                     PlayerPreferences.MAX_SETTINGS_CARD_HEIGHT_SCALE
@@ -905,13 +959,13 @@ class PreferencesRepository(context: Context) {
                     PlayerPreferences.MAX_SETTINGS_CARD_WIDTH_SCALE
                 ),
             settingsCardColorIntensity = (prefs[Keys.SETTINGS_CARD_COLOR_INTENSITY]
-                ?: PlayerPreferences.DEFAULT_SETTINGS_CARD_COLOR_INTENSITY)
+                ?: fallbackSettingsCardColorIntensity)
                 .coerceIn(
                     PlayerPreferences.MIN_SETTINGS_CARD_COLOR_INTENSITY,
                     PlayerPreferences.MAX_SETTINGS_CARD_COLOR_INTENSITY
                 ),
             settingsBackgroundColorIntensity = (prefs[Keys.SETTINGS_BACKGROUND_COLOR_INTENSITY]
-                ?: PlayerPreferences.DEFAULT_SETTINGS_BACKGROUND_COLOR_INTENSITY)
+                ?: fallbackSettingsBgColorIntensity)
                 .coerceIn(
                     PlayerPreferences.MIN_SETTINGS_BACKGROUND_COLOR_INTENSITY,
                     PlayerPreferences.MAX_SETTINGS_BACKGROUND_COLOR_INTENSITY
@@ -999,7 +1053,7 @@ class PreferencesRepository(context: Context) {
             diagnosticLogsFolderUri = prefs[Keys.DIAGNOSTIC_LOGS_FOLDER_URI]?.takeIf { it.isNotBlank() },
             volumeBrightnessSliderStyle = prefs[Keys.VOLUME_BRIGHTNESS_SLIDER_STYLE]?.let { n ->
                 VolumeBrightnessSliderStyle.entries.find { it.name == n }
-            } ?: VolumeBrightnessSliderStyle.CURRENT,
+            } ?: fallbackVolumeBrightnessSliderStyle,
             videoControlsAppearanceTuning = VideoControlsAppearanceTuning(
                 materialOpacity = prefs[Keys.VIDEO_CTRL_MATERIAL_OPACITY]
                     ?: VideoControlsAppearanceTuning.DEFAULT_MATERIAL_OPACITY,
@@ -1012,16 +1066,16 @@ class PreferencesRepository(context: Context) {
             ).normalized(),
             playerInteractionEffect = prefs[Keys.PLAYER_INTERACTION_EFFECT]?.let { n ->
                 PlayerInteractionEffect.entries.find { it.name == n }
-            } ?: PlayerInteractionEffect.RIPPLE,
+            } ?: fallbackPlayerInteractionEffect,
             settingsSearchDockConfig = SettingsSearchDockConfig(
                 bottomOffsetDp = prefs[Keys.SETTINGS_SEARCH_DOCK_BOTTOM_OFFSET_DP]
-                    ?: SettingsSearchDockConfig.DEFAULT_BOTTOM_OFFSET_DP,
+                    ?: fallbackSearchDock.bottomOffsetDp,
                 opacity = prefs[Keys.SETTINGS_SEARCH_DOCK_OPACITY]
-                    ?: SettingsSearchDockConfig.DEFAULT_OPACITY,
+                    ?: fallbackSearchDock.opacity,
                 lengthFraction = prefs[Keys.SETTINGS_SEARCH_DOCK_LENGTH_FRACTION]
-                    ?: SettingsSearchDockConfig.DEFAULT_LENGTH_FRACTION,
+                    ?: fallbackSearchDock.lengthFraction,
                 sizeScale = prefs[Keys.SETTINGS_SEARCH_DOCK_SIZE_SCALE]
-                    ?: SettingsSearchDockConfig.DEFAULT_SIZE_SCALE
+                    ?: fallbackSearchDock.sizeScale
             ).normalized()
         )
     }.onEach { cachedLatestPrefs = it }
@@ -1311,6 +1365,8 @@ class PreferencesRepository(context: Context) {
             if (prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] != null) return@edit
             if (prefs.asMap().isEmpty()) {
                 val defDock = DockCustomizationConfig()
+                val defGlass = LiquidGlassConfig()
+                val defSearchDock = SettingsSearchDockConfig()
                 prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] = CURRENT_FIRST_INSTALL_DEFAULTS_VERSION
                 prefs[Keys.IS_LEGACY_MIGRATED_USER] = false
                 prefs[Keys.GLOBAL_APPEARANCE_MODE] = GlobalAppearanceMode.MATERIAL_3.name
@@ -1318,10 +1374,35 @@ class PreferencesRepository(context: Context) {
                 prefs[Keys.ACCENT_PRESET] = AccentPalettePreset.VIOLET_PULSE.name
                 prefs[Keys.DYNAMIC_COLOR] = false
                 prefs[Keys.APP_LAUNCHER_ICON] = AppLauncherIcon.MINIMAL_MATERIAL.name
+                prefs[Keys.DOCK_DESIGN_STYLE] = defDock.designStyle.name
                 prefs[Keys.DOCK_PILL_STYLE] = defDock.pillStyle.name
                 prefs[Keys.DOCK_ICON_SCALE] = defDock.iconScale
+                prefs[Keys.DOCK_BOTTOM_OFFSET_DP] = defDock.clampedBottomOffsetDp
                 prefs[Keys.DOCK_SPACING_DP] = defDock.dockSpacingDp
                 prefs[Keys.PLAYER_CTRL_REMOVE_BG_PILL] = true
+                // Phase 8 fresh-install defaults: Glass, Settings Cards, Search Bar, Seekbar & Slider
+                prefs[Keys.GLASS_FROST] = defGlass.frost
+                prefs[Keys.GLASS_BACKDROP_OPACITY] = defGlass.backdropOpacity
+                prefs[Keys.GLASS_REFRACTION_EDGE_WIDTH] = defGlass.refractionEdgeWidth
+                prefs[Keys.GLASS_REFRACTION_STRENGTH] = defGlass.refractionStrength
+                prefs[Keys.GLASS_DEPTH_EFFECT] = defGlass.depthEffect
+                prefs[Keys.GLASS_CHROMATIC_ABERRATION] = defGlass.chromaticAberration
+                prefs[Keys.GLASS_GLOW] = defGlass.glassGlow
+                prefs[Keys.SETTINGS_CARD_STYLE_PRESET] = SettingsCardStylePreset.BENTO.name
+                prefs[Keys.SETTINGS_CARD_HEIGHT_SCALE] = PlayerPreferences.DEFAULT_SETTINGS_CARD_HEIGHT_SCALE
+                prefs[Keys.SETTINGS_CARD_WIDTH_SCALE] = PlayerPreferences.DEFAULT_SETTINGS_CARD_WIDTH_SCALE
+                prefs[Keys.SETTINGS_CARDS_CORNER_RADIUS_DP] = PlayerPreferences.DEFAULT_SETTINGS_CARDS_CORNER_RADIUS_DP
+                prefs[Keys.SETTINGS_LAYOUT_CORNER_RADIUS_DP] = PlayerPreferences.DEFAULT_SETTINGS_LAYOUT_CORNER_RADIUS_DP
+                prefs[Keys.SETTINGS_BACKGROUND_COLOR_INTENSITY] = PlayerPreferences.DEFAULT_SETTINGS_BACKGROUND_COLOR_INTENSITY
+                prefs[Keys.SETTINGS_CARD_COLOR_INTENSITY] = PlayerPreferences.DEFAULT_SETTINGS_CARD_COLOR_INTENSITY
+                prefs[Keys.SETTINGS_SEARCH_DOCK_BOTTOM_OFFSET_DP] = defSearchDock.bottomOffsetDp
+                prefs[Keys.SETTINGS_SEARCH_DOCK_OPACITY] = defSearchDock.opacity
+                prefs[Keys.SETTINGS_SEARCH_DOCK_LENGTH_FRACTION] = defSearchDock.lengthFraction
+                prefs[Keys.SETTINGS_SEARCH_DOCK_SIZE_SCALE] = defSearchDock.sizeScale
+                prefs[Keys.CUSTOM_SEEK_BAR_STYLE] = CustomSeekBarStyle.WAVY_SEEKBAR.name
+                prefs[Keys.VIDEO_SEEK_BAR_STYLE] = VideoSeekBarStyle.WAVY.name
+                prefs[Keys.PLAYER_INTERACTION_EFFECT] = PlayerInteractionEffect.GLOW.name
+                prefs[Keys.VOLUME_BRIGHTNESS_SLIDER_STYLE] = VolumeBrightnessSliderStyle.SEGMENTED.name
                 writeDockAppearance(
                     prefs = prefs,
                     styleKey = Keys.MAIN_DOCK_STYLE,
@@ -1388,10 +1469,29 @@ class PreferencesRepository(context: Context) {
         context.vishDataStore.edit { it.clear() }
     }
 
+    internal suspend fun seedPhase2InstallForTest(
+        savedThemeMode: ThemeMode? = ThemeMode.DARK,
+        savedMainDockOpacity: Float? = 0.85f
+    ) {
+        cachedLatestPrefs = null
+        context.vishDataStore.edit { prefs ->
+            prefs.clear()
+            prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] = 2
+            prefs[Keys.IS_LEGACY_MIGRATED_USER] = false
+            if (savedThemeMode != null) {
+                prefs[Keys.THEME_MODE] = savedThemeMode.name
+            }
+            if (savedMainDockOpacity != null) {
+                prefs[Keys.MAIN_DOCK_OPACITY] = savedMainDockOpacity
+            }
+        }
+    }
+
     internal suspend fun seedPhase1InstallForTest(
         savedThemeMode: ThemeMode? = ThemeMode.LIGHT,
         savedMainDockOpacity: Float? = 0.8f
     ) {
+        cachedLatestPrefs = null
         context.vishDataStore.edit { prefs ->
             prefs.clear()
             prefs[Keys.FIRST_INSTALL_DEFAULTS_VERSION] = 1
@@ -1657,7 +1757,7 @@ class PreferencesRepository(context: Context) {
     }
 
     companion object {
-        internal const val CURRENT_FIRST_INSTALL_DEFAULTS_VERSION = 2
+        internal const val CURRENT_FIRST_INSTALL_DEFAULTS_VERSION = 3
 
         private val instanceLock = Any()
         @Volatile

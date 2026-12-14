@@ -878,13 +878,13 @@ class SubtitleSystemRedesignComposeUiTest {
                 }
             }
 
-            // All 5 expandable sections exist inside Main Settings → Subtitles
+            // 4 expandable sections exist inside Main Settings → Subtitles (Subtitle Sync is player-only)
             composeRule.onNodeWithTag("subtitles_settings_live_preview").assertIsDisplayed()
             composeRule.onNodeWithTag("subtitles_section_general").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("subtitles_section_primary").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("subtitles_section_secondary").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("subtitles_section_sources").performScrollTo().assertIsDisplayed()
-            composeRule.onNodeWithTag("subtitles_section_sync").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("subtitles_section_sync").assertDoesNotExist()
 
             // Expand Primary Subtitle section and open the shared full SubtitleColorPickerView modal
             composeRule.onNodeWithTag("subtitles_section_primary").performScrollTo().performClick()
@@ -900,15 +900,10 @@ class SubtitleSystemRedesignComposeUiTest {
             composeRule.onNodeWithTag("subtitle_color_apply_button").performClick()
             composeRule.waitForIdle()
 
-            // Expand Subtitle Sources & Synchronization sections
+            // Expand Subtitle Sources section
             composeRule.onNodeWithTag("subtitles_section_sources").performScrollTo().performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("subtitle_source_opensubtitles").performScrollTo().assertIsDisplayed()
-
-            composeRule.onNodeWithTag("subtitles_section_sync").performScrollTo().performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("primary_default_sync_slider").performScrollTo().assertIsDisplayed()
-            composeRule.onNodeWithTag("secondary_default_sync_slider").performScrollTo().assertIsDisplayed()
         } finally {
             libraryVm.clearForTest()
             store.clear()

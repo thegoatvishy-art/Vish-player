@@ -574,31 +574,7 @@ private fun InteractiveVideoPlayerLandscapePreview(
             }
         }
 
-        // Center Transport Cluster
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.align(Alignment.Center)
-        ) {
-            PreviewTransportCircle(icon = VishIcons.SkipPrevious, sizeDp = 30, container = pillBase)
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(primaryColor.copy(alpha = (0.94f * controlsOpacity).coerceIn(0.45f, 1f)))
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-            PreviewTransportCircle(icon = VishIcons.SkipNext, sizeDp = 30, container = pillBase)
-        }
-
-        // Bottom Overlay: Seek bar (live styled!) + TAP-TO-EDIT Bottom-Left shortcuts row
+        // Bottom Overlay: Seek bar (live styled!) + TAP-TO-EDIT Bottom-Left shortcuts row + Bottom-Right playback controls
         Column(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
@@ -633,7 +609,7 @@ private fun InteractiveVideoPlayerLandscapePreview(
                 Text("48:10", color = Color.White.copy(alpha = 0.65f), fontSize = 9.sp)
             }
 
-            // Bottom-Left Tappable Shortcuts Row + Aspect Ratio badge on right
+            // Bottom-Left Tappable Shortcuts Row + Bottom-Right Playback Controls (Previous, Play/Pause, Next)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -669,19 +645,27 @@ private fun InteractiveVideoPlayerLandscapePreview(
                     }
                 }
 
-                Surface(
-                    color = pillBase,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(0.8.dp, pillBorder)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("video_preview_bottom_right_transport")
                 ) {
-                    Icon(
-                        imageVector = VishIcons.AspectRatio,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.9f),
+                    PreviewTransportCircle(icon = VishIcons.SkipPrevious, sizeDp = 24, container = pillBase)
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .padding(horizontal = 7.dp, vertical = 4.dp)
-                            .size(14.dp)
-                    )
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(primaryColor.copy(alpha = (0.94f * controlsOpacity).coerceIn(0.45f, 1f)))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Play/Pause",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    PreviewTransportCircle(icon = VishIcons.SkipNext, sizeDp = 24, container = pillBase)
                 }
             }
         }

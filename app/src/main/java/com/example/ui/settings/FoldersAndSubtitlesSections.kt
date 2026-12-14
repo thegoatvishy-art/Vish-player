@@ -639,41 +639,46 @@ fun SubtitlesSettingsSection(
             }
         }
 
-        if (discoveredFonts.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Discovered Fonts Folder Fonts",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+        val availableFonts = remember(discoveredFonts) {
+            SubtitleFontScanner.withBuiltInFonts(discoveredFonts)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = if (discoveredFonts.isNotEmpty()) {
+                    "Built-in & Fonts Folder Fonts"
+                } else {
+                    "Built-in Subtitle Fonts"
+                },
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                FilterChip(
+                    selected = prefs.selectedSubtitleFontUri.isNullOrBlank(),
+                    onClick = { viewModel.setSelectedSubtitleFont(null, "Default") },
+                    label = { Text("System Default") },
+                    modifier = Modifier.testTag("subtitles_global_font_default")
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                availableFonts.forEach { font ->
+                    val isSelected = prefs.selectedSubtitleFontUri == font.uri
                     FilterChip(
-                        selected = prefs.selectedSubtitleFontUri.isNullOrBlank(),
-                        onClick = { viewModel.setSelectedSubtitleFont(null, "Default") },
-                        label = { Text("System Default") },
-                        modifier = Modifier.testTag("subtitles_global_font_default")
+                        selected = isSelected,
+                        onClick = {
+                            viewModel.setSelectedSubtitleFont(Uri.parse(font.uri), font.displayName)
+                        },
+                        label = {
+                            Text(
+                                text = font.displayName,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier.testTag("subtitles_discovered_font_${font.displayName.lowercase().replace(' ', '_')}")
                     )
-                    discoveredFonts.forEach { font ->
-                        val isSelected = prefs.selectedSubtitleFontUri == font.uri
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = {
-                                viewModel.setSelectedSubtitleFont(Uri.parse(font.uri), font.displayName)
-                            },
-                            label = {
-                                Text(
-                                    text = font.displayName,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            modifier = Modifier.testTag("subtitles_discovered_font_${font.displayName.lowercase().replace(' ', '_')}")
-                        )
-                    }
                 }
             }
         }
@@ -857,37 +862,6 @@ fun SubtitlesSettingsSection(
         }
     }
 
-    // ---------------------------------------------------------------------
-    // 5. Subtitle Synchronization ↓
-    // ---------------------------------------------------------------------
-    ExpandableSettingsSection(
-        title = "Subtitle Synchronization",
-        subtitle = "Primary ${formatSubtitleSyncMs(prefs.defaultPrimarySubtitleDelayMs)} • Secondary ${formatSubtitleSyncMs(prefs.defaultSecondarySubtitleDelayMs)}",
-        icon = VishIcons.Tune,
-        initiallyExpanded = false,
-        reducedMotion = prefs.reducedMotion,
-        headerTestTag = "subtitles_section_sync",
-        contentTestTag = "subtitles_section_sync_content"
-    ) {
-        SubtitleSyncDefaultControlBlock(
-            title = "Default Primary Sync Offset",
-            delayMs = prefs.defaultPrimarySubtitleDelayMs,
-            reducedMotion = prefs.reducedMotion,
-            tagPrefix = "primary_default_sync",
-            onChangeDelay = { viewModel.setDefaultSubtitleDelayMs(SubtitleSlot.PRIMARY, it) }
-        )
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-
-        SubtitleSyncDefaultControlBlock(
-            title = "Default Secondary Sync Offset",
-            delayMs = prefs.defaultSecondarySubtitleDelayMs,
-            reducedMotion = prefs.reducedMotion,
-            tagPrefix = "secondary_default_sync",
-            onChangeDelay = { viewModel.setDefaultSubtitleDelayMs(SubtitleSlot.SECONDARY, it) }
-        )
-    }
-
     // Shared Full Subtitle Color Picker Modal (Wheel / Picker / Sliders + HEX + Transparency + Shadow Intensity)
     val activePicker = colorPickerRequest
     if (activePicker != null) {
@@ -924,12 +898,12 @@ private fun SubtitleSettingsLivePreviewCard(
         primaryStyle.isItalic
     ) {
         val uri = primaryStyle.customFontUri?.takeIf { it.isNotBlank() } ?: globalFontUri
-        SubtitleFontScanner.loadStyledTypeface(
+        SubtitleFontScanner.resolveComposeFontFamily(
             context = context,
             fontUriString = uri,
             fontWeight = primaryStyle.fontWeight,
             isItalic = primaryStyle.isItalic
-        )?.let { FontFamily(it) } ?: FontFamily.SansSerif
+        ) ?: FontFamily.SansSerif
     }
     val secondaryFontFamily = remember(
         secondaryStyle.customFontUri,
@@ -938,12 +912,12 @@ private fun SubtitleSettingsLivePreviewCard(
         secondaryStyle.isItalic
     ) {
         val uri = secondaryStyle.customFontUri?.takeIf { it.isNotBlank() } ?: globalFontUri
-        SubtitleFontScanner.loadStyledTypeface(
+        SubtitleFontScanner.resolveComposeFontFamily(
             context = context,
             fontUriString = uri,
             fontWeight = secondaryStyle.fontWeight,
             isItalic = secondaryStyle.isItalic
-        )?.let { FontFamily(it) } ?: FontFamily.SansSerif
+        ) ?: FontFamily.SansSerif
     }
 
     CompactSettingsGroupCard {
@@ -1019,6 +993,8 @@ private fun SubtitleSettingsPreviewLine(
         SubtitleTextAlignment.END -> TextAlign.End
     }
     val fontWeight = when (style.fontWeight) {
+        SubtitleFontWeight.EXTRA_LIGHT -> FontWeight.ExtraLight
+        SubtitleFontWeight.LIGHT -> FontWeight.Light
         SubtitleFontWeight.REGULAR -> FontWeight.Normal
         SubtitleFontWeight.MEDIUM -> FontWeight.Medium
         SubtitleFontWeight.SEMI_BOLD -> FontWeight.SemiBold
@@ -1259,44 +1235,46 @@ private fun SubtitleSlotSettingsBody(
         sliderTestTag = "${slotPrefix}_subtitle_position_slider"
     )
 
-    // Independent Slot Font Selection (when Fonts Folder has custom fonts)
-    if (discoveredFonts.isNotEmpty()) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = "$slotLabel Font Override",
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+    // Independent Slot Font Selection (Built-in Oswald + Fonts Folder custom fonts)
+    val availableFonts = remember(discoveredFonts) {
+        SubtitleFontScanner.withBuiltInFonts(discoveredFonts)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "$slotLabel Font Override",
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            FilterChip(
+                selected = style.customFontUri.isNullOrBlank(),
+                onClick = { onUpdateStyle(style.copy(customFontUri = null, customFontName = null)) },
+                label = { Text("Use Default") },
+                modifier = Modifier.testTag("${slotPrefix}_subtitle_font_default")
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            availableFonts.forEach { font ->
                 FilterChip(
-                    selected = style.customFontUri.isNullOrBlank(),
-                    onClick = { onUpdateStyle(style.copy(customFontUri = null, customFontName = null)) },
-                    label = { Text("Use Default") },
-                    modifier = Modifier.testTag("${slotPrefix}_subtitle_font_default")
+                    selected = style.customFontUri == font.uri,
+                    onClick = {
+                        onUpdateStyle(
+                            style.copy(
+                                customFontUri = font.uri,
+                                customFontName = font.displayName
+                            )
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = font.displayName,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    modifier = Modifier.testTag("${slotPrefix}_subtitle_font_${font.displayName.lowercase().replace(' ', '_')}")
                 )
-                discoveredFonts.forEach { font ->
-                    FilterChip(
-                        selected = style.customFontUri == font.uri,
-                        onClick = {
-                            onUpdateStyle(
-                                style.copy(
-                                    customFontUri = font.uri,
-                                    customFontName = font.displayName
-                                )
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = font.displayName,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    )
-                }
             }
         }
     }
@@ -1415,54 +1393,6 @@ private fun DownloadedSubtitleSettingsRow(
 }
 
 @Composable
-private fun SubtitleSyncDefaultControlBlock(
-    title: String,
-    delayMs: Long,
-    reducedMotion: Boolean,
-    tagPrefix: String,
-    onChangeDelay: (Long) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        CompactSettingsSliderRow(
-            title = title,
-            valueLabel = formatSubtitleSyncMs(delayMs),
-            value = delayMs.coerceIn(-5000L, 5000L).toFloat(),
-            valueRange = -5000f..5000f,
-            onValueChange = { raw ->
-                val snapped = (raw / 50f).roundToInt() * 50L
-                onChangeDelay(snapped.coerceIn(-5000L, 5000L))
-            },
-            reducedMotion = reducedMotion,
-            sliderTestTag = "${tagPrefix}_slider"
-        )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            listOf(-500L to "-0.5s", -100L to "-0.1s", 0L to "Reset", 100L to "+0.1s", 500L to "+0.5s").forEach { (delta, label) ->
-                OutlinedButton(
-                    onClick = {
-                        val next = if (delta == 0L) 0L else (delayMs + delta).coerceIn(-60_000L, 60_000L)
-                        onChangeDelay(next)
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("${tagPrefix}_btn_${delta}")
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun SharedSubtitleColorPickerModal(
     slot: SubtitleSlot,
     style: SubtitleStyleConfig,
@@ -1480,12 +1410,12 @@ private fun SharedSubtitleColorPickerModal(
         style.isItalic
     ) {
         val uri = style.customFontUri?.takeIf { it.isNotBlank() } ?: globalFontUri
-        SubtitleFontScanner.loadStyledTypeface(
+        SubtitleFontScanner.resolveComposeFontFamily(
             context = context,
             fontUriString = uri,
             fontWeight = style.fontWeight,
             isItalic = style.isItalic
-        )?.let { FontFamily(it) } ?: FontFamily.SansSerif
+        ) ?: FontFamily.SansSerif
     }
 
     Dialog(
@@ -1561,12 +1491,6 @@ private fun SharedSubtitleColorPickerModal(
             }
         }
     }
-}
-
-private fun formatSubtitleSyncMs(delayMs: Long): String {
-    if (delayMs == 0L) return "0 ms"
-    val sign = if (delayMs > 0L) "+" else ""
-    return "${sign}${delayMs} ms"
 }
 
 private fun resolveDocumentDisplayName(context: Context, uri: Uri): String {

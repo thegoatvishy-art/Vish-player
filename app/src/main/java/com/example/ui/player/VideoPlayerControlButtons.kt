@@ -195,6 +195,7 @@ fun VideoPlayerDecoderCircleButton(
     buttonSize: Dp = 44.dp,
     reducedMotion: Boolean = false,
     insideGlassBar: Boolean = false,
+    isSheetActive: Boolean = false,
     testTag: String = "player_decoder_button"
 ) {
     val safeConfig = remember(buttonConfig) {
@@ -240,11 +241,12 @@ fun VideoPlayerDecoderCircleButton(
         label = "decoder_circle_bg"
     )
 
-    // Theme-aware foreground across both Material UI and Liquid Glass
+    // Theme-aware foreground across Material, Glass, Light, Dark, and AMOLED — consistent with other player controls
     val targetLabelColor = resolveVideoControlIconTint(
-        isActive = isHardwareActive || safeConfig.accentTint,
+        isActive = isSheetActive || safeConfig.accentTint,
         isGlass = visuals.isGlass,
-        materialOpacity = tuning.materialOpacity
+        materialOpacity = tuning.materialOpacity,
+        surfaceBaseColor = visuals.containerColor
     )
     val labelColor by animateColorAsState(
         targetValue = targetLabelColor,

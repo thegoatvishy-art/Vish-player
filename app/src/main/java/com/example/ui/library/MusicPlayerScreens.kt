@@ -247,36 +247,59 @@ fun MusicMiniPlayerBar(
         palette.dominantArgb != null
 
     val isAmoledBlack = LocalIsAmoledBlack.current
+    val isGlassPill = normMiniAppearance.style == DockVisualStyle.GLASS
+    val isLightTheme = !isAmoledBlack && ColorUtils.calculateLuminance(MaterialTheme.colorScheme.background.toArgb()) > 0.5
+    val useDarkArtworkCard = hasArtPalette && !(isGlassPill && isLightTheme)
+
     val targetRemainingColor = when {
         popupConfig.backgroundStyle == PopupBackgroundStyle.HIGH_CONTRAST -> MaterialTheme.colorScheme.inverseSurface
-        hasArtPalette -> ArtworkColorExtractor.darken(
+        useDarkArtworkCard -> ArtworkColorExtractor.darken(
             palette.darkSurfaceColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-            factor = 0.16f
+            factor = 0.24f
         )
-        isAmoledBlack -> AmoledBlack
+        isAmoledBlack -> Color(0xFF14161A)
+        isLightTheme -> MaterialTheme.colorScheme.surfaceContainerHigh
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val targetElapsedColor = when {
         popupConfig.backgroundStyle == PopupBackgroundStyle.HIGH_CONTRAST -> {
-            lerp(MaterialTheme.colorScheme.inverseSurface, MaterialTheme.colorScheme.inversePrimary, 0.26f)
+            lerp(MaterialTheme.colorScheme.inverseSurface, MaterialTheme.colorScheme.inversePrimary, 0.42f)
         }
-        hasArtPalette -> {
+        isGlassPill -> {
+            val accentBase = if (hasArtPalette) {
+                palette.accentColor(MaterialTheme.colorScheme.primary)
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
+            lerp(accentBase, MaterialTheme.colorScheme.primaryContainer, if (isLightTheme) 0.28f else 0.18f)
+        }
+        useDarkArtworkCard -> {
             val rawElapsed = lerp(
                 palette.dominantColor(MaterialTheme.colorScheme.primaryContainer),
                 palette.accentColor(MaterialTheme.colorScheme.primary),
-                0.18f
+                0.42f
             )
-            val darkened = ArtworkColorExtractor.darken(rawElapsed, factor = 0.28f)
-            if (ColorUtils.calculateLuminance(darkened.toArgb()) > 0.22) {
-                ArtworkColorExtractor.darken(darkened, factor = 0.42f)
+            val darkened = ArtworkColorExtractor.darken(rawElapsed, factor = 0.16f)
+            if (ColorUtils.calculateLuminance(darkened.toArgb()) > 0.34) {
+                ArtworkColorExtractor.darken(darkened, factor = 0.28f)
             } else {
                 darkened
             }
         }
-        else -> lerp(
-            MaterialTheme.colorScheme.surfaceContainerHigh,
+        isAmoledBlack -> lerp(
             MaterialTheme.colorScheme.primaryContainer,
-            0.88f
+            MaterialTheme.colorScheme.primary,
+            0.46f
+        )
+        isLightTheme -> lerp(
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.primary,
+            0.34f
+        )
+        else -> lerp(
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.primary,
+            0.40f
         )
     }
 
@@ -293,18 +316,22 @@ fun MusicMiniPlayerBar(
 
     val contentColor = when {
         popupConfig.backgroundStyle == PopupBackgroundStyle.HIGH_CONTRAST -> MaterialTheme.colorScheme.inverseOnSurface
-        hasArtPalette -> Color.White
+        isGlassPill && isLightTheme -> Color(0xFF12151C)
+        isGlassPill -> Color.White
+        useDarkArtworkCard -> Color.White
         else -> MaterialTheme.colorScheme.onSurface
     }
     val subtitleColor = when {
         popupConfig.backgroundStyle == PopupBackgroundStyle.HIGH_CONTRAST -> {
             lerp(MaterialTheme.colorScheme.inverseOnSurface, MaterialTheme.colorScheme.inverseSurface, 0.24f)
         }
-        hasArtPalette -> Color(0xFFD5DAE2)
+        isGlassPill && isLightTheme -> Color(0xFF12151C).copy(alpha = 0.72f)
+        isGlassPill -> Color.White.copy(alpha = 0.78f)
+        useDarkArtworkCard -> Color(0xFFD5DAE2)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val accentBtnBg = when {
-        hasArtPalette -> palette.accentColor(MaterialTheme.colorScheme.primary)
+        useDarkArtworkCard -> palette.accentColor(MaterialTheme.colorScheme.primary)
         popupConfig.backgroundStyle == PopupBackgroundStyle.HIGH_CONTRAST -> MaterialTheme.colorScheme.inversePrimary
         else -> MaterialTheme.colorScheme.primary
     }
@@ -313,7 +340,7 @@ fun MusicMiniPlayerBar(
     } else {
         MaterialTheme.colorScheme.onPrimary
     }
-    val borderColor = lerp(remainingColor, contentColor, 0.16f)
+    val borderColor = lerp(remainingColor, contentColor, if (isAmoledBlack) 0.22f else 0.16f)
 
     val verticalPad = when (popupConfig.sizePreset) {
         PopupSizePreset.COMPACT -> 6.dp
@@ -361,13 +388,19 @@ fun MusicMiniPlayerBar(
         m3ShadowElevation = if (isAmoledBlack) 0.dp else 10.dp,
         m3TonalElevation = if (isAmoledBlack) 0.dp else 4.dp,
         glassTintColor = accentBtnBg,
-        isOnDarkMediaBackdrop = hasArtPalette || popupConfig.backgroundStyle == PopupBackgroundStyle.HIGH_CONTRAST
+        isOnDarkMediaBackdrop = useDarkArtworkCard || popupConfig.backgroundStyle == PopupBackgroundStyle.HIGH_CONTRAST
     )
     val progressIntensity = popupConfig.clampedProgressIntensity
-    val effectiveElapsedColor = if (normMiniAppearance.style == DockVisualStyle.GLASS) {
-        elapsedColor.copy(alpha = (normMiniAppearance.opacity * 0.45f * progressIntensity).coerceIn(0.08f, 0.48f))
+    val effectiveElapsedColor = if (isGlassPill) {
+        val glassAlpha = if (isLightTheme) {
+            (0.24f + 0.30f * progressIntensity).coerceIn(0.22f, 0.56f)
+        } else {
+            (0.32f + 0.36f * progressIntensity).coerceIn(0.28f, 0.68f)
+        }
+        elapsedColor.copy(alpha = glassAlpha)
     } else {
-        elapsedColor.copy(alpha = (normMiniAppearance.opacity * progressIntensity).coerceIn(0.14f, 0.94f))
+        val m3Alpha = (0.42f + 0.52f * progressIntensity * normMiniAppearance.opacity).coerceIn(0.32f, 0.96f)
+        elapsedColor.copy(alpha = m3Alpha)
     }
 
     BoxWithConstraints(

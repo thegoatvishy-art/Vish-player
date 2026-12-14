@@ -27,6 +27,10 @@ val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Normal)
 )
 
+val OswaldFontFamily = FontFamily(
+    Font(R.font.oswald, FontWeight.Normal)
+)
+
 val VishTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = OutfitFontFamily,

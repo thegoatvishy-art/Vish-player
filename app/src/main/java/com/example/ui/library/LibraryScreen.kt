@@ -476,11 +476,12 @@ fun LibraryScreen(
     }
 
     val dockVisible = uiState.preferences.dockConfig.isVisible
+    val dockBottomExtra = uiState.preferences.dockConfig.clampedBottomOffsetDp.dp
     val popupVisible = musicState.currentTrack != null && popupEnabled && !musicMorphState.isDockedMode
     val bottomInsetPadding = when {
-        popupVisible && dockVisible -> 182.dp
+        popupVisible && dockVisible -> 182.dp + dockBottomExtra
         popupVisible -> 108.dp
-        dockVisible -> 108.dp
+        dockVisible -> 108.dp + dockBottomExtra
         else -> 24.dp
     }
 
@@ -495,9 +496,6 @@ fun LibraryScreen(
     val enableBackdropCapture = hasAnyGlassOverlay && isLifecycleStarted && !isCoveredByFullscreenMusic
     val libraryBackdropState = rememberLiquidGlassBackdropState(enabled = enableBackdropCapture)
 
-    val themeSlideController = com.example.ui.theme.LocalThemeSlideTransition.current
-    val isThemeSliding = themeSlideController?.isSliding == true
-
     LiquidGlassBackdropProvider(backdropState = libraryBackdropState) {
     Box(
         modifier = Modifier
@@ -505,7 +503,7 @@ fun LibraryScreen(
             .nestedScroll(musicNestedScroll)
     ) {
         Scaffold(
-            containerColor = if (isThemeSliding) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
+            containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = {
                 SnackbarHost(
@@ -643,11 +641,7 @@ fun LibraryScreen(
                         LibraryTopBarMode.STANDARD -> {
                             TopAppBar(
                                 colors = TopAppBarDefaults.topAppBarColors(
-                                    containerColor = if (isThemeSliding) {
-                                        androidx.compose.ui.graphics.Color.Transparent
-                                    } else {
-                                        MaterialTheme.colorScheme.background
-                                    },
+                                    containerColor = MaterialTheme.colorScheme.background,
                                     titleContentColor = MaterialTheme.colorScheme.primary
                                 ),
                                 navigationIcon = {

@@ -382,11 +382,12 @@ class Phase1SyncMusicSelectionAndDefaultsTest {
         assertEquals(AppLauncherIcon.MINIMAL_MATERIAL, LauncherIconManager.getActiveLauncherIcon(app))
         assertTrue(initial.removePlayerControlsBackgroundPill)
         assertEquals(DockPillStyle.SOFT_CAPSULE, initial.dockConfig.pillStyle)
-        assertEquals(1.16f, initial.dockConfig.iconScale, 0.001f)
+        assertEquals(1.19f, initial.dockConfig.iconScale, 0.001f)
+        assertEquals(21, initial.dockConfig.bottomOffsetDp)
         assertEquals(16, initial.dockConfig.dockSpacingDp)
 
         val expectedLengths = mapOf(
-            initial.effectiveMainDockAppearance to 0.76f,
+            initial.effectiveMainDockAppearance to 0.83f,
             initial.effectiveMiniPlayerPillAppearance to 1.00f,
             initial.effectiveMusicControlPillAppearance to 0.69f,
             initial.effectivePlayerControlsAppearance to 1.00f
@@ -407,7 +408,7 @@ class Phase1SyncMusicSelectionAndDefaultsTest {
         assertEquals(AccentPalettePreset.VIOLET_PULSE, reloaded.accentPreset)
         assertFalse(reloaded.dynamicColor)
         assertEquals(AppLauncherIcon.MINIMAL_MATERIAL, reloaded.launcherIcon)
-        assertEquals(0.76f, reloaded.effectiveMainDockAppearance.lengthFraction, 0.001f)
+        assertEquals(0.83f, reloaded.effectiveMainDockAppearance.lengthFraction, 0.001f)
         assertEquals(36, reloaded.effectiveMainDockAppearance.cornerRadiusDp)
         assertEquals(DockSurfaceAppearance.DEFAULT_GLASS_BLUR_DP, reloaded.effectiveMainDockAppearance.glassBlurDp, 0.001f)
     }

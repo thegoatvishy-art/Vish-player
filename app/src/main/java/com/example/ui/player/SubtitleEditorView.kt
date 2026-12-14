@@ -28,6 +28,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -292,7 +293,7 @@ fun SubtitleEditorView(
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     SubtitleFontWeight.entries.forEach { weight ->
@@ -311,10 +312,12 @@ fun SubtitleEditorView(
                         ) {
                             Text(
                                 text = when (weight) {
-                                    SubtitleFontWeight.REGULAR -> "Reg"
-                                    SubtitleFontWeight.MEDIUM -> "Med"
-                                    SubtitleFontWeight.SEMI_BOLD -> "Semi"
-                                    SubtitleFontWeight.BOLD -> "Bold"
+                                    SubtitleFontWeight.EXTRA_LIGHT -> "200"
+                                    SubtitleFontWeight.LIGHT -> "300"
+                                    SubtitleFontWeight.REGULAR -> "400"
+                                    SubtitleFontWeight.MEDIUM -> "500"
+                                    SubtitleFontWeight.SEMI_BOLD -> "600"
+                                    SubtitleFontWeight.BOLD -> "700"
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 10.sp,
@@ -373,58 +376,60 @@ fun SubtitleEditorView(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("subtitle_editor_active_font")
                 )
-                if (discoveredFonts.isNotEmpty()) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                val availableFonts = remember(discoveredFonts) {
+                    com.example.player.SubtitleFontScanner.withBuiltInFonts(discoveredFonts)
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    val isDefault = style.customFontUri.isNullOrBlank()
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (isDefault) primary else panelInk.chipBg)
+                            .clickable(role = Role.RadioButton) {
+                                onUpdateStyle(style.copy(customFontUri = null, customFontName = null))
+                            }
+                            .padding(horizontal = 10.dp)
+                            .testTag("subtitle_editor_font_default")
                     ) {
-                        val isDefault = style.customFontUri.isNullOrBlank()
+                        Text(
+                            text = "Default",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isDefault) onPrimary else panelInk.primaryText.copy(alpha = 0.85f)
+                        )
+                    }
+                    availableFonts.forEach { font ->
+                        val selected = style.customFontUri == font.uri
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .height(30.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(if (isDefault) primary else panelInk.chipBg)
+                                .background(if (selected) primary else panelInk.chipBg)
                                 .clickable(role = Role.RadioButton) {
-                                    onUpdateStyle(style.copy(customFontUri = null, customFontName = null))
+                                    onUpdateStyle(
+                                        style.copy(
+                                            customFontUri = font.uri,
+                                            customFontName = font.displayName
+                                        )
+                                    )
                                 }
                                 .padding(horizontal = 10.dp)
-                                .testTag("subtitle_editor_font_default")
+                                .testTag("subtitle_editor_font_${font.displayName.lowercase().replace(' ', '_')}")
                         ) {
                             Text(
-                                text = "Default",
+                                text = font.displayName,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isDefault) onPrimary else panelInk.primaryText.copy(alpha = 0.85f)
+                                color = if (selected) onPrimary else panelInk.primaryText.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        }
-                        discoveredFonts.forEach { font ->
-                            val selected = style.customFontUri == font.uri
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .height(30.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(if (selected) primary else panelInk.chipBg)
-                                    .clickable(role = Role.RadioButton) {
-                                        onUpdateStyle(
-                                            style.copy(
-                                                customFontUri = font.uri,
-                                                customFontName = font.displayName
-                                            )
-                                        )
-                                    }
-                                    .padding(horizontal = 10.dp)
-                            ) {
-                                Text(
-                                    text = font.displayName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (selected) onPrimary else panelInk.primaryText.copy(alpha = 0.85f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
                         }
                     }
                 }

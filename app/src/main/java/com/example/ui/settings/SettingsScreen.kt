@@ -822,7 +822,7 @@ internal fun rememberLook1CanvasColor(backgroundColorIntensity: Float): Color {
 }
 
 @Composable
-private fun rememberLook1HeroTileColors(colorIntensity: Float): ExpressiveTileColors {
+internal fun rememberLook1HeroTileColors(colorIntensity: Float): ExpressiveTileColors {
     val scheme = MaterialTheme.colorScheme
     val isAmoled = LocalIsAmoledBlack.current
     val isDark = isAmoled || scheme.background.luminance() < 0.35f
@@ -863,7 +863,7 @@ private fun rememberLook1HeroTileColors(colorIntensity: Float): ExpressiveTileCo
 }
 
 @Composable
-private fun rememberLook1StandardTileColors(colorIntensity: Float): ExpressiveTileColors {
+internal fun rememberLook1StandardTileColors(colorIntensity: Float): ExpressiveTileColors {
     val scheme = MaterialTheme.colorScheme
     val isAmoled = LocalIsAmoledBlack.current
     val isDark = isAmoled || scheme.background.luminance() < 0.35f

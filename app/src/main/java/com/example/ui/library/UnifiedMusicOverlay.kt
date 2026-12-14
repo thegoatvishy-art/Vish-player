@@ -38,6 +38,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.layout.boundsInRoot
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.data.local.PlayerPreferences
 import com.example.data.model.DockSearchButtonStyle
+import com.example.data.model.DockVisualStyle
 import com.example.data.model.PopupBackgroundStyle
 import com.example.data.model.PopupPlayerConfig
 import com.example.data.model.PopupSizePreset
@@ -520,25 +522,31 @@ fun UnifiedMusicOverlayHost(
     }
 
     val isAmoledBlack = LocalIsAmoledBlack.current
+    val isMiniGlass = preferences.effectiveMiniPlayerPillAppearance.normalized().style == DockVisualStyle.GLASS
+    val isLightTheme = !isAmoledBlack &&
+        androidx.core.graphics.ColorUtils.calculateLuminance(MaterialTheme.colorScheme.background.toArgb()) > 0.5
     val hasArtPalette = preferences.popupPlayerConfig.backgroundStyle == PopupBackgroundStyle.ARTWORK_TINT &&
         preferences.dynamicArtworkBackground &&
         palette.dominantArgb != null
+    val useDarkArtworkCard = hasArtPalette && !(isMiniGlass && isLightTheme)
     val miniBgColor = when {
         preferences.popupPlayerConfig.backgroundStyle == PopupBackgroundStyle.HIGH_CONTRAST -> {
             MaterialTheme.colorScheme.inverseSurface
         }
-        hasArtPalette -> ArtworkColorExtractor.darken(
+        useDarkArtworkCard -> ArtworkColorExtractor.darken(
             palette.darkSurfaceColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-            factor = 0.16f
+            factor = 0.24f
         )
-        isAmoledBlack -> AmoledBlack
+        isAmoledBlack -> Color(0xFF14161A)
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val miniContentColor = when {
         preferences.popupPlayerConfig.backgroundStyle == PopupBackgroundStyle.HIGH_CONTRAST -> {
             MaterialTheme.colorScheme.inverseOnSurface
         }
-        hasArtPalette -> Color.White
+        isMiniGlass && isLightTheme -> Color(0xFF12151C)
+        isMiniGlass -> Color.White
+        useDarkArtworkCard -> Color.White
         else -> MaterialTheme.colorScheme.onSurface
     }
     val fullTopBg = if (preferences.dynamicArtworkBackground && palette.darkSurfaceArgb != null) {

@@ -523,7 +523,14 @@ fun VideoPlayerScreen(
     val inactiveControlIconTint = com.example.ui.components.resolveVideoControlIconTint(
         isActive = false,
         isGlass = controlsVisuals.isGlass,
-        materialOpacity = controlsTuning.materialOpacity
+        materialOpacity = controlsTuning.materialOpacity,
+        surfaceBaseColor = controlsVisuals.containerColor
+    )
+    val activeControlIconTint = com.example.ui.components.resolveVideoControlIconTint(
+        isActive = true,
+        isGlass = controlsVisuals.isGlass,
+        materialOpacity = controlsTuning.materialOpacity,
+        surfaceBaseColor = controlsVisuals.containerColor
     )
     val controlsPillCornerDp = (controlsAppearance.cornerRadiusDp * 0.58f).coerceIn(10f, 22f).dp
     val controlsBarCornerDp = controlsAppearance.cornerRadiusDp.dp
@@ -922,7 +929,7 @@ fun VideoPlayerScreen(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = stringResource(R.string.action_back),
                         tint = inactiveControlIconTint,
-                        activeTint = MaterialTheme.colorScheme.primary,
+                        activeTint = activeControlIconTint,
                         buttonSize = topLeftBtnSize,
                         iconSize = topLeftIconSize,
                         m3ContainerColor = m3ControlGrayBg,
@@ -1025,6 +1032,7 @@ fun VideoPlayerScreen(
                                             buttonSize = topRightBtnSize,
                                             reducedMotion = controlsReducedMotion,
                                             insideGlassBar = false,
+                                            isSheetActive = activeSheet == PlayerSheetType.DECODER,
                                             testTag = "player_decoder_button"
                                         )
                                     }
@@ -1035,7 +1043,7 @@ fun VideoPlayerScreen(
                                         contentDescription = "Playback speed",
                                         isActive = kotlin.math.abs(uiState.playbackSpeed - 1.0f) >= 0.02f,
                                         tint = inactiveControlIconTint,
-                                        activeTint = MaterialTheme.colorScheme.primary,
+                                        activeTint = activeControlIconTint,
                                         buttonSize = topRightBtnSize,
                                         iconSize = topRightIconSize,
                                         m3ContainerColor = m3ControlGrayBg,
@@ -1059,7 +1067,7 @@ fun VideoPlayerScreen(
                                             icon = VishIcons.PictureInPictureAlt,
                                             contentDescription = "Picture-in-Picture",
                                             tint = inactiveControlIconTint,
-                                            activeTint = MaterialTheme.colorScheme.primary,
+                                            activeTint = activeControlIconTint,
                                             buttonSize = topRightBtnSize,
                                             iconSize = topRightIconSize,
                                             m3ContainerColor = m3ControlGrayBg,
@@ -1084,7 +1092,7 @@ fun VideoPlayerScreen(
                                         contentDescription = stringResource(R.string.player_audio),
                                         isActive = uiState.externalAudioUri != null,
                                         tint = inactiveControlIconTint,
-                                        activeTint = MaterialTheme.colorScheme.primary,
+                                        activeTint = activeControlIconTint,
                                         buttonSize = topRightBtnSize,
                                         iconSize = topRightIconSize,
                                         m3ContainerColor = m3ControlGrayBg,
@@ -1108,7 +1116,7 @@ fun VideoPlayerScreen(
                                         contentDescription = stringResource(R.string.player_subtitles),
                                         isActive = uiState.hasAnyActiveSubtitle,
                                         tint = inactiveControlIconTint,
-                                        activeTint = MaterialTheme.colorScheme.primary,
+                                        activeTint = activeControlIconTint,
                                         buttonSize = topRightBtnSize,
                                         iconSize = topRightIconSize,
                                         m3ContainerColor = m3ControlGrayBg,
@@ -1132,7 +1140,7 @@ fun VideoPlayerScreen(
                                         contentDescription = stringResource(R.string.player_more),
                                         isActive = activeSheet == PlayerSheetType.MORE,
                                         tint = inactiveControlIconTint,
-                                        activeTint = MaterialTheme.colorScheme.primary,
+                                        activeTint = activeControlIconTint,
                                         buttonSize = topRightBtnSize,
                                         iconSize = topRightIconSize,
                                         m3ContainerColor = m3ControlGrayBg,
@@ -1709,6 +1717,7 @@ fun VideoPlayerScreen(
             controlsAppearance = playerWindowsAppearance,
             controlsVisuals = playerWindowsVisuals,
             reducedMotion = controlsReducedMotion,
+            isPlayerControlsGlass = controlsVisuals.isGlass,
             onToggleVideoGlassUi = { enabled ->
                 playerViewModel.setVideoControlsGlassEnabled(enabled)
                 bumpInteraction()

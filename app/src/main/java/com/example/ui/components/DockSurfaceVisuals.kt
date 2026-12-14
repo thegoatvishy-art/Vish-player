@@ -106,8 +106,8 @@ fun rememberVideoPanelInkColors(
                 sectionCardBg = cardBg,
                 chipBg = Color(0xFF0F172A).copy(alpha = 0.09f),
                 inputBg = Color(0xFF0F172A).copy(alpha = 0.07f),
-                dividerColor = Color(0xFF0F172A).copy(alpha = 0.12f),
-                sliderInactiveTrack = Color(0xFF0F172A).copy(alpha = 0.18f)
+                dividerColor = Color(0xFF0F172A).copy(alpha = 0.14f),
+                sliderInactiveTrack = Color(0xFF0F172A).copy(alpha = 0.24f)
             )
         } else {
             val cardBg = if (isGlass) {
@@ -131,8 +131,8 @@ fun rememberVideoPanelInkColors(
                 sectionCardBg = cardBg,
                 chipBg = Color.White.copy(alpha = 0.10f),
                 inputBg = Color.Black.copy(alpha = 0.28f),
-                dividerColor = Color.White.copy(alpha = 0.14f),
-                sliderInactiveTrack = Color.White.copy(alpha = 0.22f)
+                dividerColor = Color.White.copy(alpha = 0.16f),
+                sliderInactiveTrack = Color.White.copy(alpha = 0.28f)
             )
         }
     }
@@ -152,22 +152,33 @@ fun resolveVideoControlIconTint(
     val scheme = MaterialTheme.colorScheme
     val isAmoledBlack = LocalIsAmoledBlack.current
     val isLightTheme = !isAmoledBlack && scheme.background.luminance() > 0.5f
-    if (isActive) return scheme.primary
+    val tuning = LocalVideoControlsAppearanceTuning.current
     val useDarkInkOnLightMaterial = !isGlass &&
         isLightTheme &&
         materialOpacity >= 0.24f
     val useDarkInkOnLightGlass = isGlass &&
         isLightTheme &&
-        (LocalVideoControlsAppearanceTuning.current.liquidTransparency < 0.68f ||
-            LocalVideoControlsAppearanceTuning.current.liquidFrost > 0.45f)
+        (tuning.liquidTransparency < 0.72f || tuning.liquidFrost >= 0.35f)
     val useDarkInkOnBrightOpaqueMaterial = !isGlass &&
         materialOpacity >= 0.72f &&
         surfaceBaseColor.luminance() > 0.56f
+    val isBrightButtonSurface = useDarkInkOnLightMaterial || useDarkInkOnLightGlass || useDarkInkOnBrightOpaqueMaterial
+
+    if (isActive) {
+        return if (isBrightButtonSurface && scheme.primary.luminance() > 0.72f) {
+            lerp(scheme.primary, Color(0xFF14171E), 0.32f)
+        } else if (!isBrightButtonSurface && scheme.primary.luminance() < 0.22f) {
+            lerp(scheme.primary, Color.White, 0.35f)
+        } else {
+            scheme.primary
+        }
+    }
+
     return when {
-        useDarkInkOnLightMaterial || useDarkInkOnLightGlass || useDarkInkOnBrightOpaqueMaterial ->
-            lerp(Color(0xFF14171E), scheme.primary, 0.12f)
-        isGlass -> lerp(Color.White, scheme.primary, 0.24f)
-        else -> lerp(Color.White, scheme.primary, 0.18f)
+        isBrightButtonSurface -> lerp(scheme.onSurface, Color(0xFF14171E), 0.35f)
+        isAmoledBlack -> lerp(Color.White, scheme.onSurface, 0.25f)
+        isGlass -> lerp(Color.White, scheme.primary, 0.18f)
+        else -> lerp(scheme.onSurface, Color.White, 0.40f)
     }
 }
 
@@ -394,14 +405,15 @@ fun rememberDockResolvedVisuals(
     val effectiveGlassOpacity = if (kotlin.math.abs(glassConfig.backdropOpacity - LiquidGlassConfig.DEFAULT_BACKDROP_OPACITY) < 0.005f) {
         norm.opacity
     } else {
-        val opacityScale = glassConfig.backdropOpacity / LiquidGlassConfig.DEFAULT_BACKDROP_OPACITY
-        (norm.opacity * opacityScale).coerceIn(DockSurfaceAppearance.MIN_OPACITY, DockSurfaceAppearance.MAX_OPACITY)
+        (norm.opacity * glassConfig.backdropOpacity)
+            .coerceIn(DockSurfaceAppearance.MIN_OPACITY, DockSurfaceAppearance.MAX_OPACITY)
     }
     val effectiveBlurDp = if (kotlin.math.abs(glassConfig.frost - LiquidGlassConfig.DEFAULT_FROST) < 0.05f) {
         norm.glassBlurDp
     } else {
-        val blurScale = glassConfig.frost / LiquidGlassConfig.DEFAULT_FROST
-        (norm.glassBlurDp * blurScale).coerceIn(DockSurfaceAppearance.MIN_BLUR_DP, DockSurfaceAppearance.MAX_BLUR_DP)
+        val frostFraction = (glassConfig.frost / LiquidGlassConfig.MAX_FROST).coerceIn(0f, 1f)
+        (norm.glassBlurDp * frostFraction)
+            .coerceIn(DockSurfaceAppearance.MIN_BLUR_DP, DockSurfaceAppearance.MAX_BLUR_DP)
     }
 
     // Normalized slider position across MIN_OPACITY (0.35) .. MAX_OPACITY (1.0) so dragging

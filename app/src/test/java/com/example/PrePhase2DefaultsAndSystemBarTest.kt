@@ -149,12 +149,13 @@ class PrePhase2DefaultsAndSystemBarTest {
         val prefs = repo.initializeAndReadBlocking()
 
         assertEquals(DockPillStyle.SOFT_CAPSULE, prefs.dockConfig.pillStyle)
-        assertEquals(1.16f, prefs.dockConfig.iconScale, 0.001f)
+        assertEquals(1.19f, prefs.dockConfig.iconScale, 0.001f)
+        assertEquals(21, prefs.dockConfig.bottomOffsetDp)
         assertEquals(16, prefs.dockConfig.dockSpacingDp)
 
         assertEquals(DockVisualStyle.MATERIAL_3, prefs.effectiveMainDockAppearance.style)
         assertEquals(1.00f, prefs.effectiveMainDockAppearance.opacity, 0.001f)
-        assertEquals(0.76f, prefs.effectiveMainDockAppearance.lengthFraction, 0.001f)
+        assertEquals(0.83f, prefs.effectiveMainDockAppearance.lengthFraction, 0.001f)
         assertEquals(36, prefs.effectiveMainDockAppearance.cornerRadiusDp)
 
         assertEquals(DockVisualStyle.MATERIAL_3, prefs.effectiveMiniPlayerPillAppearance.style)
