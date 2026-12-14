@@ -162,6 +162,7 @@
     <string name="settings_search_hint">Search settings…</string>
     <string name="settings_search_empty">No matching settings found</string>
     <string name="settings_hold_tip">Touch and hold any setting to learn what it does</string>
+    <string name="settings_dev_notice_message">VISH PLAYER is currently under active development. You may encounter occasional bugs or unexpected behavior. Thank you for your understanding.</string>
     <string name="settings_appearance_section">Appearance</string>
     <string name="settings_theme_mode">App Theme</string>
     <string name="settings_theme_light_desc">Crisp bright surfaces</string>
@@ -202,6 +203,18 @@
     <string name="coffee_cta">Open Buy Me a Coffee</string>
     <string name="coffee_unavailable_title">Donation link unavailable</string>
     <string name="coffee_unavailable_body">No active support URL is configured for this build right now.</string>
+    <string name="upi_section_title">UPI — Support VISH PLAYER</string>
+    <string name="upi_india_badge">For Indian users</string>
+    <string name="upi_section_subtitle">Scan the QR code with any UPI app or pay directly using the UPI ID below.</string>
+    <string name="upi_account_holder_label">Account Holder</string>
+    <string name="upi_account_holder_name">Vikas Kumar Meena</string>
+    <string name="upi_id_label">UPI ID</string>
+    <string name="upi_id_value">thegoatvishy@ybl</string>
+    <string name="upi_copy_button">Copy UPI ID</string>
+    <string name="upi_copied_feedback">UPI ID copied</string>
+    <string name="upi_pay_button">Pay using UPI</string>
+    <string name="upi_qr_desc">UPI QR code to support VISH PLAYER</string>
+    <string name="upi_no_app_feedback">No UPI app found on this device. Scan the QR code or copy the UPI ID instead.</string>
 
     <!-- Music & Lyrics -->
     <string name="music_tab_favorites">Favorites</string>

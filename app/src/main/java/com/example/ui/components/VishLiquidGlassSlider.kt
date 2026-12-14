@@ -274,6 +274,7 @@ fun VishLiquidGlassSlider(
                     ) {
                         when (seekBarStyle) {
                             VideoSeekBarStyle.WAVY -> {
+                                val reusableWavePath = remember { Path() }
                                 Canvas(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -301,17 +302,17 @@ fun VishLiquidGlassSlider(
                                         )
                                     }
                                     if (activeX > 2f) {
-                                        val wavePath = Path()
+                                        reusableWavePath.rewind()
                                         val amp = 3.0.dp.toPx()
                                         val wavelength = 14.dp.toPx()
                                         val count = (activeX / 2.5f).toInt().coerceAtLeast(8)
                                         for (i in 0..count) {
                                             val x = activeX * i / count
                                             val y = cy + sin((x / wavelength) * 2.0 * PI).toFloat() * amp
-                                            if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
+                                            if (i == 0) reusableWavePath.moveTo(x, y) else reusableWavePath.lineTo(x, y)
                                         }
                                         drawPath(
-                                            path = wavePath,
+                                            path = reusableWavePath,
                                             color = accentColor,
                                             style = Stroke(width = trackStroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
                                         )

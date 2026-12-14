@@ -294,6 +294,16 @@ fun SettingsScreen(
                         val hasUpdate = updateUiState.status == UpdateCheckStatus.UPDATE_AVAILABLE
                         val rowWidthModifier = Modifier.fillMaxWidth(widthScale)
 
+                        // Subtle active-development notice banner at top of Settings
+                        item(key = "settings_dev_notice") {
+                            SettingsDevelopmentNoticeBanner(
+                                globalAppearanceMode = prefs.globalAppearanceMode,
+                                cornerRadiusDp = cardCornerDp.coerceIn(14.dp, 22.dp),
+                                surfaceTint = standardCardColors.containerTop,
+                                modifier = rowWidthModifier
+                            )
+                        }
+
                         // SECTION 1: UI & Appearance
                         item(key = "section_ui_appearance") {
                             ExpressiveSettingsSectionHeader(
@@ -1337,6 +1347,76 @@ internal fun SettingsFloatingSearchDock(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsDevelopmentNoticeBanner(
+    globalAppearanceMode: GlobalAppearanceMode,
+    cornerRadiusDp: Dp,
+    surfaceTint: Color,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isAmoled = LocalIsAmoledBlack.current
+    val isDark = isAmoled || scheme.background.luminance() < 0.35f
+    val isGlass = globalAppearanceMode == GlobalAppearanceMode.GLASS
+    val shape = RoundedCornerShape(cornerRadiusDp)
+
+    val containerColor = when {
+        isGlass && isDark -> lerp(surfaceTint, scheme.primaryContainer, 0.22f).copy(alpha = 0.64f)
+        isGlass -> lerp(Color.White, scheme.primaryContainer, 0.28f).copy(alpha = 0.72f)
+        isAmoled -> lerp(Color(0xFF141618), scheme.primaryContainer, 0.18f)
+        isDark -> lerp(surfaceTint, scheme.primaryContainer, 0.20f)
+        else -> lerp(surfaceTint, scheme.primaryContainer, 0.22f)
+    }
+    val borderStroke = if (isGlass) {
+        androidx.compose.foundation.BorderStroke(
+            width = 0.8.dp,
+            color = if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.65f)
+        )
+    } else if (isAmoled) {
+        androidx.compose.foundation.BorderStroke(
+            width = 0.7.dp,
+            color = scheme.outlineVariant.copy(alpha = 0.38f)
+        )
+    } else {
+        null
+    }
+
+    Surface(
+        shape = shape,
+        color = containerColor,
+        border = borderStroke,
+        modifier = modifier.testTag("settings_development_notice_banner")
+    ) {
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = VishIcons.Info,
+                contentDescription = null,
+                tint = scheme.primary.copy(alpha = 0.85f),
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .size(15.dp)
+            )
+            Text(
+                text = stringResource(R.string.settings_dev_notice_message),
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp
+                ),
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("settings_development_notice_text")
+            )
         }
     }
 }

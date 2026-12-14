@@ -1,5 +1,8 @@
 package com.example.ui.settings
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -40,9 +43,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -72,11 +79,26 @@ private const val CREATOR_INSTAGRAM_URL = "https://www.instagram.com/vishuuuu_68
 private const val CREATOR_GITHUB_URL = "https://github.com/thegoatvishy-art"
 private const val BUY_ME_A_COFFEE_URL = "https://buymeacoffee.com/Thegoatvishy"
 
+internal const val UPI_SUPPORT_ID = "thegoatvishy@ybl"
+internal const val UPI_ACCOUNT_HOLDER_NAME = "Vikas Kumar Meena"
+
 internal fun isValidSupportUrl(url: String): Boolean {
     val trimmed = url.trim()
     return trimmed.startsWith("https://", ignoreCase = true) &&
         trimmed.removePrefix("https://").substringBefore('/').isNotBlank()
 }
+
+internal fun buildUpiPaymentUri(
+    upiId: String = UPI_SUPPORT_ID,
+    payeeName: String = UPI_ACCOUNT_HOLDER_NAME
+): String = Uri.Builder()
+    .scheme("upi")
+    .authority("pay")
+    .appendQueryParameter("pa", upiId)
+    .appendQueryParameter("pn", payeeName)
+    .appendQueryParameter("cu", "INR")
+    .build()
+    .toString()
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -786,6 +808,224 @@ fun BuyMeACoffeeScreen(
                         }
                     }
                 }
+
+                item(key = "upi_support_card") {
+                    UpiSupportSectionCard(context = context)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpiSupportSectionCard(context: Context) {
+    var copiedUpiId by remember { mutableStateOf(false) }
+    var noUpiAppNotice by remember { mutableStateOf(false) }
+    val upiId = stringResource(R.string.upi_id_value)
+    val accountHolder = stringResource(R.string.upi_account_holder_name)
+    val payChooserTitle = stringResource(R.string.upi_pay_button)
+
+    Surface(
+        color = settingsCardContainerColor(),
+        shape = RoundedCornerShape(28.dp),
+        border = null,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("upi_support_section")
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 24.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.upi_section_title),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(
+                        text = stringResource(R.string.upi_india_badge),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.upi_section_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // Crisp, scannable QR code container with consistent high-contrast quiet zone
+            Surface(
+                color = Color(0xFF0A0A0A),
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                ),
+                modifier = Modifier.padding(vertical = 2.dp)
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.upi_qr_support),
+                    contentDescription = stringResource(R.string.upi_qr_desc),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .padding(10.dp)
+                        .size(216.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .testTag("upi_qr_image")
+                )
+            }
+
+            // Account Holder & UPI ID details
+            Surface(
+                color = settingsNestedContainerColor(),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(R.string.upi_account_holder_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = accountHolder,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("upi_account_holder_name")
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(R.string.upi_id_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = upiId,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("upi_id_text")
+                        )
+                    }
+                }
+            }
+
+            // Action buttons: Copy UPI ID + Pay using UPI
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        copyTextToClipboard(context, label = "VISH PLAYER UPI ID", value = upiId)
+                        copiedUpiId = true
+                        noUpiAppNotice = false
+                    },
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("upi_copy_button")
+                ) {
+                    Icon(
+                        imageVector = if (copiedUpiId) VishIcons.CheckCircle else VishIcons.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (copiedUpiId) {
+                            stringResource(R.string.upi_copied_feedback)
+                        } else {
+                            stringResource(R.string.upi_copy_button)
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        val launched = launchUpiPaymentIntent(
+                            context = context,
+                            upiUri = buildUpiPaymentUri(upiId = upiId, payeeName = accountHolder),
+                            chooserTitle = payChooserTitle
+                        )
+                        noUpiAppNotice = !launched
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("upi_pay_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.upi_pay_button),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = VishIcons.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            if (noUpiAppNotice) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("upi_no_app_notice")
+                ) {
+                    Text(
+                        text = stringResource(R.string.upi_no_app_feedback),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
             }
         }
     }
@@ -891,6 +1131,38 @@ private fun ExternalSocialCard(
                 tint = MaterialTheme.colorScheme.primary
             )
         }
+    }
+}
+
+private fun copyTextToClipboard(context: Context, label: String, value: String) {
+    try {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText(label, value))
+    } catch (_: Exception) {
+    }
+}
+
+internal fun launchUpiPaymentIntent(
+    context: Context,
+    upiUri: String = buildUpiPaymentUri(),
+    chooserTitle: String = "Pay using UPI"
+): Boolean {
+    return try {
+        val upiIntent = Intent(Intent.ACTION_VIEW, Uri.parse(upiUri))
+        val hasUpiApp = upiIntent.resolveActivity(context.packageManager) != null
+        if (!hasUpiApp) {
+            false
+        } else {
+            val chooser = Intent.createChooser(upiIntent, chooserTitle).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            true
+        }
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: Exception) {
+        false
     }
 }
 

@@ -484,10 +484,16 @@ class SettingsCorrectionAndCustomSeekBarTest {
             viewModel.setSettingsCardsCornerRadiusDp(16)
             viewModel.setSettingsCardColorIntensity(0.85f)
             withTimeout(5_000) {
-                while (
-                    viewModel.uiState.value.preferences.settingsCardWidthScale > 0.86f ||
-                    kotlin.math.abs(viewModel.uiState.value.preferences.settingsCardColorIntensity - 0.85f) > 0.01f
-                ) {
+                while (true) {
+                    val current = repo.preferencesFlow.first()
+                    if (
+                        kotlin.math.abs(current.settingsCardHeightScale - 1.20f) <= 0.01f &&
+                        kotlin.math.abs(current.settingsCardWidthScale - 0.84f) <= 0.01f &&
+                        current.settingsCardsCornerRadiusDp == 16 &&
+                        kotlin.math.abs(current.settingsCardColorIntensity - 0.85f) <= 0.01f
+                    ) {
+                        break
+                    }
                     Shadows.shadowOf(Looper.getMainLooper()).idle()
                     delay(20)
                 }

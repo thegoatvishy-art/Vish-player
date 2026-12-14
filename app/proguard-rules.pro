@@ -25,3 +25,24 @@
 -keep interface org.videolan.libvlc.** { *; }
 -dontwarn org.videolan.libvlc.**
 
+# Preserve kotlinx.serialization models, companions, and serializers (Settings backup/restore & Navigation routes)
+-keepattributes *Annotation*, InnerClasses
+-keep,includedescriptorclasses class com.example.**$$serializer { *; }
+-keepclassmembers class com.example.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.example.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-if @kotlinx.serialization.Serializable class com.example.**
+-keepclassmembers class <1> {
+    static <1>$Companion Companion;
+}
+
+# Strip verbose and debug android.util.Log calls in release builds (preserves warnings, errors, and VishDiagnosticsLogger)
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}
+
+

@@ -93,14 +93,16 @@ fun DrawScope.drawLiquidPillLensThumb(
     widthPx: Float,
     heightPx: Float,
     accentColor: Color,
-    dragProgress: Float = 0f
+    dragProgress: Float = 0f,
+    scratchPath: Path? = null
 ) {
     val lift = dragProgress.coerceIn(0f, 1f)
     val left = centerX - widthPx * 0.5f
     val top = centerY - heightPx * 0.5f
     val radius = heightPx * 0.5f
     val corner = CornerRadius(radius, radius)
-    val pillPath = Path().apply {
+    val pillPath = (scratchPath ?: Path()).apply {
+        rewind()
         addRoundRect(
             RoundRect(
                 left = left,
@@ -193,7 +195,9 @@ fun DrawScope.drawCustomSeekBarTrack(
     wavePhase: Float = 0f,
     dragProgress: Float = 0f,
     horizontalPaddingPx: Float = 10.dp.toPx(),
-    isLiquidGlass: Boolean = false
+    isLiquidGlass: Boolean = false,
+    scratchTrackPath: Path? = null,
+    scratchThumbPath: Path? = null
 ) {
     val clampedFrac = fraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
     val clampedBuf = bufferedFraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
@@ -341,7 +345,8 @@ fun DrawScope.drawCustomSeekBarTrack(
                     widthPx = lensW,
                     heightPx = lensH,
                     accentColor = activeColor,
-                    dragProgress = dragProgress
+                    dragProgress = dragProgress,
+                    scratchPath = scratchThumbPath
                 )
             } else {
                 drawRoundRect(
@@ -378,7 +383,8 @@ fun DrawScope.drawCustomSeekBarTrack(
             val activeW = (activeX - left).coerceAtLeast(0f)
             if (activeW > 0.5f) {
                 val rightR = if (clampedFrac >= 0.99f) trackH * 0.5f else 1.5.dp.toPx()
-                val activePath = Path().apply {
+                val activePath = (scratchTrackPath ?: Path()).apply {
+                    rewind()
                     addRoundRect(
                         RoundRect(
                             left = left,
@@ -404,7 +410,8 @@ fun DrawScope.drawCustomSeekBarTrack(
                     widthPx = lensW,
                     heightPx = lensH,
                     accentColor = activeColor,
-                    dragProgress = dragProgress
+                    dragProgress = dragProgress,
+                    scratchPath = scratchThumbPath
                 )
             }
         }
@@ -436,7 +443,7 @@ fun DrawScope.drawCustomSeekBarTrack(
             // Genuine sinusoidal wavy active rail to the left of activeX
             val activeLen = (activeX - left).coerceAtLeast(0f)
             if (activeLen > 1f) {
-                val wavePath = Path()
+                val wavePath = (scratchTrackPath ?: Path()).apply { rewind() }
                 val amplitude = (3.1f * (1f - dragProgress * 0.45f)).dp.toPx()
                 val wavelengthPx = 20.dp.toPx()
                 val steps = (activeLen / 2.5f).toInt().coerceIn(10, 140)
@@ -473,7 +480,8 @@ fun DrawScope.drawCustomSeekBarTrack(
                     widthPx = lensW,
                     heightPx = lensH,
                     accentColor = activeColor,
-                    dragProgress = dragProgress
+                    dragProgress = dragProgress,
+                    scratchPath = scratchThumbPath
                 )
             } else {
                 val playheadW = (3.8f + dragProgress * 0.8f).dp.toPx()
@@ -703,6 +711,8 @@ fun VishCustomSeekBar(
             }
             .testTag("custom_seekbar_${style.name.lowercase()}")
     ) {
+        val reusableTrackPath = remember { Path() }
+        val reusableThumbPath = remember { Path() }
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -719,7 +729,9 @@ fun VishCustomSeekBar(
                 wavePhase = wavePhase,
                 dragProgress = dragProgress,
                 horizontalPaddingPx = 10.dp.toPx(),
-                isLiquidGlass = isLiquidGlass
+                isLiquidGlass = isLiquidGlass,
+                scratchTrackPath = reusableTrackPath,
+                scratchThumbPath = reusableThumbPath
             )
         }
     }

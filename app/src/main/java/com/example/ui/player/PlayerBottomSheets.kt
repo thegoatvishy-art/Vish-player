@@ -1056,7 +1056,14 @@ fun PlaybackSpeedBottomSheet(
     onSelectSpeed: (Float) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val presets = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
+    val presets = remember { listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f) }
+    var isDraggingSpeed by remember { mutableStateOf(false) }
+    var sliderSpeed by remember { androidx.compose.runtime.mutableFloatStateOf(currentSpeed.coerceIn(0.25f, 3.0f)) }
+    androidx.compose.runtime.LaunchedEffect(currentSpeed, isDraggingSpeed) {
+        if (!isDraggingSpeed) {
+            sliderSpeed = currentSpeed.coerceIn(0.25f, 3.0f)
+        }
+    }
 
     CompactPlayerDialog(
         title = "Speed  •  ${FormatUtils.formatSpeed(currentSpeed)}",
@@ -1073,15 +1080,26 @@ fun PlaybackSpeedBottomSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Slider(
-                value = currentSpeed,
+                value = sliderSpeed,
                 onValueChange = { raw ->
+                    isDraggingSpeed = true
+                    sliderSpeed = raw.coerceIn(0.25f, 3.0f)
                     val snapped = com.example.player.PlaybackSpeedPolicy.snapSliderSpeed(raw)
                     if (!com.example.player.PlaybackSpeedPolicy.isSameSpeed(snapped, currentSpeed)) {
                         onSelectSpeed(snapped)
                     }
                 },
+                onValueChangeFinished = {
+                    isDraggingSpeed = false
+                    val snapped = com.example.player.PlaybackSpeedPolicy.snapSliderSpeed(sliderSpeed)
+                    sliderSpeed = snapped
+                    if (!com.example.player.PlaybackSpeedPolicy.isSameSpeed(snapped, currentSpeed)) {
+                        onSelectSpeed(snapped)
+                    }
+                },
                 valueRange = 0.25f..3.0f,
-                colors = com.example.ui.components.vishAdaptiveSliderColors()
+                colors = com.example.ui.components.vishAdaptiveSliderColors(),
+                modifier = Modifier.testTag("playback_speed_slider")
             )
 
             val isGlassSpeed = com.example.ui.theme.LocalGlobalAppearanceMode.current ==

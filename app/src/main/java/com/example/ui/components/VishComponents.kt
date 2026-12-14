@@ -143,6 +143,7 @@ object VishImageLoaderProvider {
         }
     }
 
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
     fun clearVideoThumbnailCache(context: Context) {
         val appCtx = context.applicationContext ?: context
         synchronized(this) {

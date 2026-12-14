@@ -115,7 +115,14 @@ android {
       excludes += listOf(
         "/META-INF/{AL2.0,LGPL2.1}",
         "/META-INF/LICENSE*",
-        "/META-INF/NOTICE*"
+        "/META-INF/NOTICE*",
+        "/META-INF/DEPENDENCIES",
+        "/META-INF/INDEX.LIST",
+        "/META-INF/*.version",
+        "/META-INF/proguard/**",
+        "/META-INF/com.android.tools/**",
+        "DebugProbesKt.bin",
+        "kotlin-tooling-metadata.json"
       )
     }
   }

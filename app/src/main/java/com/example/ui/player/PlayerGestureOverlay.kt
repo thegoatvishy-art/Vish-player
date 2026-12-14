@@ -358,32 +358,47 @@ fun PlayerGestureOverlay(
         }
     }
 
+    val maxMusicVolume = remember(audioManager) {
+        audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+    }
+    var lastAppliedVolumeStep by remember { mutableIntStateOf(-1) }
+    var lastAppliedBrightness by remember { mutableFloatStateOf(-1f) }
+
     fun applyBrightness(fraction: Float) {
         val clamped = fraction.coerceIn(0.01f, 1.0f)
         brightnessFraction = clamped
-        activity?.window?.let { win ->
-            val params = win.attributes
-            params.screenBrightness = clamped
-            win.attributes = params
+        val shouldApplyWindow = lastAppliedBrightness < 0f ||
+            abs(clamped - lastAppliedBrightness) >= 0.005f ||
+            clamped <= 0.011f ||
+            clamped >= 0.999f
+        if (shouldApplyWindow) {
+            lastAppliedBrightness = clamped
+            activity?.window?.let { win ->
+                val params = win.attributes
+                params.screenBrightness = clamped
+                win.attributes = params
+            }
         }
     }
 
     fun readCurrentVolume(): Float {
         val am = audioManager ?: return 0.5f
-        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-        return (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+        lastAppliedVolumeStep = cur
+        return (cur.toFloat() / maxMusicVolume.toFloat()).coerceIn(0f, 1f)
     }
 
     fun applyVolume(fraction: Float) {
         val clamped = fraction.coerceIn(0f, 1f)
         volumeFraction = clamped
         val am = audioManager ?: return
-        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val targetStep = (clamped * max).roundToInt().coerceIn(0, max)
-        try {
-            am.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
-        } catch (_: SecurityException) {
+        val targetStep = (clamped * maxMusicVolume).roundToInt().coerceIn(0, maxMusicVolume)
+        if (targetStep != lastAppliedVolumeStep) {
+            lastAppliedVolumeStep = targetStep
+            try {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
+            } catch (_: SecurityException) {
+            }
         }
     }
 

@@ -8,11 +8,15 @@ import android.os.Looper
 import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import com.example.data.local.PlaybackHistoryEntity
 import com.example.data.local.PlayerPreferences
@@ -190,6 +194,27 @@ private data class FolderFilterAndSortKey(
     val minMediaFileSizeBytes: Long
 )
 
+private data class SortedVideoSnapshot(
+    val folders: List<VideoFolder>,
+    val flatVideos: List<VideoItem>,
+    val allDiscovered: List<VideoFolder>,
+    val validFolderIds: Set<String>,
+    val validVideoUris: Set<String>
+)
+
+private data class SortedAudioSnapshot(
+    val audioTracks: List<AudioItem>,
+    val audioFolders: List<AudioFolder>,
+    val validAudioUris: Set<String>
+)
+
+private data class PendingPreferenceWrite(
+    val generation: Long,
+    val applyLocal: (PlayerPreferences) -> PlayerPreferences,
+    val persist: suspend () -> Unit,
+    val job: Job
+)
+
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
@@ -216,6 +241,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private var testAudioOverrideActive: Boolean = false
     private var mediaObserverDebounceJob: Job? = null
     private var audioObserverDebounceJob: Job? = null
+    private val pendingPreferenceWrites = ConcurrentHashMap<String, PendingPreferenceWrite>()
+    private val preferenceWriteGeneration = AtomicLong(0L)
+    private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var lastConfiguredDiagEnabled: Boolean = initialPreferences.diagnosticLoggingEnabled
+    @Volatile
+    private var lastConfiguredDiagFolderUri: String? = initialPreferences.diagnosticLogsFolderUri
+    internal val sliderPersistDebounceMs: Long = 55L
+    internal val sliderPersistExecutionCountForTest = AtomicInteger(0)
 
     private val mediaStoreObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
@@ -322,7 +356,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     key.sortOption,
                     key.sortOrder
                 )
-                Triple(sortedFolders, flatVideos, sortFolders(enrichedAll, SortOption.NAME, SortOrder.ASCENDING))
+                SortedVideoSnapshot(
+                    folders = sortedFolders,
+                    flatVideos = flatVideos,
+                    allDiscovered = sortFolders(enrichedAll, SortOption.NAME, SortOrder.ASCENDING),
+                    validFolderIds = sortedFolders.mapTo(HashSet(sortedFolders.size)) { it.id },
+                    validVideoUris = flatVideos.mapTo(HashSet(flatVideos.size)) { it.uri }
+                )
             }.flowOn(Dispatchers.Default)
 
             val sortedAudioDataFlow = combine(
@@ -357,7 +397,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                     .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-                enrichedAudio to audioFolders
+                SortedAudioSnapshot(
+                    audioTracks = enrichedAudio,
+                    audioFolders = audioFolders,
+                    validAudioUris = enrichedAudio.mapTo(HashSet(enrichedAudio.size)) { it.uri }
+                )
             }.flowOn(Dispatchers.Default)
 
             val auxMetaFlow = combine(
@@ -380,42 +424,48 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 sortedVideoDataFlow,
                 sortedAudioDataFlow,
                 auxMetaFlow
-            ) { videoTriple, audioPair, aux ->
-                val (sortedFolders, flatVideos, allDiscovered) = videoTriple
-                val (enrichedAudio, audioFolders) = audioPair
-                val validFolderIds = sortedFolders.mapTo(HashSet()) { it.id }
-                val validVideoUris = flatVideos.mapTo(HashSet()) { it.uri }
-                val validAudioUris = enrichedAudio.mapTo(HashSet()) { it.uri }
-                Triple(
-                    Triple(sortedFolders, flatVideos, allDiscovered to validFolderIds),
-                    Triple(enrichedAudio, audioFolders, validVideoUris to validAudioUris),
-                    aux
-                )
-            }.collect { (videoTriple, audioTriple, aux) ->
-                com.example.util.VishDiagnosticsLogger.configure(
-                    context = appContext,
-                    enabled = aux.preferences.diagnosticLoggingEnabled,
-                    folderUriString = aux.preferences.diagnosticLogsFolderUri
-                )
-                val (sortedFolders, flatVideos, discoveredAndValid) = videoTriple
-                val (allDiscovered, validFolderIds) = discoveredAndValid
-                val (enrichedAudio, audioFolders, validUrisPair) = audioTriple
-                val (validVideoUris, validAudioUris) = validUrisPair
+            ) { videoSnap, audioSnap, aux ->
+                Triple(videoSnap, audioSnap, aux)
+            }.collect { (videoSnap, audioSnap, aux) ->
+                if (aux.preferences.diagnosticLoggingEnabled != lastConfiguredDiagEnabled ||
+                    aux.preferences.diagnosticLogsFolderUri != lastConfiguredDiagFolderUri
+                ) {
+                    lastConfiguredDiagEnabled = aux.preferences.diagnosticLoggingEnabled
+                    lastConfiguredDiagFolderUri = aux.preferences.diagnosticLogsFolderUri
+                    com.example.util.VishDiagnosticsLogger.configure(
+                        context = appContext,
+                        enabled = aux.preferences.diagnosticLoggingEnabled,
+                        folderUriString = aux.preferences.diagnosticLogsFolderUri
+                    )
+                }
+                val mergedPrefs = applyPendingPreferenceTransforms(aux.preferences)
                 _uiState.update { state ->
                     state.copy(
-                        folders = sortedFolders,
-                        allDiscoveredFolders = allDiscovered,
-                        allVideos = flatVideos,
+                        folders = videoSnap.folders,
+                        allDiscoveredFolders = videoSnap.allDiscovered,
+                        allVideos = videoSnap.flatVideos,
                         recentHistory = aux.recentHistory,
                         safFolders = aux.safFolders,
-                        preferences = aux.preferences,
-                        audioTracks = enrichedAudio,
-                        audioFolders = audioFolders,
+                        preferences = mergedPrefs,
+                        audioTracks = audioSnap.audioTracks,
+                        audioFolders = audioSnap.audioFolders,
                         favouriteUris = aux.favouriteUris,
                         savedStreams = aux.savedStreams,
-                        selectedFolderIds = state.selectedFolderIds.intersect(validFolderIds),
-                        selectedVideoUris = state.selectedVideoUris.intersect(validVideoUris),
-                        selectedAudioUris = state.selectedAudioUris.intersect(validAudioUris)
+                        selectedFolderIds = if (state.selectedFolderIds.isEmpty()) {
+                            state.selectedFolderIds
+                        } else {
+                            state.selectedFolderIds.intersect(videoSnap.validFolderIds)
+                        },
+                        selectedVideoUris = if (state.selectedVideoUris.isEmpty()) {
+                            state.selectedVideoUris
+                        } else {
+                            state.selectedVideoUris.intersect(videoSnap.validVideoUris)
+                        },
+                        selectedAudioUris = if (state.selectedAudioUris.isEmpty()) {
+                            state.selectedAudioUris
+                        } else {
+                            state.selectedAudioUris.intersect(audioSnap.validAudioUris)
+                        }
                     )
                 }
             }
@@ -437,7 +487,88 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         refreshAudioLibrary()
     }
 
+    private fun applyPendingPreferenceTransforms(base: PlayerPreferences): PlayerPreferences {
+        if (pendingPreferenceWrites.isEmpty()) return base
+        var result = base
+        val ordered = pendingPreferenceWrites.values.sortedBy { it.generation }
+        for (entry in ordered) {
+            result = entry.applyLocal(result)
+        }
+        return result
+    }
+
+    private val lastPreferencePersistUptimeMs = ConcurrentHashMap<String, Long>()
+
+    private fun updateContinuousPreference(
+        key: String,
+        applyLocal: (PlayerPreferences) -> PlayerPreferences,
+        persist: suspend () -> Unit
+    ) {
+        val gen = preferenceWriteGeneration.incrementAndGet()
+        _uiState.update { state ->
+            state.copy(preferences = applyLocal(state.preferences))
+        }
+        val nowMs = android.os.SystemClock.uptimeMillis()
+        val lastWriteMs = lastPreferencePersistUptimeMs[key] ?: 0L
+        val shouldPersistImmediately = (nowMs - lastWriteMs) >= sliderPersistDebounceMs
+        if (shouldPersistImmediately) {
+            lastPreferencePersistUptimeMs[key] = nowMs
+        }
+        pendingPreferenceWrites[key]?.job?.cancel()
+        val job = viewModelScope.launch(Dispatchers.IO) {
+            if (!shouldPersistImmediately) {
+                delay(sliderPersistDebounceMs)
+            }
+            try {
+                lastPreferencePersistUptimeMs[key] = android.os.SystemClock.uptimeMillis()
+                sliderPersistExecutionCountForTest.incrementAndGet()
+                persist()
+            } finally {
+                val current = pendingPreferenceWrites[key]
+                if (current != null && current.generation == gen) {
+                    pendingPreferenceWrites.remove(key, current)
+                }
+            }
+        }
+        pendingPreferenceWrites[key] = PendingPreferenceWrite(
+            generation = gen,
+            applyLocal = applyLocal,
+            persist = persist,
+            job = job
+        )
+    }
+
+    private fun cancelPendingPreferenceKeys(vararg keys: String) {
+        for (key in keys) {
+            pendingPreferenceWrites.remove(key)?.job?.cancel()
+            lastPreferencePersistUptimeMs.remove(key)
+        }
+    }
+
+    fun flushPendingPreferenceWrites() {
+        if (pendingPreferenceWrites.isEmpty()) return
+        val snapshot = pendingPreferenceWrites.entries.toList().sortedBy { it.value.generation }
+        val toPersist = mutableListOf<suspend () -> Unit>()
+        for ((key, entry) in snapshot) {
+            if (pendingPreferenceWrites.remove(key, entry)) {
+                entry.job.cancel()
+                toPersist.add(entry.persist)
+            }
+        }
+        if (toPersist.isNotEmpty()) {
+            flushScope.launch {
+                for (persistAction in toPersist) {
+                    runCatching {
+                        sliderPersistExecutionCountForTest.incrementAndGet()
+                        persistAction()
+                    }
+                }
+            }
+        }
+    }
+
     override fun onCleared() {
+        flushPendingPreferenceWrites()
         try {
             appContext.contentResolver.unregisterContentObserver(mediaStoreObserver)
             appContext.contentResolver.unregisterContentObserver(audioStoreObserver)
@@ -1200,11 +1331,21 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setLongPressSpeed(speed: Float) {
-        viewModelScope.launch { prefsRepository.setLongPressSpeed(speed) }
+        val clamped = speed.coerceIn(1.25f, 4.0f)
+        updateContinuousPreference(
+            key = "long_press_speed",
+            applyLocal = { it.copy(longPressSpeed = clamped) },
+            persist = { prefsRepository.setLongPressSpeed(clamped) }
+        )
     }
 
     fun setDoubleTapSeekSec(seconds: Int) {
-        viewModelScope.launch { prefsRepository.setDoubleTapSeekSec(seconds) }
+        val clamped = seconds.coerceIn(5, 60)
+        updateContinuousPreference(
+            key = "double_tap_seek_sec",
+            applyLocal = { it.copy(doubleTapSeekSec = clamped) },
+            persist = { prefsRepository.setDoubleTapSeekSec(clamped) }
+        )
     }
 
     fun setDoubleTapCenterAction(action: DoubleTapCenterAction) {
@@ -1376,7 +1517,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setAccentColorIntensity(intensity: Float) {
-        viewModelScope.launch { prefsRepository.setAccentColorIntensity(intensity) }
+        val clamped = intensity.coerceIn(
+            PlayerPreferences.MIN_ACCENT_COLOR_INTENSITY,
+            PlayerPreferences.MAX_ACCENT_COLOR_INTENSITY
+        )
+        updateContinuousPreference(
+            key = "accent_color_intensity",
+            applyLocal = { it.copy(accentColorIntensity = clamped) },
+            persist = { prefsRepository.setAccentColorIntensity(clamped) }
+        )
     }
 
     fun setDynamicArtworkBackground(enabled: Boolean) {
@@ -1388,10 +1537,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateLiquidGlassConfig(config: LiquidGlassConfig) {
-        viewModelScope.launch { prefsRepository.updateLiquidGlassConfig(config) }
+        val normalized = config.normalized()
+        updateContinuousPreference(
+            key = "liquid_glass_config",
+            applyLocal = { it.copy(liquidGlassConfig = normalized) },
+            persist = { prefsRepository.updateLiquidGlassConfig(normalized) }
+        )
     }
 
     fun resetLiquidGlassConfig() {
+        cancelPendingPreferenceKeys("liquid_glass_config")
         viewModelScope.launch { prefsRepository.resetLiquidGlassConfig() }
     }
 
@@ -1400,7 +1555,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setNewVideoLabelDays(days: Int) {
-        viewModelScope.launch { prefsRepository.setNewVideoLabelDays(days) }
+        val clamped = days.coerceIn(1, 30)
+        updateContinuousPreference(
+            key = "new_video_label_days",
+            applyLocal = { it.copy(newVideoLabelDays = clamped) },
+            persist = { prefsRepository.setNewVideoLabelDays(clamped) }
+        )
     }
 
     fun setShowVideoThumbnails(enabled: Boolean) {
@@ -1485,18 +1645,32 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateGestureConfig(config: GestureSettingsConfig) {
-        viewModelScope.launch { prefsRepository.updateGestureConfig(config) }
+        updateContinuousPreference(
+            key = "gesture_config",
+            applyLocal = { it.copy(gestureConfig = config) },
+            persist = { prefsRepository.updateGestureConfig(config) }
+        )
     }
 
     fun updateDockConfig(config: DockCustomizationConfig) {
-        viewModelScope.launch { prefsRepository.updateDockConfig(config) }
+        updateContinuousPreference(
+            key = "dock_config",
+            applyLocal = { it.copy(dockConfig = config) },
+            persist = { prefsRepository.updateDockConfig(config) }
+        )
     }
 
     fun updateSettingsSearchDockConfig(config: SettingsSearchDockConfig) {
-        viewModelScope.launch { prefsRepository.updateSettingsSearchDockConfig(config) }
+        val normalized = config.normalized()
+        updateContinuousPreference(
+            key = "settings_search_dock_config",
+            applyLocal = { it.copy(settingsSearchDockConfig = normalized) },
+            persist = { prefsRepository.updateSettingsSearchDockConfig(normalized) }
+        )
     }
 
     fun resetSettingsSearchDockConfig() {
+        cancelPendingPreferenceKeys("settings_search_dock_config")
         viewModelScope.launch { prefsRepository.resetSettingsSearchDockConfig() }
     }
 
@@ -1505,38 +1679,70 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resetDockCustomization() {
+        cancelPendingPreferenceKeys("dock_config", "main_dock_appearance", "dock_corner_radius")
         viewModelScope.launch { prefsRepository.resetMainDockSettings() }
     }
 
     fun updateMainDockAppearance(appearance: DockSurfaceAppearance) {
-        viewModelScope.launch { prefsRepository.updateMainDockAppearance(appearance) }
+        val normalized = appearance.normalized()
+        updateContinuousPreference(
+            key = "main_dock_appearance",
+            applyLocal = { it.copy(mainDockAppearance = normalized) },
+            persist = { prefsRepository.updateMainDockAppearance(normalized) }
+        )
     }
 
     fun updateMusicControlPillAppearance(appearance: DockSurfaceAppearance) {
-        viewModelScope.launch { prefsRepository.updateMusicControlPillAppearance(appearance) }
+        val normalized = appearance.normalized()
+        updateContinuousPreference(
+            key = "music_pill_appearance",
+            applyLocal = { it.copy(musicControlPillAppearance = normalized) },
+            persist = { prefsRepository.updateMusicControlPillAppearance(normalized) }
+        )
     }
 
     fun updateMiniPlayerPillAppearance(appearance: DockSurfaceAppearance) {
-        viewModelScope.launch { prefsRepository.updateMiniPlayerPillAppearance(appearance) }
+        val normalized = appearance.normalized()
+        updateContinuousPreference(
+            key = "mini_player_pill_appearance",
+            applyLocal = { it.copy(miniPlayerPillAppearance = normalized) },
+            persist = { prefsRepository.updateMiniPlayerPillAppearance(normalized) }
+        )
     }
 
     fun updatePlayerControlsAppearance(appearance: DockSurfaceAppearance) {
-        viewModelScope.launch { prefsRepository.updatePlayerControlsAppearance(appearance) }
+        val normalized = appearance.normalized()
+        updateContinuousPreference(
+            key = "player_controls_appearance",
+            applyLocal = { it.copy(playerControlsAppearance = normalized) },
+            persist = { prefsRepository.updatePlayerControlsAppearance(normalized) }
+        )
     }
 
     fun resetMainDockSettings() {
+        cancelPendingPreferenceKeys("dock_config", "main_dock_appearance", "dock_corner_radius")
         viewModelScope.launch { prefsRepository.resetMainDockSettings() }
     }
 
     fun resetMusicControlPillAppearance() {
+        cancelPendingPreferenceKeys("music_pill_appearance", "music_player_corner_radius")
         viewModelScope.launch { prefsRepository.resetMusicControlPillAppearance() }
     }
 
     fun resetMiniPlayerPillAppearance() {
+        cancelPendingPreferenceKeys("mini_player_pill_appearance", "popup_player_config", "mini_player_corner_radius")
         viewModelScope.launch { prefsRepository.resetMiniPlayerPillAppearance() }
     }
 
     fun resetPlayerControlsAppearance() {
+        cancelPendingPreferenceKeys(
+            "player_controls_appearance",
+            "video_controls_corner_radius",
+            "video_ctrl_material_opacity",
+            "video_ctrl_liquid_frost",
+            "video_ctrl_liquid_transparency",
+            "video_ctrl_liquid_effect"
+        )
         viewModelScope.launch { prefsRepository.resetPlayerControlsAppearance() }
     }
 
@@ -1560,19 +1766,47 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resetAllDockSettings() {
+        cancelPendingPreferenceKeys(
+            "dock_config",
+            "main_dock_appearance",
+            "music_pill_appearance",
+            "mini_player_pill_appearance",
+            "player_controls_appearance",
+            "popup_player_config",
+            "dock_corner_radius",
+            "music_player_corner_radius",
+            "mini_player_corner_radius",
+            "video_controls_corner_radius"
+        )
         viewModelScope.launch { prefsRepository.resetAllDockSettings() }
     }
 
     fun updatePopupPlayerConfig(config: PopupPlayerConfig) {
-        viewModelScope.launch { prefsRepository.updatePopupPlayerConfig(config) }
+        updateContinuousPreference(
+            key = "popup_player_config",
+            applyLocal = { it.copy(popupPlayerConfig = config) },
+            persist = { prefsRepository.updatePopupPlayerConfig(config) }
+        )
     }
 
     fun updateLyricsConfig(config: LyricsConfig) {
-        viewModelScope.launch { prefsRepository.updateLyricsConfig(config) }
+        updateContinuousPreference(
+            key = "lyrics_config",
+            applyLocal = { it.copy(lyricsConfig = config) },
+            persist = { prefsRepository.updateLyricsConfig(config) }
+        )
     }
 
     fun setSubtitleStyle(slot: SubtitleSlot, style: SubtitleStyleConfig) {
-        viewModelScope.launch { prefsRepository.setSubtitleStyle(slot, style) }
+        val key = if (slot == SubtitleSlot.PRIMARY) "subtitle_style_primary" else "subtitle_style_secondary"
+        updateContinuousPreference(
+            key = key,
+            applyLocal = {
+                if (slot == SubtitleSlot.PRIMARY) it.copy(primarySubtitleStyle = style)
+                else it.copy(secondarySubtitleStyle = style)
+            },
+            persist = { prefsRepository.setSubtitleStyle(slot, style) }
+        )
     }
 
     fun setDefaultSubtitleEnabled(slot: SubtitleSlot, enabled: Boolean) {
@@ -1580,10 +1814,21 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setDefaultSubtitleDelayMs(slot: SubtitleSlot, delayMs: Long) {
-        viewModelScope.launch { prefsRepository.setDefaultSubtitleDelayMs(slot, delayMs) }
+        val key = if (slot == SubtitleSlot.PRIMARY) "subtitle_delay_primary" else "subtitle_delay_secondary"
+        val clamped = delayMs.coerceIn(-30_000L, 30_000L)
+        updateContinuousPreference(
+            key = key,
+            applyLocal = {
+                if (slot == SubtitleSlot.PRIMARY) it.copy(defaultPrimarySubtitleDelayMs = clamped)
+                else it.copy(defaultSecondarySubtitleDelayMs = clamped)
+            },
+            persist = { prefsRepository.setDefaultSubtitleDelayMs(slot, clamped) }
+        )
     }
 
     fun resetSubtitleStyle(slot: SubtitleSlot) {
+        val key = if (slot == SubtitleSlot.PRIMARY) "subtitle_style_primary" else "subtitle_style_secondary"
+        cancelPendingPreferenceKeys(key)
         val defaults = if (slot == SubtitleSlot.PRIMARY) {
             SubtitleStyleConfig.DefaultPrimary
         } else {
@@ -1599,7 +1844,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     // --- 6 Independent Corner Radius & Custom Seekbar Actions ---
 
     fun setSettingsCardsCornerRadiusDp(radiusDp: Int) {
-        viewModelScope.launch { prefsRepository.setSettingsCardsCornerRadiusDp(radiusDp) }
+        val clamped = radiusDp.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
+            PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+        )
+        updateContinuousPreference(
+            key = "settings_cards_corner_radius",
+            applyLocal = { it.copy(settingsCardsCornerRadiusDp = clamped) },
+            persist = { prefsRepository.setSettingsCardsCornerRadiusDp(clamped) }
+        )
     }
 
     fun setSettingsCardStylePreset(preset: SettingsCardStylePreset) {
@@ -1607,43 +1860,128 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setSettingsCardHeightScale(scale: Float) {
-        viewModelScope.launch { prefsRepository.setSettingsCardHeightScale(scale) }
+        val clamped = scale.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CARD_HEIGHT_SCALE,
+            PlayerPreferences.MAX_SETTINGS_CARD_HEIGHT_SCALE
+        )
+        updateContinuousPreference(
+            key = "settings_card_height_scale",
+            applyLocal = { it.copy(settingsCardHeightScale = clamped) },
+            persist = { prefsRepository.setSettingsCardHeightScale(clamped) }
+        )
     }
 
     fun setSettingsCardWidthScale(scale: Float) {
-        viewModelScope.launch { prefsRepository.setSettingsCardWidthScale(scale) }
+        val clamped = scale.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CARD_WIDTH_SCALE,
+            PlayerPreferences.MAX_SETTINGS_CARD_WIDTH_SCALE
+        )
+        updateContinuousPreference(
+            key = "settings_card_width_scale",
+            applyLocal = { it.copy(settingsCardWidthScale = clamped) },
+            persist = { prefsRepository.setSettingsCardWidthScale(clamped) }
+        )
     }
 
     fun setSettingsCardColorIntensity(intensity: Float) {
-        viewModelScope.launch { prefsRepository.setSettingsCardColorIntensity(intensity) }
+        val clamped = intensity.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CARD_COLOR_INTENSITY,
+            PlayerPreferences.MAX_SETTINGS_CARD_COLOR_INTENSITY
+        )
+        updateContinuousPreference(
+            key = "settings_card_color_intensity",
+            applyLocal = { it.copy(settingsCardColorIntensity = clamped) },
+            persist = { prefsRepository.setSettingsCardColorIntensity(clamped) }
+        )
     }
 
     fun setSettingsBackgroundColorIntensity(intensity: Float) {
-        viewModelScope.launch { prefsRepository.setSettingsBackgroundColorIntensity(intensity) }
+        val clamped = intensity.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_BACKGROUND_COLOR_INTENSITY,
+            PlayerPreferences.MAX_SETTINGS_BACKGROUND_COLOR_INTENSITY
+        )
+        updateContinuousPreference(
+            key = "settings_background_color_intensity",
+            applyLocal = { it.copy(settingsBackgroundColorIntensity = clamped) },
+            persist = { prefsRepository.setSettingsBackgroundColorIntensity(clamped) }
+        )
     }
 
     fun resetSettingsCardsCustomization() {
+        cancelPendingPreferenceKeys(
+            "settings_cards_corner_radius",
+            "settings_card_height_scale",
+            "settings_card_width_scale",
+            "settings_card_color_intensity",
+            "settings_background_color_intensity",
+            "settings_search_dock_config"
+        )
         viewModelScope.launch { prefsRepository.resetSettingsCardsCustomization() }
     }
 
     fun setSettingsLayoutCornerRadiusDp(radiusDp: Int) {
-        viewModelScope.launch { prefsRepository.setSettingsLayoutCornerRadiusDp(radiusDp) }
+        val clamped = radiusDp.coerceIn(
+            PlayerPreferences.MIN_SETTINGS_CORNER_RADIUS_DP,
+            PlayerPreferences.MAX_SETTINGS_CORNER_RADIUS_DP
+        )
+        updateContinuousPreference(
+            key = "settings_layout_corner_radius",
+            applyLocal = { it.copy(settingsLayoutCornerRadiusDp = clamped) },
+            persist = { prefsRepository.setSettingsLayoutCornerRadiusDp(clamped) }
+        )
     }
 
     fun setDockCornerRadiusDp(radiusDp: Int) {
-        viewModelScope.launch { prefsRepository.setDockCornerRadiusDp(radiusDp) }
+        val clamped = radiusDp.coerceIn(
+            DockSurfaceAppearance.MIN_CORNER_DP,
+            DockSurfaceAppearance.MAX_CORNER_DP
+        )
+        updateContinuousPreference(
+            key = "dock_corner_radius",
+            applyLocal = { it.copy(mainDockAppearance = it.mainDockAppearance.copy(cornerRadiusDp = clamped)) },
+            persist = { prefsRepository.setDockCornerRadiusDp(clamped) }
+        )
     }
 
     fun setMusicPlayerCornerRadiusDp(radiusDp: Int) {
-        viewModelScope.launch { prefsRepository.setMusicPlayerCornerRadiusDp(radiusDp) }
+        val clamped = radiusDp.coerceIn(
+            DockSurfaceAppearance.MIN_CORNER_DP,
+            DockSurfaceAppearance.MAX_CORNER_DP
+        )
+        updateContinuousPreference(
+            key = "music_player_corner_radius",
+            applyLocal = { it.copy(musicControlPillAppearance = it.musicControlPillAppearance.copy(cornerRadiusDp = clamped)) },
+            persist = { prefsRepository.setMusicPlayerCornerRadiusDp(clamped) }
+        )
     }
 
     fun setMiniPlayerCornerRadiusDp(radiusDp: Int) {
-        viewModelScope.launch { prefsRepository.setMiniPlayerCornerRadiusDp(radiusDp) }
+        val clamped = radiusDp.coerceIn(
+            DockSurfaceAppearance.MIN_CORNER_DP,
+            DockSurfaceAppearance.MAX_CORNER_DP
+        )
+        updateContinuousPreference(
+            key = "mini_player_corner_radius",
+            applyLocal = {
+                it.copy(
+                    popupPlayerConfig = it.popupPlayerConfig.copy(cornerRadiusDp = clamped),
+                    miniPlayerPillAppearance = it.miniPlayerPillAppearance.copy(cornerRadiusDp = clamped)
+                )
+            },
+            persist = { prefsRepository.setMiniPlayerCornerRadiusDp(clamped) }
+        )
     }
 
     fun setVideoPlayerControlsCornerRadiusDp(radiusDp: Int) {
-        viewModelScope.launch { prefsRepository.setVideoPlayerControlsCornerRadiusDp(radiusDp) }
+        val clamped = radiusDp.coerceIn(
+            DockSurfaceAppearance.MIN_CORNER_DP,
+            DockSurfaceAppearance.MAX_CORNER_DP
+        )
+        updateContinuousPreference(
+            key = "video_controls_corner_radius",
+            applyLocal = { it.copy(playerControlsAppearance = it.playerControlsAppearance.copy(cornerRadiusDp = clamped)) },
+            persist = { prefsRepository.setVideoPlayerControlsCornerRadiusDp(clamped) }
+        )
     }
 
     fun setCustomSeekBarStyle(style: CustomSeekBarStyle) {
@@ -1651,11 +1989,39 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setOverallCornerRadiusDp(radiusDp: Int) {
-        viewModelScope.launch { prefsRepository.setOverallCornerRadiusDp(radiusDp) }
+        val clamped = radiusDp.coerceIn(
+            PlayerPreferences.MIN_OVERALL_CORNER_RADIUS_DP,
+            PlayerPreferences.MAX_OVERALL_CORNER_RADIUS_DP
+        )
+        updateContinuousPreference(
+            key = "overall_corner_radius",
+            applyLocal = { it.copy(overallCornerRadiusDp = clamped) },
+            persist = { prefsRepository.setOverallCornerRadiusDp(clamped) }
+        )
     }
 
     fun setOverallSurfaceOpacity(opacity: Float) {
-        viewModelScope.launch { prefsRepository.setOverallSurfaceOpacity(opacity) }
+        val clamped = opacity.coerceIn(
+            PlayerPreferences.MIN_OVERALL_SURFACE_OPACITY,
+            PlayerPreferences.MAX_OVERALL_SURFACE_OPACITY
+        )
+        val dockClamped = clamped.coerceIn(
+            DockSurfaceAppearance.MIN_OPACITY,
+            DockSurfaceAppearance.MAX_OPACITY
+        )
+        updateContinuousPreference(
+            key = "overall_surface_opacity",
+            applyLocal = {
+                it.copy(
+                    overallSurfaceOpacity = clamped,
+                    mainDockAppearance = it.mainDockAppearance.copy(opacity = dockClamped),
+                    miniPlayerPillAppearance = it.miniPlayerPillAppearance.copy(opacity = dockClamped),
+                    musicControlPillAppearance = it.musicControlPillAppearance.copy(opacity = dockClamped),
+                    playerControlsAppearance = it.playerControlsAppearance.copy(opacity = dockClamped)
+                )
+            },
+            persist = { prefsRepository.setOverallSurfaceOpacity(clamped) }
+        )
     }
 
     fun setHideFavoriteInMusicPill(hide: Boolean) {
@@ -1675,19 +2041,75 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setVideoControlsMaterialOpacity(opacity: Float) {
-        viewModelScope.launch { prefsRepository.setVideoControlsMaterialOpacity(opacity) }
+        val clamped = opacity.coerceIn(
+            VideoControlsAppearanceTuning.MIN_FRACTION,
+            VideoControlsAppearanceTuning.MAX_FRACTION
+        )
+        updateContinuousPreference(
+            key = "video_ctrl_material_opacity",
+            applyLocal = {
+                it.copy(
+                    videoControlsAppearanceTuning = it.videoControlsAppearanceTuning.copy(
+                        materialOpacity = clamped
+                    )
+                )
+            },
+            persist = { prefsRepository.setVideoControlsMaterialOpacity(clamped) }
+        )
     }
 
     fun setVideoControlsLiquidFrost(frost: Float) {
-        viewModelScope.launch { prefsRepository.setVideoControlsLiquidFrost(frost) }
+        val clamped = frost.coerceIn(
+            VideoControlsAppearanceTuning.MIN_FRACTION,
+            VideoControlsAppearanceTuning.MAX_FRACTION
+        )
+        updateContinuousPreference(
+            key = "video_ctrl_liquid_frost",
+            applyLocal = {
+                it.copy(
+                    videoControlsAppearanceTuning = it.videoControlsAppearanceTuning.copy(
+                        liquidFrost = clamped
+                    )
+                )
+            },
+            persist = { prefsRepository.setVideoControlsLiquidFrost(clamped) }
+        )
     }
 
     fun setVideoControlsLiquidTransparency(transparency: Float) {
-        viewModelScope.launch { prefsRepository.setVideoControlsLiquidTransparency(transparency) }
+        val clamped = transparency.coerceIn(
+            VideoControlsAppearanceTuning.MIN_FRACTION,
+            VideoControlsAppearanceTuning.MAX_FRACTION
+        )
+        updateContinuousPreference(
+            key = "video_ctrl_liquid_transparency",
+            applyLocal = {
+                it.copy(
+                    videoControlsAppearanceTuning = it.videoControlsAppearanceTuning.copy(
+                        liquidTransparency = clamped
+                    )
+                )
+            },
+            persist = { prefsRepository.setVideoControlsLiquidTransparency(clamped) }
+        )
     }
 
     fun setVideoControlsLiquidEffect(effect: Float) {
-        viewModelScope.launch { prefsRepository.setVideoControlsLiquidEffect(effect) }
+        val clamped = effect.coerceIn(
+            VideoControlsAppearanceTuning.MIN_FRACTION,
+            VideoControlsAppearanceTuning.MAX_FRACTION
+        )
+        updateContinuousPreference(
+            key = "video_ctrl_liquid_effect",
+            applyLocal = {
+                it.copy(
+                    videoControlsAppearanceTuning = it.videoControlsAppearanceTuning.copy(
+                        liquidEffect = clamped
+                    )
+                )
+            },
+            persist = { prefsRepository.setVideoControlsLiquidEffect(clamped) }
+        )
     }
 
     fun setPreferredAudioLanguage(langCode: String) {
