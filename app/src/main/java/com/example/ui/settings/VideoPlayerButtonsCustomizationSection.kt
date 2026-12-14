@@ -63,15 +63,19 @@ import com.example.data.model.VideoPlayerButtonShapeStyle
 import com.example.data.model.VideoPlayerButtonSurfaceOverride
 import com.example.data.model.VideoPlayerControlButtonId
 import com.example.data.model.toControlButtonId
+import androidx.compose.runtime.CompositionLocalProvider
+import com.example.data.model.VideoSeekBarStyle
 import com.example.ui.components.DockGlassBackdropLayer
 import com.example.ui.components.ExpressiveSectionHeader
 import com.example.ui.components.LiquidGlassBackdropProvider
 import com.example.ui.components.LiquidGlassBackdropSource
+import com.example.ui.components.LocalVideoControlsAppearanceTuning
 import com.example.ui.components.VishLiquidGlassSlider
 import com.example.ui.components.computeInterpolatedPillWidthDp
 import com.example.ui.components.liquidGlassAmbientShadow
 import com.example.ui.components.rememberDockResolvedVisuals
 import com.example.ui.components.rememberLiquidGlassBackdropState
+import com.example.ui.components.rememberVideoPlayerControlsVisuals
 import com.example.ui.components.vishAdaptiveSliderColors
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryViewModel
@@ -97,19 +101,17 @@ internal fun VideoPlayerControlsLivePreviewCard(
     effectiveAppearance: DockSurfaceAppearance
 ) {
     val isAmoledBlack = LocalIsAmoledBlack.current
-    val controlVisuals = rememberDockResolvedVisuals(
+    val controlsTuning = prefs.videoControlsAppearanceTuning.normalized()
+    val controlVisuals = rememberVideoPlayerControlsVisuals(
         appearance = effectiveAppearance,
-        m3BaseColor = Color(0xFF191C19),
-        m3BorderColor = Color(0xFF3A403C),
-        m3ShadowElevation = 6.dp,
-        m3TonalElevation = 0.dp,
-        glassTintColor = MaterialTheme.colorScheme.primary,
-        isOnDarkMediaBackdrop = true
+        tuning = controlsTuning,
+        glassTintColor = MaterialTheme.colorScheme.primary
     )
     val pillShape = RoundedCornerShape(effectiveAppearance.cornerRadiusDp.dp)
     val isPlayerControlsGlass = effectiveAppearance.style == DockVisualStyle.GLASS
+    val isLiquidIosSeekbar = prefs.videoSeekBarStyle == VideoSeekBarStyle.LIQUID_IOS
     val buttonConfigs = prefs.playerControlButtonsConfig
-    val anyGlass = isPlayerControlsGlass || VideoPlayerControlButtonId.entries.any { id ->
+    val anyGlass = isPlayerControlsGlass || isLiquidIosSeekbar || VideoPlayerControlButtonId.entries.any { id ->
         buttonConfigs.isVisible(id) && buttonConfigs.configFor(id).resolveIsGlass(effectiveAppearance)
     }
     val playerControlsBackdropState = rememberLiquidGlassBackdropState(enabled = anyGlass)
@@ -134,6 +136,7 @@ internal fun VideoPlayerControlsLivePreviewCard(
         }
     }
 
+    CompositionLocalProvider(LocalVideoControlsAppearanceTuning provides controlsTuning) {
     Surface(
         color = Color.Transparent,
         shape = RoundedCornerShape(22.dp),
@@ -222,12 +225,14 @@ internal fun VideoPlayerControlsLivePreviewCard(
                             value = previewSeek,
                             onValueChange = { previewSeek = it },
                             valueRange = 0f..1f,
+                            seekBarStyle = if (isLiquidIosSeekbar) VideoSeekBarStyle.LIQUID_IOS else null,
+                            isPlaying = previewPlaying,
                             isOnDarkMediaBackdrop = true,
-                            forceGlass = controlVisuals.isGlass,
+                            forceGlass = controlVisuals.isGlass || isLiquidIosSeekbar,
                             reducedMotion = prefs.reducedMotion,
                             colors = vishAdaptiveSliderColors(
                                 isOnDarkMediaBackdrop = true,
-                                isGlassOverride = controlVisuals.isGlass
+                                isGlassOverride = controlVisuals.isGlass || isLiquidIosSeekbar
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -488,6 +493,7 @@ internal fun VideoPlayerControlsLivePreviewCard(
                 }
             }
         }
+    }
     }
 }
 

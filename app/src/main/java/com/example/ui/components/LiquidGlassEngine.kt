@@ -348,6 +348,34 @@ internal fun computeAdaptiveOpticalBlurDp(
 }
 
 /**
+ * Full-range optical blur mapping used for live hardware-accelerated [GraphicsLayer] backdrops
+ * (`Kyant0/AndroidLiquidGlass` / `mpvRx` style), preserving crystal-clear `0 dp` refraction
+ * while allowing genuine creamy Gaussian diffusion (`1.5..22 dp` standard, up to `32 dp` extended)
+ * without altering [computeCalibratedOpticalBlurDp] compatibility bounds.
+ */
+internal fun computeLiveBackdropOpticalBlurDp(
+    requestedBlurDp: Float,
+    renderTier: GlassRenderTier,
+    allowExtendedOpticalIntensity: Boolean
+): Float {
+    val clamped = requestedBlurDp.coerceAtLeast(0f)
+    if (clamped < 0.5f || renderTier == GlassRenderTier.LOW_RAM_1GB) return 0f
+    val tierScale = when (renderTier) {
+        GlassRenderTier.LOW_RAM_1GB -> 0f
+        GlassRenderTier.LOW_RAM_2GB -> 0.55f
+        GlassRenderTier.MID_RANGE -> 0.82f
+        GlassRenderTier.HIGH_END -> 1.0f
+    }
+    return if (allowExtendedOpticalIntensity) {
+        (clamped * 0.68f * tierScale).coerceIn(0f, 32f)
+    } else {
+        val norm = ((clamped - 0.5f) / 23.5f).coerceIn(0f, 1f)
+        val kyantRangeDp = 1.5f + norm * 20.5f
+        (kyantRangeDp * tierScale).coerceIn(0f, 22f)
+    }
+}
+
+/**
  * Computes the adaptive live TextureView backdrop re-capture interval (in nanoseconds) for the
  * active [GlassRenderTier] and Battery Saver state, or `0L` when continuous refresh should pause.
  */
@@ -622,27 +650,23 @@ private fun Modifier.recordLiquidGlassBackdrop(
 }
 
 /**
- * AGSL Liquid Glass optical edge refraction + interactive localized touch lensing + subtle
- * chromatic rim dispersion + Fresnel caustic + vibrant color retention shader (API 33+).
- *
- * Designed independently for VISH PLAYER's Compose/RenderEffect pipeline:
- * - Bends underlying pixels inward along the curved rounded-box perimeter bevel using exact SDF
- *   geometry matching the surface's live corner radius.
- * - Supports optional interactive touch-point refraction & localized illumination when the user
- *   presses or slides across a Glass pill, slider, or control surface.
- * - Introduces restrained prismatic RGB dispersion strictly along the outermost curved glass rim.
- * - Preserves vibrant background color transmission (never dull grey fog) and adds subtle
- *   directional Fresnel caustic catchlight at opposing top-left / bottom-right curves.
- * - Works cleanly both after Gaussian blur AND at 0dp blur for crystal-clear optical glass.
+ * AGSL Liquid Glass optical lens shader modeled directly on Kyant0's `RoundedRectRefraction`
+ * pipeline used in `mpvRx`:
+ * - Evaluates an exact signed-distance field (`sdRoundedBox`) matching the surface's live corner radius.
+ * - Uses `circleMap(1.0 - d / refractionHeight)` so the curved perimeter meniscus bends pixels
+ *   cleanly inward along the rounded boundary while keeping the flat center clear and un-warped.
+ * - Blends inward normal with radial normal (`depthEffect`) for authentic 3D molded-glass corners.
+ * - Applies crisp 3-channel RGB prismatic dispersion (`chromaticAberration`) strictly along the
+ *   curved refractive rim, with zero muddy edge darkening.
  */
 private const val LIQUID_GLASS_REFRACTION_AGSL = """
     uniform shader backdrop;
     uniform float2 resolution;
     uniform float cornerRadius;
-    uniform float bezelWidthScale;
-    uniform float refractionStrength;
+    uniform float refractionHeightPx;
+    uniform float refractionAmountPx;
     uniform float chromaticSpread;
-    uniform float vibranceBoost;
+    uniform float depthEffectEnabled;
     uniform float isLightSurface;
     uniform float2 touchPos;
     uniform float touchIntensity;
@@ -654,95 +678,91 @@ private const val LIQUID_GLASS_REFRACTION_AGSL = """
         return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
     }
 
-    half4 main(float2 fragCoord) {
-        float2 safeRes = max(resolution, float2(2.0, 2.0));
-        float2 halfSize = safeRes * 0.5;
-        float r = clamp(cornerRadius, 1.0, min(halfSize.x, halfSize.y));
-        float2 p = fragCoord - halfSize;
+    float circleMap(float x) {
+        return 1.0 - sqrt(max(1.0 - x * x, 0.0));
+    }
 
-        float d = sdRoundedBox(p, halfSize, r);
-        float distIn = max(-d, 0.0);
-        float minDim = min(safeRes.x, safeRes.y);
-        float safeBezelScale = clamp(bezelWidthScale, 0.10, 0.50);
-        float bezelWidth = clamp(minDim * safeBezelScale, 8.0, 56.0);
-        float edgeNorm = clamp(1.0 - (distIn / bezelWidth), 0.0, 1.0);
-        // Smooth steep optical bezel curve strongest near outer rim
-        float bevelCurve = edgeNorm * edgeNorm * (3.0 - 2.0 * edgeNorm);
-        float outerRim = edgeNorm * edgeNorm * edgeNorm;
-
-        // Surface normal along rounded perimeter
+    float2 computeRoundedNormal(float2 p, float2 halfSize, float r) {
         float eps = 1.5;
         float gx = sdRoundedBox(p + float2(eps, 0.0), halfSize, r) - sdRoundedBox(p - float2(eps, 0.0), halfSize, r);
         float gy = sdRoundedBox(p + float2(0.0, eps), halfSize, r) - sdRoundedBox(p - float2(0.0, eps), halfSize, r);
-        float2 grad = float2(gx, gy);
-        float gradLen = max(length(grad), 0.0001);
-        float2 outwardNormal = grad / gradLen;
+        float2 g = float2(gx, gy);
+        return g / max(length(g), 0.0001);
+    }
 
-        // Smooth glossy oily dome refraction: subtle center magnification + smooth perimeter curve bending
-        float safeMag = clamp(magnification, 1.0, 1.30) + 0.035 * clamp(refractionStrength, 0.0, 1.5);
-        float2 magCoord = halfSize + p / safeMag;
+    half4 main(float2 fragCoord) {
+        float2 safeRes = max(resolution, float2(2.0, 2.0));
+        float2 halfSize = safeRes * 0.5;
+        float minHalf = min(halfSize.x, halfSize.y);
+        float r = clamp(cornerRadius, 1.0, minHalf);
+        float2 p = fragCoord - halfSize;
 
-        // Convex liquid meniscus pulls underlying video/content cleanly inward along curved edges
-        float lensShiftPx = bevelCurve * refractionStrength * bezelWidth * 1.18;
-        float2 refractedCoord = magCoord - outwardNormal * lensShiftPx;
+        float sd = sdRoundedBox(p, halfSize, r);
+        float d = max(-sd, 0.0);
 
-        // Interactive finger/slider optical ripple & localized dome pull around touchPos
-        float touchHighlight = 0.0;
+        float safeHeight = clamp(refractionHeightPx, 4.0, max(minHalf * 0.96, 6.0));
+        float normDist = clamp(d / safeHeight, 0.0, 1.0);
+        float rimCurve = circleMap(1.0 - normDist);
+
+        float2 outwardNormal = computeRoundedNormal(p, halfSize, r);
+        float2 refractedDir = outwardNormal;
+        if (depthEffectEnabled > 0.5) {
+            float maxGradRadius = max(minHalf, safeHeight);
+            float radialWeight = circleMap(1.0 - clamp(d / maxGradRadius, 0.0, 1.0));
+            float2 radialDir = p / max(length(p), 0.0001);
+            refractedDir = normalize(mix(outwardNormal, radialDir, 0.55 * radialWeight));
+        }
+
+        // Subtle interactive magnification only when lifted/pressed; resting center remains undistorted
+        float safeMag = clamp(magnification, 1.0, 1.24);
+        float2 baseCoord = halfSize + p / safeMag;
+
+        // Convex liquid meniscus pulls pixels cleanly inward along curved boundary
+        float2 refractedCoord = baseCoord - refractedDir * (rimCurve * refractionAmountPx);
+
+        // Localized finger-press liquid ripple & highlight
+        float touchGlow = 0.0;
         if (touchIntensity > 0.01) {
             float2 toTouch = fragCoord - touchPos;
-            float touchRadius = max(minDim * 0.95, 56.0);
+            float touchRadius = max(minHalf * 1.45, 56.0);
             float distTouch = length(toTouch);
-            float touchFalloff = clamp(1.0 - (distTouch / touchRadius), 0.0, 1.0);
-            float smoothTouch = touchFalloff * touchFalloff * (3.0 - 2.0 * touchFalloff);
-            float2 radialDir = toTouch / max(distTouch, 1.0);
-            refractedCoord -= radialDir * (smoothTouch * (1.0 - touchFalloff) * 10.5 * touchIntensity);
-            touchHighlight = smoothTouch * touchIntensity * glassGlowEnabled;
+            float falloff = clamp(1.0 - (distTouch / touchRadius), 0.0, 1.0);
+            float smoothFalloff = falloff * falloff * (3.0 - 2.0 * falloff);
+            float2 rDir = toTouch / max(distTouch, 1.0);
+            refractedCoord -= rDir * (smoothFalloff * (1.0 - falloff) * 9.0 * touchIntensity);
+            touchGlow = smoothFalloff * touchIntensity * glassGlowEnabled;
         }
 
         refractedCoord = clamp(refractedCoord, float2(0.5), safeRes - float2(0.5));
 
-        // Restrained prismatic dispersion strictly along curved liquid meniscus rim
-        float chromaPx = (outerRim + touchHighlight * 0.25) * chromaticSpread;
-        float2 rCoord = clamp(refractedCoord - outwardNormal * chromaPx, float2(0.5), safeRes - float2(0.5));
-        float2 bCoord = clamp(refractedCoord + outwardNormal * chromaPx, float2(0.5), safeRes - float2(0.5));
-
         half4 centerSample = backdrop.eval(refractedCoord);
-        half rChannel = backdrop.eval(rCoord).r;
-        half bChannel = backdrop.eval(bCoord).b;
-        half3 rgb = half3(rChannel, centerSample.g, bChannel);
+        half3 rgb = centerSample.rgb;
 
-        // Preserve rich warm/vivid video color transmission through oily glass
-        half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));
-        rgb = clamp(mix(half3(luma), rgb, half(vibranceBoost)), half3(0.0), half3(1.0));
+        // Crisp optical chromatic dispersion strictly along curved refractive rim
+        float dispersionWeight = rimCurve * chromaticSpread;
+        if (dispersionWeight > 0.05) {
+            float2 chromaOffset = refractedDir * dispersionWeight;
+            float2 rCoord = clamp(refractedCoord - chromaOffset, float2(0.5), safeRes - float2(0.5));
+            float2 bCoord = clamp(refractedCoord + chromaOffset, float2(0.5), safeRes - float2(0.5));
+            half rCh = backdrop.eval(rCoord).r;
+            half bCh = backdrop.eval(bCoord).b;
+            rgb = half3(rCh, centerSample.g, bCh);
+        }
 
-        // Subtle volumetric inner-edge depth darkening just inside the outer bright meniscus
-        float depthBand = bevelCurve * (1.0 - outerRim);
-        rgb *= half(1.0 - depthBand * (isLightSurface > 0.5 ? 0.04 : 0.09));
-
-        // Silky oily Fresnel specular catchlight aligned with top-left & bottom-right meniscus curves
-        float topLeftAlign = max(dot(-outwardNormal, normalize(float2(0.68, 0.73))), 0.0);
-        float bottomRightAlign = max(dot(-outwardNormal, normalize(float2(-0.68, -0.73))), 0.0);
-        float causticWeight = (topLeftAlign * 0.95 + bottomRightAlign * 0.62) * (bezelCurveCompat(bevelCurve, outerRim)) * glassGlowEnabled;
-        half causticLift = half(causticWeight * (isLightSurface > 0.5 ? 0.13 : 0.20) + touchHighlight * (isLightSurface > 0.5 ? 0.08 : 0.12));
-        rgb = clamp(rgb + half3(causticLift), half3(0.0), half3(1.0));
+        if (touchGlow > 0.005) {
+            rgb = clamp(rgb + half3(half(touchGlow * (isLightSurface > 0.5 ? 0.08 : 0.11))), half3(0.0), half3(1.0));
+        }
 
         return half4(rgb, centerSample.a);
-    }
-
-    float bezelCurveCompat(float bevelCurve, float outerRim) {
-        return mix(bevelCurve, outerRim, 0.45);
     }
 """
 
 /**
  * Dedicated AGSL convex magnifying lens shader for interactive Liquid Glass lenses
- * (Bottom Dock NavLens and active Glass Slider thumb lenses on API 33+).
+ * (Bottom Dock NavLens and active SeekBar Liquid Capsule thumb on API 33+).
  *
- * Produces a distinct droplet-like convex refraction dome:
- * - Magnifies the live backdrop inside the lens (`1.06x` resting -> `1.22x` while lifted/dragged).
- * - Steep meniscus rim distortion with crisp prismatic RGB dispersion around the curved perimeter.
- * - Velocity-tilted specular highlight so sliding the lens across navigation destinations or a
- *   seek track feels physically reactive and fluid.
+ * Uses Kyant0's `circleMap` meniscus optics paired with dynamic center dome magnification
+ * (`1.06x` resting -> `1.22x` while lifted/dragged) and velocity-responsive rim dispersion.
  */
 private const val LIQUID_GLASS_LENS_AGSL = """
     uniform shader backdrop;
@@ -752,7 +772,6 @@ private const val LIQUID_GLASS_LENS_AGSL = """
     uniform float velocityX;
     uniform float refractionScale;
     uniform float chromaticSpread;
-    uniform float vibranceBoost;
     uniform float isLightSurface;
     uniform float glassGlowEnabled;
 
@@ -761,60 +780,55 @@ private const val LIQUID_GLASS_LENS_AGSL = """
         return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
     }
 
+    float circleMap(float x) {
+        return 1.0 - sqrt(max(1.0 - x * x, 0.0));
+    }
+
     half4 main(float2 fragCoord) {
         float2 safeRes = max(resolution, float2(2.0, 2.0));
         float2 halfSize = safeRes * 0.5;
-        float r = clamp(cornerRadius, 1.0, min(halfSize.x, halfSize.y));
+        float minHalf = min(halfSize.x, halfSize.y);
+        float r = clamp(cornerRadius, 1.0, minHalf);
         float2 p = fragCoord - halfSize;
 
-        float d = sdRoundedBox(p, halfSize, r);
-        float distIn = max(-d, 0.0);
-        float minDim = min(safeRes.x, safeRes.y);
-        float rimWidth = clamp(minDim * 0.44, 10.0, 34.0);
-        float edgeNorm = clamp(1.0 - (distIn / rimWidth), 0.0, 1.0);
-        float domeCurve = edgeNorm * edgeNorm * (3.0 - 2.0 * edgeNorm);
-        float rimBand = edgeNorm * edgeNorm * edgeNorm;
+        float sd = sdRoundedBox(p, halfSize, r);
+        float d = max(-sd, 0.0);
+        float rimWidth = clamp(minHalf * 0.72, 8.0, 32.0);
+        float rimCurve = circleMap(clamp(1.0 - (d / rimWidth), 0.0, 1.0));
 
-        // Outward normal for convex lens edge refraction
         float eps = 1.25;
         float gx = sdRoundedBox(p + float2(eps, 0.0), halfSize, r) - sdRoundedBox(p - float2(eps, 0.0), halfSize, r);
         float gy = sdRoundedBox(p + float2(0.0, eps), halfSize, r) - sdRoundedBox(p - float2(0.0, eps), halfSize, r);
-        float2 grad = float2(gx, gy);
-        float2 outwardNormal = grad / max(length(grad), 0.0001);
+        float2 outwardNormal = float2(gx, gy) / max(length(float2(gx, gy)), 0.0001);
 
-        // True convex dome magnification scales up smoothly as lens lifts during touch/drag
         float lift = clamp(lensLift, 0.0, 1.0);
-        float safeRefract = clamp(refractionScale, 0.0, 1.5);
+        float safeRefract = clamp(refractionScale, 0.0, 1.6);
         float mag = 1.0 + (0.06 + lift * 0.16) * clamp(safeRefract, 0.0, 1.25);
         float2 centered = p / mag;
 
-        // Strong convex meniscus pull at the curved rim
-        float meniscusStrength = (0.34 + lift * 0.24) * rimWidth * safeRefract;
-        float2 sampleCoord = halfSize + centered - outwardNormal * (domeCurve * meniscusStrength);
-        sampleCoord = clamp(sampleCoord, float2(0.5), safeRes - float2(0.5));
-
-        // Authentic prismatic chromatic dispersion strictly along curved lens rim
-        float chromaPx = rimBand * chromaticSpread * (1.0 + lift * 0.85);
-        float2 rCoord = clamp(sampleCoord - outwardNormal * chromaPx, float2(0.5), safeRes - float2(0.5));
-        float2 bCoord = clamp(sampleCoord + outwardNormal * chromaPx, float2(0.5), safeRes - float2(0.5));
+        float meniscusStrength = (0.42 + lift * 0.30) * rimWidth * safeRefract;
+        float2 sampleCoord = clamp(
+            halfSize + centered - outwardNormal * (rimCurve * meniscusStrength),
+            float2(0.5),
+            safeRes - float2(0.5)
+        );
 
         half4 centerSample = backdrop.eval(sampleCoord);
-        half rCh = backdrop.eval(rCoord).r;
-        half bCh = backdrop.eval(bCoord).b;
-        half3 rgb = half3(rCh, centerSample.g, bCh);
+        half3 rgb = centerSample.rgb;
 
-        // Vivid optical clarity inside magnifying lens
-        half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));
-        rgb = clamp(mix(half3(luma), rgb, half(vibranceBoost + lift * 0.10)), half3(0.0), half3(1.0));
+        float chromaPx = rimCurve * rimCurve * chromaticSpread * (1.0 + lift * 0.85);
+        if (chromaPx > 0.05) {
+            float2 rCoord = clamp(sampleCoord - outwardNormal * chromaPx, float2(0.5), safeRes - float2(0.5));
+            float2 bCoord = clamp(sampleCoord + outwardNormal * chromaPx, float2(0.5), safeRes - float2(0.5));
+            rgb = half3(backdrop.eval(rCoord).r, centerSample.g, backdrop.eval(bCoord).b);
+        }
 
-        // Velocity-tilted directional specular rim catchlight
-        float2 lightDir = normalize(float2(0.62 - clamp(velocityX, -1.0, 1.0) * 0.35, 0.78));
-        float topSpec = max(dot(-outwardNormal, lightDir), 0.0);
-        float botSpec = max(dot(-outwardNormal, -lightDir), 0.0);
-        float caustic = (topSpec * 0.92 + botSpec * 0.55) * domeCurve * glassGlowEnabled;
-        float liftGlow = (1.0 - edgeNorm) * lift * (isLightSurface > 0.5 ? 0.07 : 0.09) * glassGlowEnabled;
-        half totalLift = half(caustic * (isLightSurface > 0.5 ? 0.12 : 0.18) + liftGlow);
-        rgb = clamp(rgb + half3(totalLift), half3(0.0), half3(1.0));
+        // Velocity-responsive optical glint near the curved edge
+        if (glassGlowEnabled > 0.5 && lift > 0.05) {
+            float2 lightDir = normalize(float2(0.62 - clamp(velocityX, -1.0, 1.0) * 0.35, 0.78));
+            float spec = max(dot(-outwardNormal, lightDir), 0.0) * rimCurve * lift;
+            rgb = clamp(rgb + half3(half(spec * (isLightSurface > 0.5 ? 0.08 : 0.12))), half3(0.0), half3(1.0));
+        }
 
         return half4(rgb, centerSample.a);
     }
@@ -822,12 +836,13 @@ private const val LIQUID_GLASS_LENS_AGSL = """
 
 @RequiresApi(Build.VERSION_CODES.S)
 private object GlassBlurVibranceCache {
+    // Kyant0 vibrancy() pre-blur color matrix saturation boosts so colors bloom richly through glass
     val lightVibranceEffect: AndroidRenderEffect by lazy {
-        val cm = ColorMatrix().apply { setSaturation(1.14f) }
+        val cm = ColorMatrix().apply { setSaturation(1.44f) }
         AndroidRenderEffect.createColorFilterEffect(ColorMatrixColorFilter(cm))
     }
     val darkVibranceEffect: AndroidRenderEffect by lazy {
-        val cm = ColorMatrix().apply { setSaturation(1.22f) }
+        val cm = ColorMatrix().apply { setSaturation(1.56f) }
         AndroidRenderEffect.createColorFilterEffect(ColorMatrixColorFilter(cm))
     }
 
@@ -853,13 +868,14 @@ private object GlassBlurVibranceCache {
 
     fun getOrCreateGaussianBlur(blurRadiusPx: Float): AndroidRenderEffect? {
         if (blurRadiusPx < 0.5f) return null
-        val safeBlur = blurRadiusPx.coerceIn(0.5f, 44f)
+        val safeBlur = blurRadiusPx.coerceIn(0.5f, 96f)
         val quantizedKey = (safeBlur * 2f).roundToInt().coerceAtLeast(1)
         synchronized(blurLock) {
             blurEffects.get(quantizedKey)?.let { return it }
         }
         val created = runCatching {
-            AndroidRenderEffect.createBlurEffect(safeBlur, safeBlur, Shader.TileMode.CLAMP)
+            // MIRROR prevents edge-pixel clamp smearing around rounded pills and circular buttons
+            AndroidRenderEffect.createBlurEffect(safeBlur, safeBlur, Shader.TileMode.MIRROR)
         }.getOrNull() ?: return null
         synchronized(blurLock) {
             blurEffects.put(quantizedKey, created)
@@ -890,6 +906,7 @@ private fun buildBackdropRenderEffect(
     enableRefraction: Boolean,
     refractionScale: Float,
     bezelWidthScale: Float,
+    depthEffectEnabled: Boolean,
     chromaticAberrationEnabled: Boolean,
     glassGlowEnabled: Boolean,
     touchPosPx: Offset?,
@@ -897,37 +914,44 @@ private fun buildBackdropRenderEffect(
     magnification: Float
 ): RenderEffect? {
     return runCatching {
+        val vibranceEffect = if (isLightSurface) {
+            GlassBlurVibranceCache.lightVibranceEffect
+        } else {
+            GlassBlurVibranceCache.darkVibranceEffect
+        }
         if (enableRefraction && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && widthPx >= 8f && heightPx >= 8f) {
-            val scale = refractionScale.coerceIn(0.0f, 1.75f)
+            val scale = refractionScale.coerceIn(0.0f, 2.95f)
+            val minHalfPx = minOf(widthPx, heightPx) * 0.5f
+            val bezelNorm = bezelWidthScale.coerceIn(0.12f, 0.72f)
+            val refractionHeightPx = (minHalfPx * (0.28f + bezelNorm * 0.85f)).coerceIn(8f, maxOf(minHalfPx * 0.94f, 10f))
+            val refractionAmountPx = (refractionHeightPx * 0.88f * scale).coerceIn(0f, 76f)
+            val chromaBase = if (chromaticAberrationEnabled) (if (isLightSurface) 2.2f else 3.4f) else 0f
+
             val shader = cachedShader ?: RuntimeShader(LIQUID_GLASS_REFRACTION_AGSL)
             shader.setFloatUniform("resolution", widthPx, heightPx)
-            shader.setFloatUniform("cornerRadius", cornerRadiusPx.coerceIn(1f, minOf(widthPx, heightPx) * 0.5f))
-            shader.setFloatUniform("bezelWidthScale", bezelWidthScale.coerceIn(0.12f, 0.48f))
-            shader.setFloatUniform("refractionStrength", (if (isLightSurface) 0.28f else 0.36f) * scale)
-            val chromaBase = if (chromaticAberrationEnabled) (if (isLightSurface) 1.6f else 2.7f) else 0f
+            shader.setFloatUniform("cornerRadius", cornerRadiusPx.coerceIn(1f, minHalfPx))
+            shader.setFloatUniform("refractionHeightPx", refractionHeightPx)
+            shader.setFloatUniform("refractionAmountPx", refractionAmountPx)
             shader.setFloatUniform("chromaticSpread", chromaBase * scale.coerceAtLeast(0.55f))
-            shader.setFloatUniform("vibranceBoost", if (isLightSurface) 1.18f else 1.28f)
+            shader.setFloatUniform("depthEffectEnabled", if (depthEffectEnabled) 1f else 0f)
             shader.setFloatUniform("isLightSurface", if (isLightSurface) 1f else 0f)
             val tx = touchPosPx?.x?.coerceIn(0f, widthPx) ?: (widthPx * 0.5f)
             val ty = touchPosPx?.y?.coerceIn(0f, heightPx) ?: (heightPx * 0.5f)
             shader.setFloatUniform("touchPos", tx, ty)
             shader.setFloatUniform("touchIntensity", touchIntensity.coerceIn(0f, 1f))
-            shader.setFloatUniform("magnification", magnification.coerceIn(1f, 1.26f))
+            shader.setFloatUniform("magnification", magnification.coerceIn(1f, 1.24f))
             shader.setFloatUniform("glassGlowEnabled", if (glassGlowEnabled) 1f else 0f)
+
             val refractionEffect = AndroidRenderEffect.createRuntimeShaderEffect(shader, "backdrop")
-            if (cachedBlurEffect != null) {
-                AndroidRenderEffect.createChainEffect(refractionEffect, cachedBlurEffect).asComposeRenderEffect()
+            // Exact Kyant0 / mpvRx pass order: vibrancy -> blur(MIRROR) -> lens
+            val vibrantBlurred = if (cachedBlurEffect != null) {
+                AndroidRenderEffect.createChainEffect(cachedBlurEffect, vibranceEffect)
             } else {
-                // Crystal-clear 0dp blur live AGSL refraction!
-                refractionEffect.asComposeRenderEffect()
+                vibranceEffect
             }
+            AndroidRenderEffect.createChainEffect(refractionEffect, vibrantBlurred).asComposeRenderEffect()
         } else if (cachedBlurEffect != null) {
-            val vibranceEffect = if (isLightSurface) {
-                GlassBlurVibranceCache.lightVibranceEffect
-            } else {
-                GlassBlurVibranceCache.darkVibranceEffect
-            }
-            AndroidRenderEffect.createChainEffect(vibranceEffect, cachedBlurEffect).asComposeRenderEffect()
+            AndroidRenderEffect.createChainEffect(cachedBlurEffect, vibranceEffect).asComposeRenderEffect()
         } else {
             null
         }
@@ -950,26 +974,31 @@ private fun buildLensBackdropRenderEffect(
     glassGlowEnabled: Boolean
 ): RenderEffect? {
     return runCatching {
+        val vibranceEffect = if (isLightSurface) {
+            GlassBlurVibranceCache.lightVibranceEffect
+        } else {
+            GlassBlurVibranceCache.darkVibranceEffect
+        }
         if (enableRefraction && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && widthPx >= 6f && heightPx >= 6f) {
             val shader = cachedShader ?: RuntimeShader(LIQUID_GLASS_LENS_AGSL)
             shader.setFloatUniform("resolution", widthPx, heightPx)
             shader.setFloatUniform("cornerRadius", cornerRadiusPx.coerceIn(1f, minOf(widthPx, heightPx) * 0.5f))
             shader.setFloatUniform("lensLift", liftProgress.coerceIn(0f, 1f))
             shader.setFloatUniform("velocityX", velocityRatio.coerceIn(-1f, 1f))
-            shader.setFloatUniform("refractionScale", refractionStrength.coerceIn(0f, 1.5f))
-            val chroma = if (chromaticAberrationEnabled) (if (isLightSurface) 2.0f else 3.2f) else 0f
+            shader.setFloatUniform("refractionScale", refractionStrength.coerceIn(0f, 1.6f))
+            val chroma = if (chromaticAberrationEnabled) (if (isLightSurface) 2.4f else 3.8f) else 0f
             shader.setFloatUniform("chromaticSpread", chroma)
-            shader.setFloatUniform("vibranceBoost", if (isLightSurface) 1.18f else 1.28f)
             shader.setFloatUniform("isLightSurface", if (isLightSurface) 1f else 0f)
             shader.setFloatUniform("glassGlowEnabled", if (glassGlowEnabled) 1f else 0f)
             val lensEffect = AndroidRenderEffect.createRuntimeShaderEffect(shader, "backdrop")
-            if (cachedBlurEffect != null) {
-                AndroidRenderEffect.createChainEffect(lensEffect, cachedBlurEffect).asComposeRenderEffect()
+            val vibrantBlurred = if (cachedBlurEffect != null) {
+                AndroidRenderEffect.createChainEffect(cachedBlurEffect, vibranceEffect)
             } else {
-                lensEffect.asComposeRenderEffect()
+                vibranceEffect
             }
+            AndroidRenderEffect.createChainEffect(lensEffect, vibrantBlurred).asComposeRenderEffect()
         } else if (cachedBlurEffect != null) {
-            cachedBlurEffect.asComposeRenderEffect()
+            AndroidRenderEffect.createChainEffect(cachedBlurEffect, vibranceEffect).asComposeRenderEffect()
         } else {
             null
         }
@@ -1005,24 +1034,11 @@ internal fun LiquidGlassLiveBackdropSampler(
     var glassBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
     val sourceBounds = backdropState.sourceBoundsInRoot ?: return false
     val requestedBlurDp = (visuals.blurRadiusDp.value * s).coerceAtLeast(0f)
-    val calibratedBlurDp = if (visuals.allowExtendedOpticalIntensity) {
-        if (requestedBlurDp < 0.5f || systemStatus.renderTier == GlassRenderTier.LOW_RAM_1GB) {
-            0f
-        } else {
-            val tierScale = when (systemStatus.renderTier) {
-                GlassRenderTier.LOW_RAM_1GB -> 0f
-                GlassRenderTier.LOW_RAM_2GB -> 0.55f
-                GlassRenderTier.MID_RANGE -> 0.80f
-                GlassRenderTier.HIGH_END -> 1.0f
-            }
-            (requestedBlurDp * 0.62f * tierScale).coerceIn(0f, 30f)
-        }
-    } else {
-        computeAdaptiveOpticalBlurDp(
-            requestedBlurDp = requestedBlurDp,
-            renderTier = systemStatus.renderTier
-        )
-    }
+    val calibratedBlurDp = computeLiveBackdropOpticalBlurDp(
+        requestedBlurDp = requestedBlurDp,
+        renderTier = systemStatus.renderTier,
+        allowExtendedOpticalIntensity = visuals.allowExtendedOpticalIntensity
+    )
 
     val mode = resolveLiquidGlassBackdropMode(
         sdkInt = Build.VERSION.SDK_INT,
@@ -1068,11 +1084,11 @@ internal fun LiquidGlassLiveBackdropSampler(
         }
     }
 
-    val blurPx = with(density) { calibratedBlurDp.dp.toPx() }
-    val quantizedBlurStep = if (blurPx < 0.5f) 0 else (blurPx / 1.5f).roundToInt().coerceAtLeast(1)
+    val blurPx = with(density) { calibratedBlurDp.dp.toPx() }.coerceAtMost(96f)
+    val quantizedBlurStep = if (blurPx < 0.5f) 0 else (blurPx / 2.0f).roundToInt().coerceAtLeast(1)
     // Cache Gaussian blur RenderEffect independently so press/touch/corner morphs don't reallocate blur passes.
     val cachedBlurEffect = remember(quantizedBlurStep) {
-        createGaussianBlurEffect(if (quantizedBlurStep == 0) 0f else quantizedBlurStep * 1.5f)
+        createGaussianBlurEffect(if (quantizedBlurStep == 0) 0f else quantizedBlurStep * 2.0f)
     }
 
     Box(
@@ -1090,8 +1106,8 @@ internal fun LiquidGlassLiveBackdropSampler(
             val dy = sourceBounds.top - currentGlassBounds.top
             val touchIntensity = if (interaction.isPressed && interaction.enabled) 1f else 0f
             val touchPosPx = interaction.pressPosition
-            val baseRefractionScale = (if (requestedBlurDp < 0.5f) 0.92f else ((requestedBlurDp / 12f).coerceIn(0.62f, 1.25f))) * s
-            val maxRefractionCap = if (visuals.allowExtendedOpticalIntensity) 3.0f else 1.75f
+            val baseRefractionScale = (if (requestedBlurDp < 0.5f) 0.96f else ((requestedBlurDp / 12f).coerceIn(0.70f, 1.25f))) * s
+            val maxRefractionCap = if (visuals.allowExtendedOpticalIntensity) 2.95f else 1.75f
             val refractionScale = (baseRefractionScale * visuals.refractionStrength).coerceIn(0f, maxRefractionCap)
             val effectiveMag = if (visuals.depthEffectEnabled) interaction.magnification else 1f
             val composeRenderEffect = remember(
@@ -1104,6 +1120,7 @@ internal fun LiquidGlassLiveBackdropSampler(
                 visuals.isLightGlassSurface,
                 (refractionScale * 10f).toInt(),
                 (visuals.refractionEdgeWidth * 50f).toInt(),
+                visuals.depthEffectEnabled,
                 visuals.chromaticAberrationEnabled,
                 visuals.glassGlowEnabled,
                 (touchIntensity * 8f).toInt(),
@@ -1121,6 +1138,7 @@ internal fun LiquidGlassLiveBackdropSampler(
                     enableRefraction = mode == GlassBackdropMode.LIVE_BACKDROP_REFRACTION,
                     refractionScale = refractionScale,
                     bezelWidthScale = visuals.refractionEdgeWidth,
+                    depthEffectEnabled = visuals.depthEffectEnabled,
                     chromaticAberrationEnabled = visuals.chromaticAberrationEnabled,
                     glassGlowEnabled = visuals.glassGlowEnabled,
                     touchPosPx = touchPosPx,
@@ -1494,7 +1512,7 @@ internal fun LiquidGlassOpticalFinishOverlay(
                 val maxDiagAlpha = if (extended) 0.74f else 0.42f
                 val maxCatchAlpha = if (extended) 0.68f else 0.30f
 
-                // 1. Optical liquid body veil + optional crystalline frost diffusion veil
+                // 1. Clean Kyant0/mpvRx `onDrawSurface` translucent tint (NO muddy black vignette or chalky opaque fog!)
                 val baseTint = if (isLiveBackdropActive) {
                     visuals.liveGlassTintColor
                 } else if (extended) {
@@ -1502,82 +1520,58 @@ internal fun LiquidGlassOpticalFinishOverlay(
                         alpha = visuals.containerColor.alpha.coerceIn(0.03f, maxBaseAlpha)
                     )
                 } else {
-                    val depthMod = 0.74f + 0.26f * blurFraction
+                    val depthMod = 0.78f + 0.22f * blurFraction
                     visuals.containerColor.copy(
-                        alpha = (visuals.containerColor.alpha * depthMod).coerceIn(0.08f, 0.42f)
+                        alpha = (visuals.containerColor.alpha * depthMod).coerceIn(0.10f, 0.42f)
                     )
                 }
                 val resolvedBaseTint = baseTint.copy(
                     alpha = (baseTint.alpha * s * disabledScale).coerceIn(0f, maxBaseAlpha)
                 )
-                val frostVeilAlpha = (visuals.frostVeilAlpha * s * disabledScale *
-                    if (isLiveBackdropActive) 0.68f else 1.0f).coerceIn(0f, 0.48f)
+                // Only apply light airy crystalline veil on high-frost fallback or extreme Frost slider so live pixels stay vivid
+                val frostVeilAlpha = if (isLiveBackdropActive) {
+                    if (extended && visuals.frostVeilAlpha > 0.22f) {
+                        ((visuals.frostVeilAlpha - 0.22f) * 0.45f * s * disabledScale).coerceIn(0f, 0.14f)
+                    } else {
+                        0f
+                    }
+                } else {
+                    (visuals.frostVeilAlpha * 0.36f * s * disabledScale).coerceIn(0f, 0.16f)
+                }
                 val frostVeilColor = if (frostVeilAlpha > 0.004f) {
-                    (if (visuals.isLightGlassSurface) Color(0xFFF4F7FC) else Color(0xFFDCE6F5))
+                    (if (visuals.isLightGlassSurface) Color.White else Color(0xFFE6EEF9))
                         .copy(alpha = frostVeilAlpha)
                 } else {
                     Color.Transparent
                 }
 
-                // 2. Volumetric liquid inner-edge depth pooling (gives genuine 3D convex oil-cushion thickness)
-                val liquidityNorm = (visuals.refractionStrength / 2.85f).coerceIn(0f, 1f)
-                val depthIntensity = if (visuals.depthEffectEnabled) {
-                    val rawDepth = if (extended) {
-                        0.08f + 0.28f * liquidityNorm + 0.08f * blurFraction
-                    } else {
-                        0.10f + 0.10f * blurFraction
-                    }
-                    rawDepth * s * disabledScale
-                } else {
-                    0f
-                }
-                val volumetricDepthBrush = if (depthIntensity > 0.005f) {
-                    Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Transparent,
-                            (if (extended) 0.56f else 0.64f) to Color.Transparent,
-                            0.88f to (if (visuals.isLightGlassSurface) Color(0xFF0F172A) else Color.Black).copy(alpha = depthIntensity * 0.65f),
-                            1.0f to (if (visuals.isLightGlassSurface) Color(0xFF0F172A) else Color.Black).copy(alpha = depthIntensity)
-                        ),
-                        center = Offset(w * 0.5f, h * 0.5f),
-                        radius = maxOf(w, h) * 0.58f
-                    )
-                } else {
-                    null
-                }
-
-                // 3. Glossy oily diagonal sheen + upper/lower curved liquid reflections
-                val sheenScale = (if (isLiveBackdropActive) 0.84f else 0.96f) + liftBoost * 0.22f
+                // 2. Clean Kyant0 top crown / diagonal liquid sheen (no black bottom mud band)
+                val sheenScale = (if (isLiveBackdropActive) 0.55f else 0.85f) + liftBoost * 0.22f
                 val diagonalSheenBrush = Brush.linearGradient(
                     colorStops = arrayOf(
                         0.0f to visuals.glassDiagonalSheenColor.copy(
-                            alpha = (visuals.glassDiagonalSheenColor.alpha * sheenScale * s * disabledScale).coerceIn(0f, maxDiagAlpha)
+                            alpha = (visuals.glassDiagonalSheenColor.alpha * sheenScale * s * disabledScale).coerceIn(0f, maxDiagAlpha * 0.65f)
                         ),
-                        (if (extended) 0.34f else 0.28f) to Color.Transparent,
-                        0.72f to Color.Transparent,
+                        0.30f to Color.Transparent,
+                        0.76f to Color.Transparent,
                         1.0f to visuals.glassBottomCatchlightColor.copy(
-                            alpha = (visuals.glassBottomCatchlightColor.alpha * (if (extended) 0.72f else 0.55f) * sheenScale * s * disabledScale).coerceIn(0f, maxCatchAlpha)
+                            alpha = (visuals.glassBottomCatchlightColor.alpha * 0.42f * sheenScale * s * disabledScale).coerceIn(0f, maxCatchAlpha * 0.65f)
                         )
                     ),
                     start = Offset.Zero,
                     end = Offset(w, h)
                 )
-                val meniscusBrush = Brush.verticalGradient(
+                val crownSheenBrush = Brush.verticalGradient(
                     colorStops = arrayOf(
                         0.0f to visuals.glassSheenTopColor.copy(
-                            alpha = (visuals.glassSheenTopColor.alpha * sheenScale * s * disabledScale).coerceIn(0f, maxSheenAlpha)
+                            alpha = (visuals.glassSheenTopColor.alpha * sheenScale * s * disabledScale).coerceIn(0f, maxSheenAlpha * 0.60f)
                         ),
-                        (if (extended) 0.26f else 0.20f) to Color.Transparent,
-                        0.76f to visuals.glassSheenBottomColor.copy(
-                            alpha = (visuals.glassSheenBottomColor.alpha * (if (extended) 0.72f else 0.55f) * s * disabledScale).coerceIn(0f, if (extended) 0.38f else 0.18f)
-                        ),
-                        1.0f to visuals.glassBottomCatchlightColor.copy(
-                            alpha = (visuals.glassBottomCatchlightColor.alpha * (if (extended) 0.64f else 0.45f) * s * disabledScale).coerceIn(0f, maxCatchAlpha)
-                        )
+                        0.28f to Color.Transparent,
+                        1.0f to Color.Transparent
                     )
                 )
 
-                // 4. Interactive press/lift optical bloom (strictly zero solid accent fill on select!)
+                // 3. Interactive press/lift optical bloom
                 val pressGlowBrush = if (visuals.glassGlowEnabled && (pressBoost > 0f || liftBoost > 0.05f)) {
                     val activeGlow = maxOf(pressBoost, liftBoost * 0.85f)
                     val bloomAlpha = (if (visuals.isLightGlassSurface) 0.26f else 0.18f) * activeGlow
@@ -1596,27 +1590,26 @@ internal fun LiquidGlassOpticalFinishOverlay(
                     null
                 }
 
-                // 5. Silky feathered opposing top-left & bottom-right liquid meniscus specular reflection
-                // (fades to 0% alpha along mid-sides so it reads as optical light reflection, NEVER a hard border)
+                // 4. Exact Kyant0 Highlight.Default specular rim catchlight (45° bright top-left & bottom-right fading gently along sides)
                 val innerHighlightBoost = (1f + pressBoost * 0.28f + liftBoost * 0.22f) * disabledScale * s
-                val edgeScale = (visuals.refractionEdgeWidth / 0.30f).coerceIn(0.65f, 1.45f)
-                val innerBezelWidth = (if (visuals.isLightGlassSurface) 1.25f else 1.20f).dp.toPx() * edgeScale
+                val edgeScale = (visuals.refractionEdgeWidth / 0.30f).coerceIn(0.75f, 1.35f)
+                val innerBezelWidth = 1.15f.dp.toPx() * edgeScale
                 val inset = innerBezelWidth * 0.5f
                 val insetSize = Size((w - inset * 2f).coerceAtLeast(1f), (h - inset * 2f).coerceAtLeast(1f))
                 val innerPath = shape.createOutline(insetSize, layoutDirection, this).toComposePath()
                 val innerBezelBrush = if (visuals.glassGlowEnabled) {
+                    val sideAmbientAlpha = if (visuals.isLightGlassSurface) 0.14f else 0.10f
                     Brush.linearGradient(
                         colorStops = arrayOf(
                             0.0f to visuals.glassInnerBezelTopLeftColor.copy(
                                 alpha = (visuals.glassInnerBezelTopLeftColor.alpha * innerHighlightBoost).coerceIn(0f, 0.96f)
                             ),
-                            0.24f to visuals.glassInnerBezelTopLeftColor.copy(
-                                alpha = (visuals.glassInnerBezelTopLeftColor.alpha * 0.18f * innerHighlightBoost).coerceIn(0f, 0.24f)
+                            0.25f to visuals.glassInnerBezelTopLeftColor.copy(
+                                alpha = (visuals.glassInnerBezelTopLeftColor.alpha * 0.26f * innerHighlightBoost).coerceIn(0f, 0.34f)
                             ),
-                            0.46f to Color.Transparent,
-                            0.56f to Color.Transparent,
-                            0.78f to visuals.glassInnerBezelBottomRightColor.copy(
-                                alpha = (visuals.glassInnerBezelBottomRightColor.alpha * 0.16f * innerHighlightBoost).coerceIn(0f, 0.22f)
+                            0.48f to Color.White.copy(alpha = (sideAmbientAlpha * innerHighlightBoost).coerceIn(0f, 0.22f)),
+                            0.74f to visuals.glassInnerBezelBottomRightColor.copy(
+                                alpha = (visuals.glassInnerBezelBottomRightColor.alpha * 0.24f * innerHighlightBoost).coerceIn(0f, 0.30f)
                             ),
                             1.0f to visuals.glassInnerBezelBottomRightColor.copy(
                                 alpha = (visuals.glassInnerBezelBottomRightColor.alpha * innerHighlightBoost).coerceIn(0f, 0.88f)
@@ -1641,11 +1634,8 @@ internal fun LiquidGlassOpticalFinishOverlay(
                     if (frostVeilAlpha > 0.004f) {
                         drawRect(color = frostVeilColor)
                     }
-                    if (volumetricDepthBrush != null) {
-                        drawRect(brush = volumetricDepthBrush)
-                    }
                     drawRect(brush = diagonalSheenBrush)
-                    drawRect(brush = meniscusBrush)
+                    drawRect(brush = crownSheenBrush)
                     if (pressGlowBrush != null) {
                         drawRect(brush = pressGlowBrush)
                     }

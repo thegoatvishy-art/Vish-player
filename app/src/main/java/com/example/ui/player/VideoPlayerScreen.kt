@@ -541,9 +541,10 @@ fun VideoPlayerScreen(
                 uiState.preferences.playerControlButtonsConfig.configFor(id).resolveIsGlass(controlsAppearance)
         }
     }
+    val isLiquidIosSeekbar = uiState.preferences.videoSeekBarStyle == com.example.data.model.VideoSeekBarStyle.LIQUID_IOS
     val hasVisibleGlassOverlays = supportsLiveVideoBackdrop &&
         isLifecycleStarted && (
-            (showControls && (controlsVisuals.isGlass || anyButtonGlassOverride)) ||
+            (showControls && (controlsVisuals.isGlass || anyButtonGlassOverride || isLiquidIosSeekbar)) ||
                 (playerWindowsVisuals.isGlass && (
                     activeSheet == PlayerSheetType.MORE ||
                         activeSheet == PlayerSheetType.SUBTITLES ||
@@ -877,12 +878,14 @@ fun VideoPlayerScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+                val topScrimAlpha = if (controlsVisuals.isGlass) 0x48000000 else 0xB8000000
+                val bottomScrimAlpha = if (controlsVisuals.isGlass) 0x54000000 else 0xCC000000
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(104.dp)
                         .align(Alignment.TopCenter)
-                        .background(Brush.verticalGradient(listOf(Color(0xB8000000), Color.Transparent)))
+                        .background(Brush.verticalGradient(listOf(Color(topScrimAlpha), Color.Transparent)))
                 )
 
                 Box(
@@ -890,7 +893,7 @@ fun VideoPlayerScreen(
                         .fillMaxWidth()
                         .height(172.dp)
                         .align(Alignment.BottomCenter)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(bottomScrimAlpha))))
                 )
 
                 val horizontalSafePadding = if (isLandscapeLayout) 18.dp else 14.dp
@@ -1240,7 +1243,7 @@ fun VideoPlayerScreen(
                             value = sliderFraction,
                             enabled = canSeek,
                             seekBarStyle = uiState.preferences.videoSeekBarStyle,
-                            customSeekBarStyle = uiState.preferences.customSeekBarStyle,
+                            customSeekBarStyle = if (isLiquidIosSeekbar) null else uiState.preferences.customSeekBarStyle,
                             isPlaying = uiState.isPlaying,
                             onValueChangeStarted = {
                                 isScrubbingGestureActive = true
@@ -1293,12 +1296,12 @@ fun VideoPlayerScreen(
                             },
                             valueRange = 0f..1f,
                             isOnDarkMediaBackdrop = true,
-                            forceGlass = false,
+                            forceGlass = isLiquidIosSeekbar,
                             reducedMotion = controlsReducedMotion,
                             bufferedFraction = bufferedFraction,
                             colors = com.example.ui.components.vishAdaptiveSliderColors(
                                 isOnDarkMediaBackdrop = true,
-                                isGlassOverride = false
+                                isGlassOverride = isLiquidIosSeekbar
                             ),
                             modifier = Modifier
                                 .weight(1f)

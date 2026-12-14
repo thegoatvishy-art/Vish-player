@@ -232,38 +232,38 @@ fun rememberVideoPlayerControlsVisuals(
     val blurDp = (frost * 46f).coerceIn(0f, 48f)
     val frostVeilAlpha = (frost * frost * 0.22f + frost * 0.24f).coerceIn(0f, 0.46f)
 
-    // Transparency: wide dynamic range from nearly crystal-clear (0.03f at 100% transparency)
-    // to dense translucent body (0.86f at 0% transparency).
+    // Transparency: wide dynamic range from crystal-clear (0.02f live / 0.04f fallback at 100%)
+    // to dense translucent body while preserving vivid live video color transmission.
     val densityFactor = (1f - transparency).coerceIn(0f, 1f)
     val fallbackAlpha = (0.04f + 0.84f * densityFactor).coerceIn(0.03f, 0.88f)
-    val liveTintAlpha = (0.02f + 0.78f * densityFactor).coerceIn(0.02f, 0.82f)
+    val liveTintAlpha = (0.02f + 0.56f * densityFactor).coerceIn(0.02f, 0.58f)
 
     // Liquidity Effect: high-gain refraction, thick convex edge distortion, specular sheen & depth
     val highlightScale = (0.12f + 1.95f * liquidity).coerceIn(0.10f, 2.15f)
     val refractionStrength = (liquidity * 2.85f).coerceIn(0f, 2.95f)
     val refractionEdgeWidth = (0.14f + liquidity * 0.56f).coerceIn(0.14f, 0.72f)
     val glassBase = if (isLightTheme) {
-        lerp(Color(0xFFFAFBFD), glassTintColor, 0.04f + 0.12f * liquidity)
+        lerp(Color(0xFFF6F9FF), glassTintColor, 0.04f + 0.10f * liquidity)
     } else {
-        lerp(Color(0xFF14161D), glassTintColor, 0.08f + 0.16f * liquidity)
+        lerp(Color(0xFF151820), glassTintColor, 0.06f + 0.14f * liquidity)
     }
 
     return DockResolvedVisuals(
         isGlass = true,
         containerColor = glassBase.copy(alpha = fallbackAlpha),
         glassSheenTopColor = Color.White.copy(
-            alpha = ((if (isLightTheme) 0.22f else 0.12f) + 0.62f * liquidity).coerceIn(0f, 0.80f)
+            alpha = ((if (isLightTheme) 0.20f else 0.12f) + 0.48f * liquidity).coerceIn(0f, 0.68f)
         ),
-        glassSheenBottomColor = (if (isLightTheme) Color(0xFF0F172A) else Color.Black).copy(
-            alpha = (0.05f + 0.28f * densityFactor + 0.14f * liquidity).coerceIn(0.03f, 0.44f)
+        glassSheenBottomColor = Color.White.copy(
+            alpha = (0.03f + 0.14f * liquidity).coerceIn(0f, 0.22f)
         ),
-        glassAmbientTintColor = lerp(Color.White, glassTintColor, if (isLightTheme) 0.18f else 0.30f)
-            .copy(alpha = (0.03f + 0.22f * liquidity).coerceIn(0f, 0.28f)),
+        glassAmbientTintColor = lerp(Color.White, glassTintColor, if (isLightTheme) 0.16f else 0.26f)
+            .copy(alpha = (0.02f + 0.16f * liquidity).coerceIn(0f, 0.22f)),
         glassDiagonalSheenColor = Color.White.copy(
-            alpha = (0.08f + 0.58f * liquidity).coerceIn(0f, 0.70f)
+            alpha = (0.06f + 0.46f * liquidity).coerceIn(0f, 0.58f)
         ),
-        glassBottomCatchlightColor = lerp(Color.White, glassTintColor, 0.22f)
-            .copy(alpha = (0.10f + 0.58f * liquidity).coerceIn(0f, 0.72f)),
+        glassBottomCatchlightColor = lerp(Color.White, glassTintColor, 0.20f)
+            .copy(alpha = (0.08f + 0.44f * liquidity).coerceIn(0f, 0.56f)),
         glassRimTopColor = Color.Transparent,
         glassRimMidColor = Color.Transparent,
         glassRimBottomColor = Color.Transparent,
@@ -276,10 +276,10 @@ fun rememberVideoPlayerControlsVisuals(
         glassInnerBezelBottomRightColor = lerp(
             if (isLightTheme) Color(0xFF334155) else Color.White,
             glassTintColor,
-            0.28f
-        ).copy(alpha = (0.54f * highlightScale).coerceIn(0f, 0.96f)),
+            0.24f
+        ).copy(alpha = (0.52f * highlightScale).coerceIn(0f, 0.94f)),
         glassAmbientShadowColor = if (liquidity > 0.04f) {
-            Color.Black.copy(alpha = (0.14f + 0.34f * liquidity).coerceIn(0f, 0.50f))
+            Color.Black.copy(alpha = (0.12f + 0.30f * liquidity).coerceIn(0f, 0.44f))
         } else {
             Color.Transparent
         },
@@ -288,7 +288,7 @@ fun rememberVideoPlayerControlsVisuals(
         refractionEdgeWidth = refractionEdgeWidth,
         refractionStrength = refractionStrength,
         depthEffectEnabled = liquidity > 0.04f,
-        chromaticAberrationEnabled = liquidity > 0.22f,
+        chromaticAberrationEnabled = liquidity > 0.16f,
         glassGlowEnabled = liquidity > 0.04f,
         frostVeilAlpha = frostVeilAlpha,
         allowExtendedOpticalIntensity = true
@@ -981,13 +981,13 @@ internal fun LiquidGlassActiveLens(
                 false
             }
             val effectiveFill = if (liveLensActive) {
-                baseFill.copy(alpha = (baseFill.alpha * 0.65f).coerceIn(0.02f, 0.38f))
+                baseFill.copy(alpha = (baseFill.alpha * 0.42f).coerceIn(0.01f, 0.24f))
             } else {
                 baseFill
             }
-            val sheenMod = if (glassConfig.glassGlow) 1f else 0.35f
-            val idleEdgeGlowAlpha = if (isLightSurface) 0.26f else 0.30f
-            val activeEdgeGlowAlpha = if (isLightSurface) 0.56f else 0.64f
+            val sheenMod = if (glassConfig.glassGlow) 1f else 0.30f
+            val idleEdgeGlowAlpha = if (isLightSurface) 0.22f else 0.24f
+            val activeEdgeGlowAlpha = if (isLightSurface) 0.48f else 0.54f
             val edgeGlowAlpha = (idleEdgeGlowAlpha + (activeEdgeGlowAlpha - idleEdgeGlowAlpha) * lift) * sheenMod
             Box(
                 modifier = Modifier
@@ -996,22 +996,22 @@ internal fun LiquidGlassActiveLens(
                         val sheenBrush = Brush.verticalGradient(
                             colorStops = arrayOf(
                                 0.0f to Color.White.copy(
-                                    alpha = ((if (isLightSurface) 0.42f else 0.24f) + lift * 0.20f) * sheenMod
+                                    alpha = ((if (isLightSurface) 0.36f else 0.20f) + lift * 0.16f) * sheenMod
                                 ),
-                                0.34f to Color.Transparent,
-                                0.72f to accentColor.copy(
-                                    alpha = ((if (isLightSurface) 0.09f else 0.14f) + lift * 0.14f) * sheenMod
+                                0.30f to Color.Transparent,
+                                0.78f to accentColor.copy(
+                                    alpha = ((if (isLightSurface) 0.06f else 0.10f) + lift * 0.10f) * sheenMod
                                 ),
                                 1.0f to Color.White.copy(
-                                    alpha = ((if (isLightSurface) 0.28f else 0.16f) + lift * 0.14f) * sheenMod
+                                    alpha = ((if (isLightSurface) 0.22f else 0.14f) + lift * 0.10f) * sheenMod
                                 )
                             )
                         )
                         val edgeGlowBrush = Brush.radialGradient(
                             colorStops = arrayOf(
                                 0.0f to Color.Transparent,
-                                0.58f to accentColor.copy(alpha = edgeGlowAlpha * 0.24f),
-                                0.88f to lerp(accentColor, Color.White, 0.42f).copy(alpha = edgeGlowAlpha * 0.68f),
+                                0.72f to accentColor.copy(alpha = edgeGlowAlpha * 0.16f),
+                                0.92f to lerp(accentColor, Color.White, 0.50f).copy(alpha = edgeGlowAlpha * 0.60f),
                                 1.0f to Color.White.copy(alpha = edgeGlowAlpha * 0.85f)
                             ),
                             radius = maxOf(size.width, size.height) * 0.62f
@@ -1019,7 +1019,6 @@ internal fun LiquidGlassActiveLens(
                         onDrawBehind {
                             drawRect(color = effectiveFill)
                             drawRect(brush = sheenBrush)
-                            // Borderless soft blurred edge-glow (gentle idle -> luminous oily liquid active)
                             drawRect(brush = edgeGlowBrush)
                         }
                     }

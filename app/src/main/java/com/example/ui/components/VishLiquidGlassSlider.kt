@@ -138,7 +138,7 @@ fun VishLiquidGlassSlider(
         else -> LocalGlobalAppearanceMode.current == GlobalAppearanceMode.GLASS
     }
 
-    if (customSeekBarStyle != null) {
+    if (customSeekBarStyle != null && seekBarStyle != VideoSeekBarStyle.LIQUID_IOS) {
         val bufferedTrackColor = if (isOnDarkMediaBackdrop) {
             accentColor.copy(alpha = 0.44f)
         } else {
@@ -834,10 +834,10 @@ private fun LiquidGlassSeekCapsuleThumb(
                                 return@drawWithCache onDrawBehind {}
                             }
                             val bodyAlpha = when {
-                                isLightSurface && liveLensActive -> 0.12f
-                                isLightSurface -> 0.24f
-                                liveLensActive -> 0.09f
-                                else -> 0.16f
+                                isLightSurface && liveLensActive -> 0.09f
+                                isLightSurface -> 0.22f
+                                liveLensActive -> 0.05f
+                                else -> 0.14f
                             }
                             val bodyColor = Color.White.copy(alpha = bodyAlpha)
 

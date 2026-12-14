@@ -220,7 +220,7 @@ fun VideoPlayerControlsEditorPanel(
                             ExpandableEditorSection(
                                 title = "Appearance",
                                 subtitle = if (isGlass) {
-                                    "Liquid Glass • ${(appearanceTuning.liquidFrost * 100).roundToInt()}% Frost"
+                                    "Liquid Glass • ${(appearanceTuning.liquidFrost * 100).roundToInt()}% Blur"
                                 } else {
                                     "Material UI • ${(appearanceTuning.materialOpacity * 100).roundToInt()}%"
                                 },
@@ -282,7 +282,7 @@ fun VideoPlayerControlsEditorPanel(
                                     } else {
                                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             AppearancePercentSliderRow(
-                                                label = "Frost",
+                                                label = "Blur (Frost)",
                                                 value = appearanceTuning.liquidFrost,
                                                 accentColor = primary,
                                                 sliderTestTag = "editor_liquid_frost_slider",
@@ -290,7 +290,7 @@ fun VideoPlayerControlsEditorPanel(
                                                 onValueChange = onLiquidFrostChange
                                             )
                                             AppearancePercentSliderRow(
-                                                label = "Transparency",
+                                                label = "Glass Transparency",
                                                 value = appearanceTuning.liquidTransparency,
                                                 accentColor = primary,
                                                 sliderTestTag = "editor_liquid_transparency_slider",
@@ -298,7 +298,7 @@ fun VideoPlayerControlsEditorPanel(
                                                 onValueChange = onLiquidTransparencyChange
                                             )
                                             AppearancePercentSliderRow(
-                                                label = "Liquidity Effect",
+                                                label = "Refraction & Dispersion",
                                                 value = appearanceTuning.liquidEffect,
                                                 accentColor = primary,
                                                 sliderTestTag = "editor_liquid_effect_slider",

@@ -54,14 +54,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.rounded.PlayArrow
 import com.example.data.local.PlayerPreferences
 import com.example.data.model.AccentPalettePreset
 import com.example.data.model.GlobalAppearanceMode
 import com.example.data.model.LiquidGlassConfig
 import com.example.data.model.ThemeMode
+import com.example.ui.components.LiquidGlassBackdropProvider
+import com.example.ui.components.LiquidGlassBackdropSource
+import com.example.ui.components.VishGlassIconButton
+import com.example.ui.components.VishGlassSurface
+import com.example.ui.components.VishLiquidGlassSlider
+import com.example.ui.components.rememberLiquidGlassBackdropState
+import com.example.ui.components.vishAdaptiveSliderColors
 import com.example.ui.icons.VishIcons
 import com.example.ui.library.LibraryUiState
 import com.example.ui.library.LibraryViewModel
+import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.LocalIsAmoledBlack
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -95,7 +106,7 @@ fun AppearanceSettingsSection(
                 )
                 Text(
                     text = if (isGlass) {
-                        "Oily Liquid Glass active for docks, mini player, and player controls"
+                        "Liquid Glass optical renderer active for docks, mini player, and player controls"
                     } else {
                         "Clean Material 3 Expressive tonal surfaces across the app"
                     },
@@ -113,14 +124,118 @@ fun AppearanceSettingsSection(
             if (isGlass) {
                 ExpandableSettingsSection(
                     title = "Liquid Glass Controls",
-                    subtitle = "Liquid ${(glassConfig.backdropOpacity * 100).roundToInt()}% • Distortion ${(glassConfig.refractionStrength * 100).roundToInt()}%",
+                    subtitle = "Opacity ${(glassConfig.backdropOpacity * 100).roundToInt()}% • Blur ${glassConfig.frost.roundToInt()} dp • Refraction ${(glassConfig.refractionStrength * 100).roundToInt()}%",
                     icon = VishIcons.Tune,
                     initiallyExpanded = false,
                     reducedMotion = reducedMotion,
                     headerTestTag = "appearance_liquid_glass_expand"
                 ) {
+                    val isAmoled = LocalIsAmoledBlack.current
+                    val previewBackdropState = rememberLiquidGlassBackdropState(enabled = true)
+                    var previewSliderValue by remember { mutableFloatStateOf(0.58f) }
+                    Surface(
+                        color = Color.Transparent,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("appearance_liquid_glass_live_preview")
+                    ) {
+                        LiquidGlassBackdropProvider(backdropState = previewBackdropState) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                LiquidGlassBackdropSource(
+                                    state = previewBackdropState,
+                                    enabled = true,
+                                    backgroundColor = if (isAmoled) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.matchParentSize()
+                                ) {
+                                    LiquidGlassPreviewBackdropArt(
+                                        isDarkMedia = false,
+                                        isAmoled = isAmoled,
+                                        accentColor = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        VishGlassSurface(
+                                            shape = RoundedCornerShape(24.dp),
+                                            m3BaseColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            glassTintColor = MaterialTheme.colorScheme.primaryContainer,
+                                            glassOpacity = glassConfig.backdropOpacity,
+                                            glassBlurDp = glassConfig.frost,
+                                            reducedMotion = reducedMotion,
+                                            forceGlass = true
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PlayArrow,
+                                                    contentDescription = "Preview Play",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "Live Liquid Glass",
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            VishGlassIconButton(
+                                                icon = VishIcons.Tune,
+                                                contentDescription = "Glass tuning preview",
+                                                isActive = true,
+                                                reducedMotion = reducedMotion,
+                                                forceGlass = true,
+                                                glassOpacity = glassConfig.backdropOpacity,
+                                                glassBlurDp = glassConfig.frost,
+                                                onClick = {}
+                                            )
+                                            VishGlassIconButton(
+                                                icon = VishIcons.Speed,
+                                                contentDescription = "Glass button preview",
+                                                reducedMotion = reducedMotion,
+                                                forceGlass = true,
+                                                glassOpacity = glassConfig.backdropOpacity,
+                                                glassBlurDp = glassConfig.frost,
+                                                onClick = {}
+                                            )
+                                        }
+                                    }
+                                    VishLiquidGlassSlider(
+                                        value = previewSliderValue,
+                                        onValueChange = { previewSliderValue = it },
+                                        forceGlass = true,
+                                        reducedMotion = reducedMotion,
+                                        colors = vishAdaptiveSliderColors(isGlassOverride = true),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(32.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     CompactSettingsSliderRow(
-                        title = "Liquid Surface Intensity",
+                        title = "Opacity",
                         valueLabel = "${(glassConfig.backdropOpacity * 100).roundToInt()}%",
                         value = glassConfig.backdropOpacity,
                         valueRange = LiquidGlassConfig.MIN_BACKDROP_OPACITY..LiquidGlassConfig.MAX_BACKDROP_OPACITY,
@@ -129,16 +244,16 @@ fun AppearanceSettingsSection(
                         sliderTestTag = "glass_opacity_slider"
                     )
                     CompactSettingsSliderRow(
-                        title = "Reflective Highlights",
-                        valueLabel = "${((glassConfig.refractionEdgeWidth / LiquidGlassConfig.MAX_REFRACTION_EDGE_WIDTH) * 100f).roundToInt()}%",
-                        value = glassConfig.refractionEdgeWidth,
-                        valueRange = LiquidGlassConfig.MIN_REFRACTION_EDGE_WIDTH..LiquidGlassConfig.MAX_REFRACTION_EDGE_WIDTH,
-                        onValueChange = { viewModel.updateLiquidGlassConfig(glassConfig.copy(refractionEdgeWidth = it)) },
+                        title = "Blur (Frost)",
+                        valueLabel = "${((glassConfig.frost / LiquidGlassConfig.MAX_FROST) * 100f).roundToInt()}%",
+                        value = glassConfig.frost,
+                        valueRange = LiquidGlassConfig.MIN_FROST..LiquidGlassConfig.MAX_FROST,
+                        onValueChange = { viewModel.updateLiquidGlassConfig(glassConfig.copy(frost = it)) },
                         reducedMotion = reducedMotion,
-                        sliderTestTag = "glass_edge_slider"
+                        sliderTestTag = "glass_frost_slider"
                     )
                     CompactSettingsSliderRow(
-                        title = "Optical Distortion",
+                        title = "Refraction",
                         valueLabel = "${(glassConfig.refractionStrength * 100).roundToInt()}%",
                         value = glassConfig.refractionStrength,
                         valueRange = LiquidGlassConfig.MIN_REFRACTION_STRENGTH..LiquidGlassConfig.MAX_REFRACTION_STRENGTH,
@@ -147,28 +262,31 @@ fun AppearanceSettingsSection(
                         sliderTestTag = "glass_strength_slider"
                     )
                     CompactSettingsSliderRow(
-                        title = "Surface Depth",
-                        valueLabel = "${((glassConfig.frost / LiquidGlassConfig.MAX_FROST) * 100f).roundToInt()}%",
-                        value = glassConfig.frost,
-                        valueRange = LiquidGlassConfig.MIN_FROST..LiquidGlassConfig.MAX_FROST,
-                        onValueChange = { viewModel.updateLiquidGlassConfig(glassConfig.copy(frost = it)) },
+                        title = "Refraction Edge Height",
+                        valueLabel = "${((glassConfig.refractionEdgeWidth / LiquidGlassConfig.MAX_REFRACTION_EDGE_WIDTH) * 100f).roundToInt()}%",
+                        value = glassConfig.refractionEdgeWidth,
+                        valueRange = LiquidGlassConfig.MIN_REFRACTION_EDGE_WIDTH..LiquidGlassConfig.MAX_REFRACTION_EDGE_WIDTH,
+                        onValueChange = { viewModel.updateLiquidGlassConfig(glassConfig.copy(refractionEdgeWidth = it)) },
                         reducedMotion = reducedMotion,
-                        sliderTestTag = "glass_frost_slider"
+                        sliderTestTag = "glass_edge_slider"
                     )
                     CompactSettingsSwitchRow(
-                        title = "Volumetric Depth",
+                        title = "Depth Effect",
+                        subtitle = "3D radial meniscus curve & soft ambient shadow",
                         checked = glassConfig.depthEffect,
                         onCheckedChange = { viewModel.updateLiquidGlassConfig(glassConfig.copy(depthEffect = it)) },
                         testTag = "glass_depth_switch"
                     )
                     CompactSettingsSwitchRow(
-                        title = "Chromatic Refraction",
+                        title = "Chromatic Aberration",
+                        subtitle = "Prismatic RGB dispersion along curved glass rim",
                         checked = glassConfig.chromaticAberration,
                         onCheckedChange = { viewModel.updateLiquidGlassConfig(glassConfig.copy(chromaticAberration = it)) },
                         testTag = "glass_chromatic_switch"
                     )
                     CompactSettingsSwitchRow(
-                        title = "Specular Sheen",
+                        title = "Specular Highlight",
+                        subtitle = "45° angled glass catchlight along surface edge",
                         checked = glassConfig.glassGlow,
                         onCheckedChange = { viewModel.updateLiquidGlassConfig(glassConfig.copy(glassGlow = it)) },
                         testTag = "glass_glow_switch"
