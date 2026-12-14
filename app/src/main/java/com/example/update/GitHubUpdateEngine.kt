@@ -1,5 +1,6 @@
 package com.example.update
 
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -188,7 +189,8 @@ sealed interface ParseReleaseOutcome {
  * Filters out drafts, pre-releases, rolling non-semver tags, and source-code archives.
  */
 class GitHubUpdateEngine(
-    private val transport: UpdateHttpTransport = HttpUrlConnectionUpdateTransport()
+    private val transport: UpdateHttpTransport = HttpUrlConnectionUpdateTransport(),
+    private val supportedAbisProvider: () -> List<String> = { defaultSupportedAbis() }
 ) {
 
     suspend fun checkForUpdate(
@@ -411,14 +413,47 @@ class GitHubUpdateEngine(
         }
         if (productionApks.isEmpty()) return null
 
-        // Prefer explicitly labeled production/release APK when multiple valid APKs are attached.
+        // Prefer ABI-specific production APK matching the device's highest-priority supported ABI
+        // (using boundary-safe matching so x86 never matches x86_64).
+        val deviceAbis = supportedAbisProvider()
+        for (abi in deviceAbis) {
+            val abiLower = abi.trim().lowercase(Locale.US)
+            if (abiLower.isEmpty()) continue
+            val matchedAbiApk = productionApks.firstOrNull { candidate ->
+                val lowerName = candidate.name.lowercase(Locale.US)
+                matchesAbiToken(lowerName, abiLower) &&
+                    (lowerName.contains("production") || lowerName.contains("release"))
+            } ?: productionApks.firstOrNull { candidate ->
+                matchesAbiToken(candidate.name.lowercase(Locale.US), abiLower)
+            }
+            if (matchedAbiApk != null) return matchedAbiApk
+        }
+
+        // Next prefer a non-ABI-specific (generic/universal) production/release APK if present.
+        val genericProduction = productionApks.firstOrNull { candidate ->
+            val lower = candidate.name.lowercase(Locale.US)
+            (lower.contains("production") || lower.contains("release")) &&
+                KNOWN_ABIS.none { abi -> matchesAbiToken(lower, abi) }
+        }
+        if (genericProduction != null) return genericProduction
+
+        // Final fallback: first explicitly labeled production/release APK, or first valid APK.
         return productionApks.firstOrNull {
             it.name.contains("production", ignoreCase = true) ||
                 it.name.contains("release", ignoreCase = true)
         } ?: productionApks.first()
     }
 
+    private fun matchesAbiToken(lowerFileName: String, abiLower: String): Boolean {
+        val pattern = Regex("""(^|[^a-z0-9_])${Regex.escape(abiLower)}([^a-z0-9_]|$)""")
+        return pattern.containsMatchIn(lowerFileName)
+    }
+
     companion object {
+        private val KNOWN_ABIS = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+
+        private fun defaultSupportedAbis(): List<String> =
+            runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }.getOrDefault(emptyList())
         const val GITHUB_OWNER = "thegoatvishy-art"
         const val GITHUB_REPO = "Vish-player"
         const val REPOSITORY_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO"

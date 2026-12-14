@@ -71,8 +71,8 @@ jobs:
             test -s "$APK_PATH"
             BADGING=$("$AAPT_BIN" dump badging "$APK_PATH")
             APK_PKG=$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-            if [ "$APK_PKG" != "com.aistudio.vishplayer.kxvmqr" ]; then
-              echo "::error::Debug APK ($ABI) package ID '$APK_PKG' does not match com.aistudio.vishplayer.kxvmqr."
+            if [ "$APK_PKG" != "com.vishy.player" ]; then
+              echo "::error::Debug APK ($ABI) package ID '$APK_PKG' does not match com.vishy.player."
               exit 1
             fi
             python3 - "$APK_PATH" "$ABI" <<'PY'

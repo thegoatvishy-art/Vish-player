@@ -93,7 +93,7 @@ jobs:
 
           app_id_match = re.search(r'applicationId\s*=\s*"([^"]+)"', content)
           namespace_match = re.search(r'namespace\s*=\s*"([^"]+)"', content)
-          if not app_id_match or app_id_match.group(1) != "com.aistudio.vishplayer.kxvmqr":
+          if not app_id_match or app_id_match.group(1) != "com.vishy.player":
               raise SystemExit(f"Immutable applicationId check failed: found {app_id_match.group(1) if app_id_match else 'missing'}")
           if not namespace_match or namespace_match.group(1) != "com.example":
               raise SystemExit(f"Immutable namespace check failed: found {namespace_match.group(1) if namespace_match else 'missing'}")
@@ -104,12 +104,12 @@ jobs:
               raise SystemExit("Could not parse numeric versionCode/versionName in app/build.gradle.kts")
 
           prev_code = int(code_match.group(1))
-          if prev_code < 4:
-              raise SystemExit(f"Refusing to build from versionCode {prev_code} below published production baseline 4")
+          if prev_code < 5:
+              raise SystemExit(f"Refusing to build from versionCode {prev_code} below production baseline 5")
 
           code = prev_code + 1
-          if code <= 4:
-              raise SystemExit(f"Next production versionCode {code} must be greater than published production versionCode 4")
+          if code <= 5:
+              raise SystemExit(f"Next production versionCode {code} must be greater than production baseline 5")
           major, minor = map(int, name_match.groups()[:2])
           patch = int(name_match.group(3) or 0)
           release_type = os.environ["RELEASE_TYPE"]
@@ -237,8 +237,8 @@ jobs:
           PREV_CODE="${{ steps.bump_version.outputs.prev_version_code }}"
           EXPECTED_APK_FINGERPRINT="788c78470b9c736e61bc644f834abc0b5d1a24a45078f5375ec368bb33696c9a"
 
-          if [ "$VERSION_CODE" -le 4 ] || [ "$VERSION_CODE" -le "$PREV_CODE" ]; then
-            echo "::error::Production versionCode '$VERSION_CODE' must exceed both previous '$PREV_CODE' and published baseline 4."
+          if [ "$VERSION_CODE" -le 5 ] || [ "$VERSION_CODE" -le "$PREV_CODE" ]; then
+            echo "::error::Production versionCode '$VERSION_CODE' must exceed both previous '$PREV_CODE' and production baseline 5."
             exit 1
           fi
 
@@ -259,12 +259,12 @@ jobs:
             APK_VC=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
             APK_VN=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
 
-            if [ "$APK_PKG" != "com.aistudio.vishplayer.kxvmqr" ]; then
-              echo "::error::APK ($ABI) package ID '$APK_PKG' does not match immutable com.aistudio.vishplayer.kxvmqr."
+            if [ "$APK_PKG" != "com.vishy.player" ]; then
+              echo "::error::APK ($ABI) package ID '$APK_PKG' does not match immutable com.vishy.player."
               exit 1
             fi
-            if [ "$APK_VC" != "$VERSION_CODE" ] || [ "$APK_VC" -le "$PREV_CODE" ] || [ "$APK_VC" -le 4 ]; then
-              echo "::error::APK ($ABI) versionCode '$APK_VC' must equal '$VERSION_CODE' and exceed '$PREV_CODE' and 4."
+            if [ "$APK_VC" != "$VERSION_CODE" ] || [ "$APK_VC" -le "$PREV_CODE" ] || [ "$APK_VC" -le 5 ]; then
+              echo "::error::APK ($ABI) versionCode '$APK_VC' must equal '$VERSION_CODE' and exceed '$PREV_CODE' and 5."
               exit 1
             fi
             if [ "$APK_VN" != "$VERSION_NAME" ]; then
@@ -303,6 +303,13 @@ jobs:
           if "classes.dex" not in names or "resources.arsc" not in names:
               raise SystemExit(f"{apk_path}: missing classes.dex or resources.arsc")
 
+          private_ref_hits = [
+              n for n in names
+              if any(tok in n for tok in ("Screenshot_", "PhonePe", "aistudio", "VlogMint", "public/assets", "src/assets"))
+          ]
+          if private_ref_hits:
+              raise SystemExit(f"{apk_path}: private reference media leaked into APK: {private_ref_hits}")
+
           native_code_match = re.search(r"^native-code:\s*(.+)$", badging, re.MULTILINE)
           if not native_code_match:
               raise SystemExit(f"{apk_path}: missing native-code entry in aapt2 badging")
@@ -323,6 +330,9 @@ jobs:
 
             DEST_APK="VISH-PLAYER-${ABI}-production.apk"
             cp "$APK_PATH" "$DEST_APK"
+            if [ "$ABI" = "arm64-v8a" ]; then
+              cp "$APK_PATH" "VISH-PLAYER-production.apk"
+            fi
             SHA256=$(sha256sum "$DEST_APK" | awk '{print $1}')
             KEY=$(echo "$ABI" | tr '-' '_')
             echo "sha256_${KEY}=${SHA256}" >> "$GITHUB_OUTPUT"
@@ -358,6 +368,14 @@ jobs:
           git add app/build.gradle.kts
           git commit -m "chore(release): bump app version"
           git push origin HEAD:main
+
+      - name: Upload primary production APK artifact (VISH-PLAYER-production.apk)
+        uses: actions/upload-artifact@v4
+        with:
+          name: VISH-PLAYER-production.apk
+          path: VISH-PLAYER-production.apk
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload production APK artifact (arm64-v8a)
         uses: actions/upload-artifact@v4
@@ -403,7 +421,7 @@ jobs:
           body: |
             Production-signed VISH Player architecture-specific APKs.
 
-            - Application ID: `com.aistudio.vishplayer.kxvmqr`
+            - Application ID: `com.vishy.player`
             - Version: `${{ steps.release_meta.outputs.version_name }}`
             - Version code: `${{ steps.release_meta.outputs.version_code }}`
 

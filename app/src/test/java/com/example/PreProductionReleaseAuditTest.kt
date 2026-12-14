@@ -236,9 +236,10 @@ class PreProductionReleaseAuditTest {
     @Test
     fun releaseIdentityAndBundledUpiQrDrawable_areIntact() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("com.aistudio.vishplayer.kxvmqr", BuildConfig.APPLICATION_ID)
-        assertTrue("versionCode must remain >= 5 for upgrade continuity", BuildConfig.VERSION_CODE >= 5)
-        assertTrue("versionName must be non-blank", BuildConfig.VERSION_NAME.isNotBlank())
+        assertEquals("com.vishy.player", BuildConfig.APPLICATION_ID)
+        assertEquals("com.vishy.player", app.packageName)
+        assertTrue("versionCode must remain >= 6 for migrated release", BuildConfig.VERSION_CODE >= 6)
+        assertEquals("1.1.0", BuildConfig.VERSION_NAME)
         assertNotNull(
             "Bundled UPI QR drawable must be present",
             ContextCompat.getDrawable(app, R.drawable.upi_qr_support)

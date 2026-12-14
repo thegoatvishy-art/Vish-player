@@ -335,8 +335,8 @@ class Phase5And6AuditTest {
     @Test
     fun `four themes remain distinct, lyrics AMOLED scheme stays pure black, and app identity invariants hold`() {
         // Production identity invariance
-        assertEquals("com.aistudio.vishplayer.kxvmqr", BuildConfig.APPLICATION_ID)
-        assertTrue(BuildConfig.VERSION_CODE >= 3)
+        assertEquals("com.vishy.player", BuildConfig.APPLICATION_ID)
+        assertTrue(BuildConfig.VERSION_CODE >= 6)
         assertTrue(BuildConfig.VERSION_NAME.isNotBlank())
 
         // 11 launcher icons (6 Material + 5 Glass) & 4 theme modes exist

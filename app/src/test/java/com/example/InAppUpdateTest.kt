@@ -538,7 +538,7 @@ class InAppUpdateTest {
 
     @Test
     fun productionIdentity_preservesImmutablePackageNamespaceAndBaselineVersion() {
-        assertEquals("com.aistudio.vishplayer.kxvmqr", BuildConfig.APPLICATION_ID)
+        assertEquals("com.vishy.player", BuildConfig.APPLICATION_ID)
         assertEquals(ProductionIdentity.APPLICATION_ID, BuildConfig.APPLICATION_ID)
         assertEquals("com.example", ProductionIdentity.NAMESPACE)
         assertEquals("com.example.BuildConfig", BuildConfig::class.java.name)
@@ -551,8 +551,8 @@ class InAppUpdateTest {
             "788c78470b9c736e61bc644f834abc0b5d1a24a45078f5375ec368bb33696c9a",
             ProductionIdentity.SIGNING_CERT_SHA256_HEX
         )
-        assertEquals("1.0.2", ProductionIdentity.BASELINE_VERSION_NAME)
-        assertEquals(3L, ProductionIdentity.BASELINE_VERSION_CODE)
+        assertEquals("1.1.0", ProductionIdentity.BASELINE_VERSION_NAME)
+        assertEquals(6L, ProductionIdentity.BASELINE_VERSION_CODE)
 
         assertTrue(BuildConfig.VERSION_CODE.toLong() >= ProductionIdentity.BASELINE_VERSION_CODE)
         val currentSemVer = GitHubUpdateEngine.parseSemanticVersion(BuildConfig.VERSION_NAME)
@@ -606,7 +606,7 @@ class InAppUpdateTest {
                 "prerelease": false,
                 "published_at": "2026-12-06T10:00:00Z",
                 "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.0.3-build.14",
-                "body": "Production-signed VISH Player APK.\n\n- Application ID: com.aistudio.vishplayer.kxvmqr\n- Version: 1.0.3\n- Version code: 4\n- SHA-256: 0123456789abcdef\n- Improved lossless audio gapless playback\n- Faster subtitle synchronization",
+                "body": "Production-signed VISH Player APK.\n\n- Application ID: com.vishy.player\n- Version: 1.0.3\n- Version code: 4\n- SHA-256: 0123456789abcdef\n- Improved lossless audio gapless playback\n- Faster subtitle synchronization",
                 "assets": [
                   {
                     "name": "VISH-PLAYER-production.apk",
@@ -631,6 +631,57 @@ class InAppUpdateTest {
         assertFalse(release.changelogHighlights.any { it.startsWith("Version:", ignoreCase = true) })
         assertTrue(release.changelogHighlights.contains("Improved lossless audio gapless playback"))
         assertTrue(release.changelogHighlights.contains("Faster subtitle synchronization"))
+    }
+
+    @Test
+    fun multiAbiReleaseAssets_selectsMatchingDeviceAbiWithoutConfusingX86AndX86_64() {
+        val json = """
+            [
+              {
+                "tag_name": "v1.2.0-build.20",
+                "name": "VISH Player 1.2.0",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-14T10:00:00Z",
+                "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.2.0-build.20",
+                "body": "- Application ID: com.vishy.player\n- Version code: 7\n- Smooth 4-ABI release",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-arm64-v8a-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.2.0-build.20/VISH-PLAYER-arm64-v8a-production.apk",
+                    "size": 58000000
+                  },
+                  {
+                    "name": "VISH-PLAYER-armeabi-v7a-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.2.0-build.20/VISH-PLAYER-armeabi-v7a-production.apk",
+                    "size": 42000000
+                  },
+                  {
+                    "name": "VISH-PLAYER-x86-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.2.0-build.20/VISH-PLAYER-x86-production.apk",
+                    "size": 52000000
+                  },
+                  {
+                    "name": "VISH-PLAYER-x86_64-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.2.0-build.20/VISH-PLAYER-x86_64-production.apk",
+                    "size": 65000000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val arm32Engine = GitHubUpdateEngine(FakeUpdateTransport()) { listOf("armeabi-v7a") }
+        val arm32Release = (arm32Engine.parseLatestStableRelease(json) as ParseReleaseOutcome.Found).release
+        assertEquals("VISH-PLAYER-armeabi-v7a-production.apk", arm32Release.apkAssetName)
+
+        val x86Engine = GitHubUpdateEngine(FakeUpdateTransport()) { listOf("x86") }
+        val x86Release = (x86Engine.parseLatestStableRelease(json) as ParseReleaseOutcome.Found).release
+        assertEquals("VISH-PLAYER-x86-production.apk", x86Release.apkAssetName)
+
+        val x86_64Engine = GitHubUpdateEngine(FakeUpdateTransport()) { listOf("x86_64", "x86") }
+        val x86_64Release = (x86_64Engine.parseLatestStableRelease(json) as ParseReleaseOutcome.Found).release
+        assertEquals("VISH-PLAYER-x86_64-production.apk", x86_64Release.apkAssetName)
     }
 
     @Test
