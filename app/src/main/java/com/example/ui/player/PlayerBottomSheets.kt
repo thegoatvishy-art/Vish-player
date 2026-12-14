@@ -46,7 +46,12 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.ViewTreeObserver
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -101,6 +107,14 @@ private fun CompactPlayerDialog(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val isAmoledBlack = LocalIsAmoledBlack.current
+    val hostContext = LocalContext.current
+    val hostWindow = remember(hostContext) {
+        var ctx: Context? = hostContext
+        while (ctx is ContextWrapper && ctx !is Activity) {
+            ctx = ctx.baseContext
+        }
+        (ctx as? Activity)?.window
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -110,7 +124,24 @@ private fun CompactPlayerDialog(
     ) {
         val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect {
-            applyFullscreenVideoStatusBarHidden(dialogWindow, isInPipMode = false)
+            ImmersiveFullscreenController.applyFullscreenImmersive(dialogWindow, isInPipMode = false)
+        }
+        DisposableEffect(dialogWindow, hostWindow) {
+            val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+                if (hasFocus) {
+                    ImmersiveFullscreenController.applyFullscreenImmersive(dialogWindow, isInPipMode = false)
+                }
+            }
+            if (dialogWindow != null) {
+                ImmersiveFullscreenController.applyFullscreenImmersive(dialogWindow, isInPipMode = false)
+                dialogWindow.decorView.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
+            }
+            onDispose {
+                if (dialogWindow != null && dialogWindow.decorView.viewTreeObserver.isAlive) {
+                    dialogWindow.decorView.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
+                }
+                ImmersiveFullscreenController.applyFullscreenImmersive(hostWindow, isInPipMode = false)
+            }
         }
         Surface(
             color = if (isAmoledBlack) AmoledBlack else MaterialTheme.colorScheme.surfaceContainerHigh,

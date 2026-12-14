@@ -31,6 +31,8 @@ import com.example.ui.settings.UPI_SUPPORT_ID
 import com.example.ui.settings.buildUpiPaymentUri
 import com.example.ui.settings.launchUpiPaymentIntent
 import com.example.ui.theme.VishPlayerTheme
+import com.example.update.GitHubUpdateEngine
+import com.example.update.ProductionIdentity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -238,8 +240,22 @@ class PreProductionReleaseAuditTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         assertEquals("com.vishy.player", BuildConfig.APPLICATION_ID)
         assertEquals("com.vishy.player", app.packageName)
-        assertTrue("versionCode must remain >= 6 for migrated release", BuildConfig.VERSION_CODE >= 6)
-        assertEquals("1.1.0", BuildConfig.VERSION_NAME)
+        assertTrue(
+            "versionCode must remain >= ${ProductionIdentity.BASELINE_VERSION_CODE} for migrated release, got ${BuildConfig.VERSION_CODE}",
+            BuildConfig.VERSION_CODE.toLong() >= ProductionIdentity.BASELINE_VERSION_CODE
+        )
+        assertTrue(
+            "versionName must follow major.minor.patch semantic versioning, got '${BuildConfig.VERSION_NAME}'",
+            Regex("""^\d+\.\d+\.\d+$""").matches(BuildConfig.VERSION_NAME)
+        )
+        val currentVersion = GitHubUpdateEngine.parseSemanticVersion(BuildConfig.VERSION_NAME)
+        val baselineVersion = GitHubUpdateEngine.parseSemanticVersion(ProductionIdentity.BASELINE_VERSION_NAME)
+        assertNotNull("Current versionName must parse as semantic version", currentVersion)
+        assertNotNull("Baseline versionName must parse as semantic version", baselineVersion)
+        assertTrue(
+            "versionName '${BuildConfig.VERSION_NAME}' must not be lower than baseline '${ProductionIdentity.BASELINE_VERSION_NAME}'",
+            currentVersion!! >= baselineVersion!!
+        )
         assertNotNull(
             "Bundled UPI QR drawable must be present",
             ContextCompat.getDrawable(app, R.drawable.upi_qr_support)

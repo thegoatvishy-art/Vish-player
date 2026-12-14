@@ -147,39 +147,14 @@ private tailrec fun Context.findVideoPlayerActivity(): Activity? = when (this) {
     else -> null
 }
 
-@Suppress("DEPRECATION")
-private fun Window.configureTransparentVideoSystemBars() {
-    statusBarColor = android.graphics.Color.TRANSPARENT
-    navigationBarColor = android.graphics.Color.TRANSPARENT
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        isNavigationBarContrastEnforced = false
-    }
-}
-
 internal fun applyFullscreenVideoStatusBarHidden(
     window: Window?,
     isInPipMode: Boolean
 ) {
-    if (window == null) return
-    WindowCompat.setDecorFitsSystemWindows(window, false)
-    window.configureTransparentVideoSystemBars()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        val attrs = window.attributes
-        if (attrs.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES) {
-            attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            window.attributes = attrs
-        }
-    }
-    val controller = WindowCompat.getInsetsController(window, window.decorView)
-    controller.isAppearanceLightStatusBars = false
-    controller.isAppearanceLightNavigationBars = false
-    if (isInPipMode) {
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-        controller.show(WindowInsetsCompat.Type.statusBars())
-    } else {
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.statusBars())
-    }
+    ImmersiveFullscreenController.applyFullscreenImmersive(
+        window = window,
+        isInPipMode = isInPipMode
+    )
 }
 
 internal fun restoreSystemBarsOnVideoExit(
@@ -187,20 +162,11 @@ internal fun restoreSystemBarsOnVideoExit(
     useLightSystemIcons: Boolean,
     previousCutoutMode: Int? = null
 ) {
-    if (window == null) return
-    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    val params = window.attributes
-    params.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && previousCutoutMode != null) {
-        params.layoutInDisplayCutoutMode = previousCutoutMode
-    }
-    window.attributes = params
-    window.configureTransparentVideoSystemBars()
-    val controller = WindowCompat.getInsetsController(window, window.decorView)
-    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-    controller.show(WindowInsetsCompat.Type.statusBars())
-    controller.isAppearanceLightStatusBars = useLightSystemIcons
-    controller.isAppearanceLightNavigationBars = useLightSystemIcons
+    ImmersiveFullscreenController.restoreSystemBarsOnExit(
+        window = window,
+        useLightSystemIcons = useLightSystemIcons,
+        previousCutoutMode = previousCutoutMode
+    )
 }
 
 private enum class PlayerSheetType {
@@ -222,6 +188,7 @@ fun VideoPlayerScreen(
     onEnterPip: (videoWidth: Int, videoHeight: Int, isPlaying: Boolean) -> Unit = { _, _, _ -> },
     onUpdatePipPlaybackState: (videoWidth: Int, videoHeight: Int, isPlaying: Boolean) -> Unit = { _, _, _ -> },
     onRegisterPipToggleAction: ((() -> Unit)?) -> Unit = {},
+    onImmersiveFullscreenChanged: (Boolean) -> Unit = {},
     onNavigateBack: () -> Unit,
     playerViewModel: PlayerViewModel = viewModel()
 ) {
@@ -229,6 +196,7 @@ fun VideoPlayerScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findVideoPlayerActivity() }
     val latestIsInPip by rememberUpdatedState(isInPipMode)
+    val latestOnImmersiveChanged by rememberUpdatedState(onImmersiveFullscreenChanged)
     val outerScheme = MaterialTheme.colorScheme
     val outerIsLight = remember(outerScheme) { outerScheme.background.luminance() >= 0.5f }
     val latestOuterIsLight by rememberUpdatedState(outerIsLight)
@@ -345,20 +313,22 @@ fun VideoPlayerScreen(
         }
         val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
             if (hasFocus) {
-                applyFullscreenVideoStatusBarHidden(window, latestIsInPip)
+                ImmersiveFullscreenController.applyFullscreenImmersive(window, latestIsInPip)
             }
         }
+        latestOnImmersiveChanged(true)
         if (window != null) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            applyFullscreenVideoStatusBarHidden(window, latestIsInPip)
+            ImmersiveFullscreenController.applyFullscreenImmersive(window, latestIsInPip)
             window.decorView.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
         }
         onDispose {
+            latestOnImmersiveChanged(false)
             if (window != null) {
                 if (window.decorView.viewTreeObserver.isAlive) {
                     window.decorView.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
                 }
-                restoreSystemBarsOnVideoExit(
+                ImmersiveFullscreenController.restoreSystemBarsOnExit(
                     window = window,
                     useLightSystemIcons = latestOuterIsLight,
                     previousCutoutMode = previousCutoutMode
@@ -368,8 +338,18 @@ fun VideoPlayerScreen(
         }
     }
 
-    LaunchedEffect(isInPipMode, configuration.orientation, activeSheet, showZoomPanel) {
-        applyFullscreenVideoStatusBarHidden(activity?.window, isInPipMode)
+    // Re-assert immersive fullscreen across PiP transitions, orientation changes, control visibility
+    // toggles, seeking, and in-player overlay transitions so Android status & navigation bars stay hidden.
+    LaunchedEffect(
+        isInPipMode,
+        configuration.orientation,
+        showControls,
+        activeSheet,
+        showZoomPanel,
+        pendingVolumeBoostWarningTarget,
+        isScrubbingGestureActive
+    ) {
+        ImmersiveFullscreenController.applyFullscreenImmersive(activity?.window, isInPipMode)
     }
 
     // Automatic & Manual Video Orientation Controller:

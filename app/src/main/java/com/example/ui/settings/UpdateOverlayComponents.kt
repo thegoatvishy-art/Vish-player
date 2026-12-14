@@ -87,10 +87,12 @@ import kotlin.math.roundToInt
 @Composable
 fun UpdateOverlayHost(
     updateViewModel: UpdateViewModel,
-    isInPipMode: Boolean
+    isInPipMode: Boolean,
+    isInFullscreenVideo: Boolean = false
 ) {
     val state by updateViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val suppressOverlays = isInPipMode || isInFullscreenVideo
 
     fun launchSystemApkInstaller(apkFilePath: String) {
         val apkFile = File(apkFilePath)
@@ -118,7 +120,7 @@ fun UpdateOverlayHost(
         }
     }
 
-    if (!isInPipMode) {
+    if (!suppressOverlays) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -137,7 +139,7 @@ fun UpdateOverlayHost(
     }
 
     val latestRelease = state.latestRelease
-    if (!isInPipMode && state.showUpdateDialog && latestRelease != null) {
+    if (!suppressOverlays && state.showUpdateDialog && latestRelease != null) {
         NewUpdateAvailableDialog(
             release = latestRelease,
             installedVersionName = state.currentVersionName,
@@ -150,7 +152,7 @@ fun UpdateOverlayHost(
     }
 
     val readyState = state.downloadState as? ApkDownloadState.ReadyToInstall
-    if (!isInPipMode && state.showReadyToInstallDialog && readyState != null) {
+    if (!suppressOverlays && state.showReadyToInstallDialog && readyState != null) {
         ReadyToInstallDialog(
             readyState = readyState,
             installPermissionNeeded = state.installPermissionNeeded,

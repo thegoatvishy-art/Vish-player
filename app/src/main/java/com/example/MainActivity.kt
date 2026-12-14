@@ -49,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.data.model.AccentPalettePreset
@@ -75,6 +76,7 @@ import com.example.ui.library.FolderDetailScreen
 import com.example.ui.library.LibraryScreen
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.library.RecentlyPlayedScreen
+import com.example.ui.player.ImmersiveFullscreenController
 import com.example.ui.player.VideoPlayerScreen
 import com.example.ui.settings.BuyMeACoffeeScreen
 import com.example.ui.settings.CreatorProfileScreen
@@ -116,12 +118,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private var lastAppliedWindowStyle: Pair<Boolean, Boolean>? = null
+    private var desiredRootWindowStyle: Pair<Boolean, Boolean> = true to false
     private var hasInitializedEdgeToEdge: Boolean = false
+    private var isVideoPlayerImmersiveActive: Boolean = false
+
+    private fun setVideoPlayerImmersiveActive(active: Boolean) {
+        if (isVideoPlayerImmersiveActive == active) return
+        isVideoPlayerImmersiveActive = active
+        if (active) {
+            ImmersiveFullscreenController.applyFullscreenImmersive(window, isInPipMode)
+        } else {
+            // Force root style re-application so status/navigation bars match active app theme immediately
+            lastAppliedWindowStyle = null
+            applyRootSystemBars(
+                useDarkTheme = desiredRootWindowStyle.first,
+                isAmoledBlack = desiredRootWindowStyle.second
+            )
+        }
+    }
 
     private fun applyRootSystemBars(useDarkTheme: Boolean, isAmoledBlack: Boolean) {
         val stylePair = useDarkTheme to isAmoledBlack
-        if (lastAppliedWindowStyle == stylePair) return
-        lastAppliedWindowStyle = stylePair
+        desiredRootWindowStyle = stylePair
 
         if (!hasInitializedEdgeToEdge) {
             hasInitializedEdgeToEdge = true
@@ -139,6 +157,15 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+
+        // Never overwrite immersive video player window bar visibility/polarity while fullscreen playback is active
+        if (isVideoPlayerImmersiveActive && !isInPipMode) {
+            return
+        }
+
+        if (lastAppliedWindowStyle == stylePair) return
+        lastAppliedWindowStyle = stylePair
+
         val windowBgArgb = when {
             isAmoledBlack -> android.graphics.Color.BLACK
             useDarkTheme -> 0xFF131117.toInt()
@@ -266,9 +293,31 @@ class MainActivity : ComponentActivity() {
                     isInPipMode = isInPipMode,
                     onEnterPip = { w, h, playing -> enterVideoPictureInPicture(w, h, playing) },
                     onUpdatePipPlaybackState = { w, h, playing -> updatePipParams(w, h, playing) },
-                    onRegisterPipToggleAction = { action -> onPipPlayPauseToggle = action }
+                    onRegisterPipToggleAction = { action -> onPipPlayPauseToggle = action },
+                    onVideoPlayerImmersiveChanged = { active -> setVideoPlayerImmersiveActive(active) }
                 )
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (isVideoPlayerImmersiveActive) {
+            ImmersiveFullscreenController.applyFullscreenImmersive(window, isInPipMode)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && isVideoPlayerImmersiveActive) {
+            ImmersiveFullscreenController.applyFullscreenImmersive(window, isInPipMode)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (isVideoPlayerImmersiveActive) {
+            ImmersiveFullscreenController.applyFullscreenImmersive(window, isInPipMode)
         }
     }
 
@@ -293,6 +342,9 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
+        if (isVideoPlayerImmersiveActive) {
+            ImmersiveFullscreenController.applyFullscreenImmersive(window, isInPictureInPictureMode)
+        }
     }
 
     private fun enterVideoPictureInPicture(videoWidth: Int, videoHeight: Int, isPlaying: Boolean) {
@@ -399,9 +451,13 @@ private fun VishPlayerNavRoot(
     isInPipMode: Boolean,
     onEnterPip: (videoWidth: Int, videoHeight: Int, isPlaying: Boolean) -> Unit,
     onUpdatePipPlaybackState: (videoWidth: Int, videoHeight: Int, isPlaying: Boolean) -> Unit,
-    onRegisterPipToggleAction: ((() -> Unit)?) -> Unit
+    onRegisterPipToggleAction: ((() -> Unit)?) -> Unit,
+    onVideoPlayerImmersiveChanged: (Boolean) -> Unit = {}
 ) {
     val navController = rememberNavController()
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val isPlayerRouteActive = currentBackStackEntry?.destination?.route
+        ?.contains("PlayerRoute") == true
     val activeQueue by libraryViewModel.activePlaybackQueue.collectAsStateWithLifecycle()
     val hasActiveBgVideoFlow = remember(playerViewModel) {
         playerViewModel.uiState
@@ -735,6 +791,7 @@ private fun VishPlayerNavRoot(
                 onEnterPip = onEnterPip,
                 onUpdatePipPlaybackState = onUpdatePipPlaybackState,
                 onRegisterPipToggleAction = onRegisterPipToggleAction,
+                onImmersiveFullscreenChanged = onVideoPlayerImmersiveChanged,
                 onNavigateBack = { navController.popBackStack() },
                 playerViewModel = playerViewModel
             )
@@ -743,7 +800,8 @@ private fun VishPlayerNavRoot(
 
         UpdateOverlayHost(
             updateViewModel = updateViewModel,
-            isInPipMode = isInPipMode
+            isInPipMode = isInPipMode,
+            isInFullscreenVideo = isPlayerRouteActive
         )
     }
 }
