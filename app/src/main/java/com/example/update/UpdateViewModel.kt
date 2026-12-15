@@ -35,14 +35,16 @@ class UpdateViewModel(
     constructor(application: Application) : this(
         application = application,
         preferencesRepository = PreferencesRepository.getInstance(application),
-        updateEngine = GitHubUpdateEngine(),
+        updateEngine = GitHubUpdateEngine(
+            expectedApplicationId = application.packageName.ifBlank { ProductionIdentity.APPLICATION_ID }
+        ),
         apkVerifier = AndroidApkVerifierAndInstaller,
         isOnlineProvider = { isNetworkAvailable(application) },
         clockMs = { System.currentTimeMillis() },
         installedVersionName = BuildConfig.VERSION_NAME,
         installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
         isDebugBuild = BuildConfig.DEBUG,
-        expectedPackageName = application.packageName
+        expectedPackageName = application.packageName.ifBlank { ProductionIdentity.APPLICATION_ID }
     )
 
     private val _uiState = MutableStateFlow(
@@ -171,6 +173,21 @@ class UpdateViewModel(
                         status = UpdateCheckStatus.UP_TO_DATE,
                         latestRelease = null,
                         statusMessage = "You're up to date — no newer stable release published yet",
+                        showUpdateDialog = false
+                    )
+                }
+            }
+
+            ReleaseCheckResult.NoCompatibleReleaseFound -> {
+                preferencesRepository.recordUpdateCheck(
+                    checkedAtMs = checkedAt,
+                    installedVersion = installedVersionName
+                )
+                _uiState.update {
+                    it.copy(
+                        status = UpdateCheckStatus.UP_TO_DATE,
+                        latestRelease = null,
+                        statusMessage = "No compatible update published yet for $expectedPackageName",
                         showUpdateDialog = false
                     )
                 }

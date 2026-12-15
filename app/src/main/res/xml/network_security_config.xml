@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  VISH PLAYER Network Security Configuration:
+  - All app-owned and third-party service endpoints (GitHub Releases updater, subtitle providers,
+    lyrics providers, and support links) are strictly HTTPS-only (cleartextTrafficPermitted="false").
+  - Base configuration permits cleartext ONLY so users can continue playing arbitrary user-supplied
+    http:// M3U8, VOD, IPTV, and local-network media stream URLs in Media3 / LibVLC.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+
+    <domain-config cleartextTrafficPermitted="false">
+        <!-- GitHub Releases API & signed APK download hosts (HTTPS-only) -->
+        <domain includeSubdomains="true">github.com</domain>
+        <domain includeSubdomains="true">githubusercontent.com</domain>
+
+        <!-- Online subtitle providers (HTTPS-only) -->
+        <domain includeSubdomains="true">opensubtitles.org</domain>
+        <domain includeSubdomains="true">podnapisi.net</domain>
+
+        <!-- Online lyrics providers (HTTPS-only) -->
+        <domain includeSubdomains="true">lrclib.net</domain>
+        <domain includeSubdomains="true">lrc.red</domain>
+        <domain includeSubdomains="true">musixmatch.com</domain>
+        <domain includeSubdomains="true">genius.com</domain>
+        <domain includeSubdomains="true">simpmusic.org</domain>
+        <domain includeSubdomains="true">kugou.com</domain>
+        <domain includeSubdomains="true">megalobiz.com</domain>
+        <domain includeSubdomains="true">youtube.com</domain>
+        <domain includeSubdomains="true">binimum.org</domain>
+        <domain includeSubdomains="true">boidu.dev</domain>
+        <domain includeSubdomains="true">prjktla.my.id</domain>
+        <domain includeSubdomains="true">prjktla.workers.dev</domain>
+        <domain includeSubdomains="true">atomix.one</domain>
+        <domain includeSubdomains="true">lyricsplus-seven.vercel.app</domain>
+
+        <!-- Support link host (HTTPS-only) -->
+        <domain includeSubdomains="true">buymeacoffee.com</domain>
+    </domain-config>
+</network-security-config>

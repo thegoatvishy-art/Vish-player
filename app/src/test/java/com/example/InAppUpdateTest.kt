@@ -153,7 +153,7 @@ class InAppUpdateTest {
             "prerelease": false,
             "published_at": "2026-12-01T14:30:00Z",
             "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.2.0",
-            "body": "versionCode: 4\n### Highlights\n- Improved word-synced lyrics engine\n- Faster hardware HEVC decoding\n- Smooth in-app GitHub updates\n- Extra fourth item trimmed",
+            "body": "- Application ID: `com.vishy.player`\n- Version code: `4`\n### Highlights\n- Improved word-synced lyrics engine\n- Faster hardware HEVC decoding\n- Smooth in-app GitHub updates\n- Extra fourth item trimmed",
             "assets": [
               {
                 "name": "source-code.zip",
@@ -215,7 +215,7 @@ class InAppUpdateTest {
                 "prerelease": false,
                 "published_at": "2026-12-05T10:00:00Z",
                 "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.3.0-build.12",
-                "body": "Version code: 7",
+                "body": "- Application ID: `com.vishy.player`\n- Version code: `7`",
                 "assets": [
                   {
                     "name": "VISH-PLAYER-production.apk",
@@ -257,7 +257,7 @@ class InAppUpdateTest {
                 "prerelease": false,
                 "published_at": "2026-12-04T10:00:00Z",
                 "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.4.0",
-                "body": "versionCode: 8",
+                "body": "- Application ID: `com.vishy.player`\n- Version code: `8`",
                 "assets": [
                   {
                     "name": "VISH-PLAYER-src.zip",
@@ -285,7 +285,7 @@ class InAppUpdateTest {
                 "prerelease": false,
                 "published_at": "2026-12-04T11:00:00Z",
                 "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.5.0",
-                "body": "versionCode: 9",
+                "body": "- Application ID: `com.vishy.player`\n- Version code: `9`",
                 "assets": [
                   {
                     "name": "VISH-PLAYER-debug.apk",
@@ -722,7 +722,7 @@ class InAppUpdateTest {
                 "draft": false,
                 "prerelease": false,
                 "published_at": "2026-12-06T12:00:00Z",
-                "body": "Version code: 5",
+                "body": "- Application ID: `com.vishy.player`\n- Version code: `5`",
                 "assets": [
                   {
                     "name": "VISH-PLAYER-production.apk",
@@ -751,7 +751,7 @@ class InAppUpdateTest {
                 "draft": false,
                 "prerelease": false,
                 "published_at": "2026-12-05T10:00:00Z",
-                "body": "",
+                "body": "- Application ID: `com.vishy.player`",
                 "assets": [
                   {
                     "name": "VISH-PLAYER-production.apk",
@@ -765,7 +765,7 @@ class InAppUpdateTest {
                 "draft": false,
                 "prerelease": false,
                 "published_at": "2026-12-05T09:00:00Z",
-                "body": "",
+                "body": "- Application ID: `com.vishy.player`",
                 "assets": [
                   {
                     "name": "VISH-PLAYER-production.apk",
@@ -781,6 +781,248 @@ class InAppUpdateTest {
         val parsed = engine.parseLatestStableRelease(json)
         assertTrue(parsed is ParseReleaseOutcome.Found)
         assertEquals("v1.0.3-build.12", (parsed as ParseReleaseOutcome.Found).release.tagName)
+    }
+
+    @Test
+    fun legacyPackageReleaseWithHigherSemVer_isIgnoredInFavorOfCompatibleComVishyPlayerRelease() = runBlocking {
+        val json = """
+            [
+              {
+                "tag_name": "v2.0.0-build.50",
+                "name": "VISH Player 2.0.0 (Legacy Package)",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-15T12:00:00Z",
+                "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v2.0.0-build.50",
+                "body": "Legacy release.\n\n- Application ID: `com.aistudio.vishplayer.kxvmqr`\n- Version: `2.0.0`\n- Version code: `20`",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-arm64-v8a-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v2.0.0-build.50/VISH-PLAYER-arm64-v8a-production.apk",
+                    "size": 58000000
+                  }
+                ]
+              },
+              {
+                "tag_name": "v3.1.0",
+                "name": "Third Party Package",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-15T13:00:00Z",
+                "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v3.1.0",
+                "body": "- Package ID: com.other.player\n- Version code: 99",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-arm64-v8a-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v3.1.0/VISH-PLAYER-arm64-v8a-production.apk",
+                    "size": 58000000
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.1.3-build.44",
+                "name": "VISH Player 1.1.3 (Build 44)",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-15T11:00:00Z",
+                "html_url": "https://github.com/thegoatvishy-art/Vish-player/releases/tag/v1.1.3-build.44",
+                "body": "Production-signed VISH Player architecture-specific APKs.\n\n- Application ID: `com.vishy.player`\n- Version: `1.1.3`\n- Version code: `9`\n\n<!-- vish-release-metadata: applicationId=com.vishy.player versionName=1.1.3 versionCode=9 -->\n\n### Architecture-Specific APKs & SHA-256 Checksums\n\n| APK File | Supported ABI | SHA-256 Checksum |\n| --- | --- | --- |\n| `VISH-PLAYER-arm64-v8a-production.apk` | `arm64-v8a` | `abc123` |\n\n- Fixed updater package filtering",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-arm64-v8a-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.1.3-build.44/VISH-PLAYER-arm64-v8a-production.apk",
+                    "size": 59000000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val transport = FakeUpdateTransport(nextJsonResponse = UpdateHttpResponse(200, json))
+        val engine = GitHubUpdateEngine(transport) { listOf("arm64-v8a") }
+        val result = engine.checkForUpdate(
+            installedVersionCode = 8L,
+            installedVersionName = "1.1.2",
+            isOnline = true
+        )
+
+        assertTrue(result is ReleaseCheckResult.UpdateAvailable)
+        val release = (result as ReleaseCheckResult.UpdateAvailable).release
+        assertEquals(ProductionIdentity.APPLICATION_ID, release.applicationId)
+        assertEquals("v1.1.3-build.44", release.tagName)
+        assertEquals("1.1.3", release.versionName)
+        assertEquals(9L, release.versionCode)
+        assertEquals("VISH-PLAYER-arm64-v8a-production.apk", release.apkAssetName)
+        assertTrue(release.changelogHighlights.contains("Fixed updater package filtering"))
+        assertFalse(release.changelogHighlights.any { it.contains("vish-release-metadata") || it.startsWith("|") })
+    }
+
+    @Test
+    fun missingAmbiguousOrLegacyOnlyApplicationId_isRejectedWithClearUiFeedback() = runBlocking {
+        val missingIdJson = """
+            [
+              {
+                "tag_name": "v2.5.0",
+                "name": "Release Missing Package ID",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-15T10:00:00Z",
+                "body": "Version code: 15\n- Missing applicationId field",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-arm64-v8a-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v2.5.0/VISH-PLAYER-arm64-v8a-production.apk",
+                    "size": 58000000
+                  }
+                ]
+              },
+              {
+                "tag_name": "v2.4.0",
+                "name": "Ambiguous Package IDs",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-15T09:00:00Z",
+                "body": "- Application ID: `com.vishy.player`\n- Package ID: `com.aistudio.vishplayer.kxvmqr`\n- Version code: `14`",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-arm64-v8a-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v2.4.0/VISH-PLAYER-arm64-v8a-production.apk",
+                    "size": 58000000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        assertEquals(null, GitHubUpdateEngine.extractApplicationId("Version code: 15\n- No package id"))
+        assertEquals(
+            null,
+            GitHubUpdateEngine.extractApplicationId(
+                "- Application ID: `com.vishy.player`\n- Package ID: `com.aistudio.vishplayer.kxvmqr`"
+            )
+        )
+
+        val transport = FakeUpdateTransport(nextJsonResponse = UpdateHttpResponse(200, missingIdJson))
+        val engine = GitHubUpdateEngine(transport)
+        assertTrue(engine.parseLatestStableRelease(missingIdJson) is ParseReleaseOutcome.NoCompatibleRelease)
+        val checkResult = engine.checkForUpdate(8L, "1.1.2", isOnline = true)
+        assertTrue(checkResult is ReleaseCheckResult.NoCompatibleReleaseFound)
+
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = UpdateViewModel(
+            application = app,
+            preferencesRepository = PreferencesRepository(app),
+            updateEngine = engine,
+            apkVerifier = AndroidApkVerifierAndInstaller,
+            isOnlineProvider = { true },
+            clockMs = { 1_796_000_000_000L },
+            installedVersionName = "1.1.2",
+            installedVersionCode = 8L,
+            isDebugBuild = false,
+            expectedPackageName = ProductionIdentity.APPLICATION_ID
+        )
+        vm.checkForUpdatesManually()
+        waitUntil { vm.uiState.value.status == UpdateCheckStatus.UP_TO_DATE }
+        assertFalse(vm.uiState.value.showUpdateDialog)
+        assertTrue(vm.uiState.value.statusMessage.contains(ProductionIdentity.APPLICATION_ID))
+    }
+
+    @Test
+    fun versionConsistencyAndVersionCodePrimaryRanking_preventsDowngradesAndSemVerInconsistency() = runBlocking {
+        val engine = GitHubUpdateEngine(FakeUpdateTransport())
+
+        // 1. Correct package release with lower semantic version (1.1.1) but higher versionCode (9 vs 8) -> rejected
+        val lowerSemVerHigherCode = sampleRelease().copy(
+            applicationId = ProductionIdentity.APPLICATION_ID,
+            tagName = "v1.1.1-build.45",
+            versionName = "1.1.1",
+            versionCode = 9L
+        )
+        assertFalse(
+            engine.isNewerVersion(
+                installedVersionCode = 8L,
+                installedVersionName = "1.1.2",
+                release = lowerSemVerHigherCode
+            )
+        )
+
+        // 2. Correct package release with older versionCode (7 vs 8) even if semver is higher (1.2.0) -> rejected
+        val higherSemVerOlderCode = sampleRelease().copy(
+            applicationId = ProductionIdentity.APPLICATION_ID,
+            tagName = "v1.2.0-build.30",
+            versionName = "1.2.0",
+            versionCode = 7L
+        )
+        assertFalse(
+            engine.isNewerVersion(
+                installedVersionCode = 8L,
+                installedVersionName = "1.1.2",
+                release = higherSemVerOlderCode
+            )
+        )
+
+        // 3. Legacy applicationId release is blocked by both isNewerVersion and downloadReleaseApk
+        val legacyRelease = sampleRelease().copy(
+            applicationId = "com.aistudio.vishplayer.kxvmqr",
+            versionName = "9.9.9",
+            versionCode = 99L
+        )
+        assertFalse(engine.isNewerVersion(8L, "1.1.2", legacyRelease))
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val dest = File(AndroidApkVerifierAndInstaller.getUpdatesCacheDir(context), "legacy-blocked.apk")
+        assertTrue(engine.downloadReleaseApk(legacyRelease, dest) { _, _ -> }.isFailure)
+
+        // 4. Between two com.vishy.player releases, higher versionCode (9) wins over higher semver with older versionCode (7)
+        val rankingJson = """
+            [
+              {
+                "tag_name": "v1.2.0-build.30",
+                "name": "Older Code Higher SemVer",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-15T12:00:00Z",
+                "body": "- Application ID: `com.vishy.player`\n- Version code: `7`",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-arm64-v8a-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.2.0-build.30/VISH-PLAYER-arm64-v8a-production.apk",
+                    "size": 58000000
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.1.3-build.44",
+                "name": "Newer Code Valid Patch",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-15T11:00:00Z",
+                "body": "- Application ID: `com.vishy.player`\n- Version code: `9`",
+                "assets": [
+                  {
+                    "name": "VISH-PLAYER-arm64-v8a-production.apk",
+                    "browser_download_url": "https://github.com/thegoatvishy-art/Vish-player/releases/download/v1.1.3-build.44/VISH-PLAYER-arm64-v8a-production.apk",
+                    "size": 58000000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val parsed = engine.parseLatestStableRelease(rankingJson)
+        assertTrue(parsed is ParseReleaseOutcome.Found)
+        assertEquals("v1.1.3-build.44", (parsed as ParseReleaseOutcome.Found).release.tagName)
+        assertEquals(9L, parsed.release.versionCode)
+    }
+
+    @Test
+    fun networkSecurityConfigXml_existsAndUrlValidationBlocksPathTraversal() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val xmlResId = app.resources.getIdentifier("network_security_config", "xml", app.packageName)
+        assertTrue("network_security_config.xml resource must exist", xmlResId != 0)
+        assertFalse(
+            GitHubUpdateEngine.isOfficialReleaseAssetUrl(
+                "https://github.com/thegoatvishy-art/Vish-player/releases/download/../../other/repo/evil.apk"
+            )
+        )
     }
 
     private suspend fun waitUntil(timeoutMs: Long = 3_000L, condition: () -> Boolean) {

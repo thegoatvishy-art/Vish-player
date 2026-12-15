@@ -5,6 +5,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      build_all_abis:
+        description: "Build and upload all 4 ABI Debug APKs instead of ARM64-only (default: false to conserve artifact quota)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -55,10 +61,17 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Build VISH Player Debug APKs (4 ABIs)
+      - name: Build VISH Player Debug APK (arm64-v8a default for Motorola Edge 50 Pro)
+        if: ${{ inputs.build_all_abis != true }}
+        run: gradle :app:exportVishArm64DebugApk -PdebugTargetAbi=arm64-v8a --no-daemon
+
+      - name: Build VISH Player Debug APKs (all 4 ABIs on demand)
+        if: ${{ inputs.build_all_abis == true }}
         run: gradle :app:exportVishDebugApk --no-daemon
 
-      - name: Verify all four ABI Debug APKs
+      - name: Verify Debug APK(s) and publish build summary
+        env:
+          BUILD_ALL_ABIS: ${{ inputs.build_all_abis == true && 'true' || 'false' }}
         run: |
           set -euo pipefail
           BUILD_TOOLS="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/36.1.0"
@@ -66,11 +79,31 @@ jobs:
           if [ ! -x "$AAPT_BIN" ]; then
             AAPT_BIN="$BUILD_TOOLS/aapt"
           fi
-          for ABI in arm64-v8a armeabi-v7a x86 x86_64; do
+
+          if [ "$BUILD_ALL_ABIS" = "true" ]; then
+            ABIS="arm64-v8a armeabi-v7a x86 x86_64"
+          else
+            ABIS="arm64-v8a"
+          fi
+
+          {
+            echo "## VISH Player Debug APK Summary"
+            echo ""
+            echo "- **Retention Policy:** 3 days (optimized to protect GitHub Actions artifact quota)"
+            echo "- **Build Mode:** $([ "$BUILD_ALL_ABIS" = "true" ] && echo "All 4 ABIs (manual dispatch)" || echo "ARM64-only (\`arm64-v8a\`) for Motorola Edge 50 Pro")"
+            echo "- **Package ID:** \`com.vishy.player\`"
+            echo ""
+            echo "| Artifact File | ABI | Version | Size (MB) | Signature | SHA-256 |"
+            echo "| --- | --- | --- | --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for ABI in $ABIS; do
             APK_PATH="src/VISH-PLAYER-${ABI}-debug.apk"
             test -s "$APK_PATH"
             BADGING=$("$AAPT_BIN" dump badging "$APK_PATH")
             APK_PKG=$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+            APK_VC=$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+            APK_VN=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
             if [ "$APK_PKG" != "com.vishy.player" ]; then
               echo "::error::Debug APK ($ABI) package ID '$APK_PKG' does not match com.vishy.player."
               exit 1
@@ -99,6 +132,9 @@ jobs:
           print(f"Verified {apk_path}: {len(lib_entries)} native libs strictly in lib/{expected_abi}/")
           PY
             "$BUILD_TOOLS/apksigner" verify "$APK_PATH"
+            SIZE_MB=$(python3 -c "import os; print(f'{os.path.getsize(\"$APK_PATH\") / (1024 * 1024):.2f}')")
+            SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+            echo "| \`VISH-PLAYER-${ABI}-debug.apk\` | \`${ABI}\` | \`${APK_VN}\` (\`${APK_VC}\`) | ${SIZE_MB} MB | Verified (debug) | \`${SHA256}\` |" >> "$GITHUB_STEP_SUMMARY"
           done
 
       - name: Upload Debug APK artifact (arm64-v8a)
@@ -107,28 +143,31 @@ jobs:
           name: VISH-PLAYER-arm64-v8a-debug-${{ github.run_number }}
           path: src/VISH-PLAYER-arm64-v8a-debug.apk
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
 
-      - name: Upload Debug APK artifact (armeabi-v7a)
+      - name: Upload Debug APK artifact (armeabi-v7a, on demand)
+        if: ${{ inputs.build_all_abis == true }}
         uses: actions/upload-artifact@v4
         with:
           name: VISH-PLAYER-armeabi-v7a-debug-${{ github.run_number }}
           path: src/VISH-PLAYER-armeabi-v7a-debug.apk
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
 
-      - name: Upload Debug APK artifact (x86)
+      - name: Upload Debug APK artifact (x86, on demand)
+        if: ${{ inputs.build_all_abis == true }}
         uses: actions/upload-artifact@v4
         with:
           name: VISH-PLAYER-x86-debug-${{ github.run_number }}
           path: src/VISH-PLAYER-x86-debug.apk
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
 
-      - name: Upload Debug APK artifact (x86_64)
+      - name: Upload Debug APK artifact (x86_64, on demand)
+        if: ${{ inputs.build_all_abis == true }}
         uses: actions/upload-artifact@v4
         with:
           name: VISH-PLAYER-x86_64-debug-${{ github.run_number }}
           path: src/VISH-PLAYER-x86_64-debug.apk
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3

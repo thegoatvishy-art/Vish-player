@@ -33,7 +33,8 @@ data class GitHubReleaseInfo(
     val apkDownloadUrl: String,
     val apkSizeBytes: Long,
     val isDraft: Boolean = false,
-    val isPrerelease: Boolean = false
+    val isPrerelease: Boolean = false,
+    val applicationId: String = ProductionIdentity.APPLICATION_ID
 )
 
 enum class UpdateCheckStatus {
@@ -49,6 +50,7 @@ sealed interface ReleaseCheckResult {
     data class UpdateAvailable(val release: GitHubReleaseInfo) : ReleaseCheckResult
     data class UpToDate(val latestRelease: GitHubReleaseInfo?) : ReleaseCheckResult
     data object NoStableReleaseFound : ReleaseCheckResult
+    data object NoCompatibleReleaseFound : ReleaseCheckResult
     data class RateLimited(val resetTimeDisplay: String?) : ReleaseCheckResult
     data class MissingApkAsset(val releaseTag: String) : ReleaseCheckResult
     data class NetworkError(val message: String, val isOffline: Boolean = false) : ReleaseCheckResult

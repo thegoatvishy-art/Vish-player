@@ -93,6 +93,10 @@ android {
     localeFilters += listOf("en")
   }
   val requestedTaskNames = gradle.startParameter.taskNames
+  val debugTargetAbi = (project.findProperty("debugTargetAbi") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+  val isSingleAbiDebugBuild = debugTargetAbi != null || requestedTaskNames.any {
+    it.contains("exportVishArm64DebugApk", ignoreCase = true)
+  }
   val isFourAbiBuild = requestedTaskNames.any {
     it.contains("release", ignoreCase = true) ||
       it.contains("production", ignoreCase = true) ||
@@ -103,10 +107,15 @@ android {
   splits {
     abi {
       // Enable strict 4-ABI splits for exportVishDebugApk, Production/Release builds, and
-      // -PenableAbiSplits=true; keep standard app-debug.apk for interactive emulator preview.
-      isEnable = isFourAbiBuild
+      // -PenableAbiSplits=true; enable single-ABI split for exportVishArm64DebugApk / -PdebugTargetAbi;
+      // keep standard app-debug.apk for interactive emulator preview.
+      isEnable = isFourAbiBuild || isSingleAbiDebugBuild
       reset()
-      include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+      if (isSingleAbiDebugBuild && !isFourAbiBuild) {
+        include(debugTargetAbi ?: "arm64-v8a")
+      } else {
+        include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+      }
       isUniversalApk = false
     }
   }
@@ -238,6 +247,41 @@ dependencies {
 val vishSupportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
 val vishDebugExportDir = rootProject.layout.projectDirectory.dir("src")
 val vishProductionStageDir = layout.buildDirectory.dir("outputs/vish-production")
+
+tasks.register<Copy>("exportVishArm64DebugApk") {
+  dependsOn("assembleDebug")
+  val targetAbi = "arm64-v8a"
+  val debugApkDir = layout.buildDirectory.dir("outputs/apk/debug")
+  val targetDir = vishDebugExportDir
+
+  from(debugApkDir) {
+    include("app-$targetAbi-debug.apk")
+  }
+  into(targetDir)
+  rename { fileName ->
+    if (fileName == "app-$targetAbi-debug.apk") "VISH-PLAYER-$targetAbi-debug.apk" else fileName
+  }
+
+  doFirst {
+    val srcApk = File(debugApkDir.get().asFile, "app-$targetAbi-debug.apk")
+    if (!srcApk.isFile || srcApk.length() == 0L) {
+      throw GradleException("Missing or empty arm64-v8a Debug APK at ${srcApk.absolutePath}")
+    }
+    val outDir = targetDir.asFile
+    outDir.mkdirs()
+    val existing = File(outDir, "VISH-PLAYER-$targetAbi-debug.apk")
+    if (existing.isFile) {
+      existing.delete()
+    }
+  }
+
+  doLast {
+    val exported = File(targetDir.asFile, "VISH-PLAYER-$targetAbi-debug.apk")
+    if (!exported.isFile || exported.length() == 0L) {
+      throw GradleException("Expected arm64-v8a Debug APK at ${exported.absolutePath}")
+    }
+  }
+}
 
 tasks.register<Copy>("exportVishDebugApk") {
   dependsOn("assembleDebug")

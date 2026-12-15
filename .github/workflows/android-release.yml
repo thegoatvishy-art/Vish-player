@@ -104,12 +104,12 @@ jobs:
               raise SystemExit("Could not parse numeric versionCode/versionName in app/build.gradle.kts")
 
           prev_code = int(code_match.group(1))
-          if prev_code < 5:
-              raise SystemExit(f"Refusing to build from versionCode {prev_code} below production baseline 5")
+          if prev_code < 8:
+              raise SystemExit(f"Refusing to build from versionCode {prev_code} below production baseline 8")
 
           code = prev_code + 1
-          if code <= 5:
-              raise SystemExit(f"Next production versionCode {code} must be greater than production baseline 5")
+          if code <= 8:
+              raise SystemExit(f"Next production versionCode {code} must be strictly greater than 8")
           major, minor = map(int, name_match.groups()[:2])
           patch = int(name_match.group(3) or 0)
           release_type = os.environ["RELEASE_TYPE"]
@@ -236,9 +236,10 @@ jobs:
           VERSION_CODE="${{ steps.bump_version.outputs.version_code }}"
           PREV_CODE="${{ steps.bump_version.outputs.prev_version_code }}"
           EXPECTED_APK_FINGERPRINT="788c78470b9c736e61bc644f834abc0b5d1a24a45078f5375ec368bb33696c9a"
+          TAG="v${VERSION_NAME}-build.${GITHUB_RUN_NUMBER}"
 
-          if [ "$VERSION_CODE" -le 5 ] || [ "$VERSION_CODE" -le "$PREV_CODE" ]; then
-            echo "::error::Production versionCode '$VERSION_CODE' must exceed both previous '$PREV_CODE' and production baseline 5."
+          if [ "$VERSION_CODE" -le 8 ] || [ "$VERSION_CODE" -le "$PREV_CODE" ]; then
+            echo "::error::Production versionCode '$VERSION_CODE' must exceed both previous '$PREV_CODE' and baseline 8."
             exit 1
           fi
 
@@ -247,6 +248,31 @@ jobs:
             echo "::error::Unexpected universal release APK generated; only the 4 ABI-specific Production APKs are permitted."
             exit 1
           fi
+
+          SUMMARY_FILE="release-verification-summary.txt"
+          {
+            echo "VISH Player Production Release Verification"
+            echo "Tag: ${TAG}"
+            echo "Application ID: com.vishy.player"
+            echo "Version Name: ${VERSION_NAME}"
+            echo "Version Code: ${VERSION_CODE}"
+            echo "Signing Certificate SHA-256: ${EXPECTED_APK_FINGERPRINT}"
+            echo "Distribution: GitHub Release assets (all 4 ABIs; no redundant Actions APK artifacts)"
+            echo ""
+          } > "$SUMMARY_FILE"
+
+          {
+            echo "## VISH Player Production Release Summary"
+            echo ""
+            echo "- **Tag:** \`${TAG}\`"
+            echo "- **Application ID:** \`com.vishy.player\`"
+            echo "- **Version:** \`${VERSION_NAME}\` (versionCode \`${VERSION_CODE}\`, previous \`${PREV_CODE}\`)"
+            echo "- **Signing Certificate SHA-256:** \`78:8C:78:47:0B:9C:73:6E:61:BC:64:4F:83:4A:BC:0B:5D:1A:24:A4:50:78:F5:37:5E:C3:68:BB:33:69:6C:9A\`"
+            echo "- **Distribution:** Published directly as GitHub Release assets (no redundant Actions APK artifact upload)"
+            echo ""
+            echo "| Production APK | ABI | Size (MB) | Signing | SHA-256 |"
+            echo "| --- | --- | --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
           for ABI in arm64-v8a armeabi-v7a x86 x86_64; do
             APK_PATH="app/build/outputs/vish-production/VISH-PLAYER-${ABI}-production.apk"
@@ -263,8 +289,8 @@ jobs:
               echo "::error::APK ($ABI) package ID '$APK_PKG' does not match immutable com.vishy.player."
               exit 1
             fi
-            if [ "$APK_VC" != "$VERSION_CODE" ] || [ "$APK_VC" -le "$PREV_CODE" ] || [ "$APK_VC" -le 5 ]; then
-              echo "::error::APK ($ABI) versionCode '$APK_VC' must equal '$VERSION_CODE' and exceed '$PREV_CODE' and 5."
+            if [ "$APK_VC" != "$VERSION_CODE" ] || [ "$APK_VC" -le "$PREV_CODE" ] || [ "$APK_VC" -le 8 ]; then
+              echo "::error::APK ($ABI) versionCode '$APK_VC' must equal '$VERSION_CODE' and exceed '$PREV_CODE' and 8."
               exit 1
             fi
             if [ "$APK_VN" != "$VERSION_NAME" ]; then
@@ -330,15 +356,14 @@ jobs:
 
             DEST_APK="VISH-PLAYER-${ABI}-production.apk"
             cp "$APK_PATH" "$DEST_APK"
-            if [ "$ABI" = "arm64-v8a" ]; then
-              cp "$APK_PATH" "VISH-PLAYER-production.apk"
-            fi
             SHA256=$(sha256sum "$DEST_APK" | awk '{print $1}')
+            SIZE_MB=$(python3 -c "import os; print(f'{os.path.getsize(\"$DEST_APK\") / (1024 * 1024):.2f}')")
             KEY=$(echo "$ABI" | tr '-' '_')
             echo "sha256_${KEY}=${SHA256}" >> "$GITHUB_OUTPUT"
+            echo "${DEST_APK} | abi=${ABI} | size_mb=${SIZE_MB} | sha256=${SHA256} | verified=true" >> "$SUMMARY_FILE"
+            echo "| \`${DEST_APK}\` | \`${ABI}\` | ${SIZE_MB} MB | Verified (\`upload\`) | \`${SHA256}\` |" >> "$GITHUB_STEP_SUMMARY"
           done
 
-          TAG="v${VERSION_NAME}-build.${GITHUB_RUN_NUMBER}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
@@ -369,47 +394,15 @@ jobs:
           git commit -m "chore(release): bump app version"
           git push origin HEAD:main
 
-      - name: Upload primary production APK artifact (VISH-PLAYER-production.apk)
+      - name: Upload lightweight release verification summary (3-day retention)
         uses: actions/upload-artifact@v4
         with:
-          name: VISH-PLAYER-production.apk
-          path: VISH-PLAYER-production.apk
+          name: vish-production-verification-${{ steps.release_meta.outputs.tag }}
+          path: release-verification-summary.txt
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
 
-      - name: Upload production APK artifact (arm64-v8a)
-        uses: actions/upload-artifact@v4
-        with:
-          name: VISH-PLAYER-arm64-v8a-production-${{ steps.release_meta.outputs.tag }}
-          path: VISH-PLAYER-arm64-v8a-production.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload production APK artifact (armeabi-v7a)
-        uses: actions/upload-artifact@v4
-        with:
-          name: VISH-PLAYER-armeabi-v7a-production-${{ steps.release_meta.outputs.tag }}
-          path: VISH-PLAYER-armeabi-v7a-production.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload production APK artifact (x86)
-        uses: actions/upload-artifact@v4
-        with:
-          name: VISH-PLAYER-x86-production-${{ steps.release_meta.outputs.tag }}
-          path: VISH-PLAYER-x86-production.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload production APK artifact (x86_64)
-        uses: actions/upload-artifact@v4
-        with:
-          name: VISH-PLAYER-x86_64-production-${{ steps.release_meta.outputs.tag }}
-          path: VISH-PLAYER-x86_64-production.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Publish versioned GitHub Release
+      - name: Publish versioned GitHub Release (4 signed ABI APKs)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
@@ -424,6 +417,8 @@ jobs:
             - Application ID: `com.vishy.player`
             - Version: `${{ steps.release_meta.outputs.version_name }}`
             - Version code: `${{ steps.release_meta.outputs.version_code }}`
+
+            <!-- vish-release-metadata: applicationId=com.vishy.player versionName=${{ steps.release_meta.outputs.version_name }} versionCode=${{ steps.release_meta.outputs.version_code }} -->
 
             ### Architecture-Specific APKs & SHA-256 Checksums
 
